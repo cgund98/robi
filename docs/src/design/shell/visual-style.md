@@ -14,10 +14,9 @@ caret and tool-card expand defaults are still open there.
 | Topic | Where it belongs |
 |---|---|
 | Streaming render, scroll-lock, message list mechanics, tool-card state | `docs/src/design/shell/chat-ui.md` (M2) |
-| IPC, event ordering, window lifecycle | `docs/src/design/core/architecture.md` (M2) |
-| Approval policy and grant UX copy | `docs/src/design/workspace/permissions.md` (M3) |
+| IPC, event ordering, window lifecycle | [events-sse.md](events-sse.md) |
+| Approval policy and grant UX copy | [approvals](../../concepts/approvals.md) |
 | Mode names and transitions | `docs/src/design/core/agent-modes.md` (M5) |
-| Full review window (diff views, hunk nav, inline comments) | `docs/src/design/review/code-review.md` (M6) |
 
 ## Problem
 
@@ -400,7 +399,6 @@ Interface icons come from [Lucide](https://lucide.dev) (`lucide-react`). Pick an
 
 ## Relationship to later docs
 
-`chat-ui.md` assumes these tokens and regions. [code-review.md](../review/code-review.md)
-describes the removed review screen. When a component needs a new color, add a
+`chat-ui.md` assumes these tokens and regions. When a component needs a new color, add a
 token here first — do not invent a one-off hex in the module. Syntax colors on a
 diff line come from the highlighter theme, not from a new token.

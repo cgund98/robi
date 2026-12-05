@@ -1,7 +1,7 @@
 # Shell tool
 
 This page settles **D9** and defines the `shell` tool. It is the design for
-**F4.4** in the [roadmap](../../roadmap.md). Path rules the file tools share are
+**M4** in the [roadmap](../../roadmap.md). Path rules the file tools share are
 in [read-tools.md](read-tools.md). The approval card the loop already shows is
 in [chat-ui.md](../shell/chat-ui.md). The roadmap's D9 is this sandbox. The "D9" heading
 in [providers-streaming.md](../providers/providers-streaming.md) is a separate decision about

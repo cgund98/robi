@@ -148,7 +148,7 @@ MCP servers log separately, one file per connection under
 in either direction, one line of the child's stderr, or a lifecycle note. The
 same seven-day and eight-file policy applies, and a server taken out of the
 config has its directory pruned on the next start. Header and env values are
-never written. See [MCP](../concepts/mcp.md).
+never written. See [MCP servers](../guides/mcp-servers.md).
 
 An MCP stdio child resolves its `command` on the user's login-shell `PATH`
 (`$SHELL -ilc`, falling back to this process's `PATH`) with `path_entries`

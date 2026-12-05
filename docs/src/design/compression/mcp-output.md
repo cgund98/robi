@@ -8,7 +8,7 @@ text pass calls stays in [shell-output.md](shell-output.md). The session
 table stays in [persistence.md](../persistence/persistence.md).
 
 Turn compaction, which summarizes older messages when the window fills, is
-[roadmap](../../roadmap.md) F3.4. This page runs earlier, on one result, before
+[context-management.md](../workspace/context-management.md). This page runs earlier, on one result, before
 that result is appended.
 
 ## What this page does not cover
@@ -17,8 +17,8 @@ that result is appended.
 |---|---|
 | Whether the server is called, and the 256 KiB bound on the joined text | [mcp.md](../reach/mcp.md) |
 | Collapsing a shell log, and the `<<<ROBI_LOG` marker grammar | [shell-output.md](shell-output.md) |
-| Crushing a `grep` result or a built-in JSON tool | `docs/src/design/compression/tool-output-compression.md` |
-| Summarizing older turns | [roadmap](../../roadmap.md) F3.4, `docs/src/design/workspace/context-management.md` |
+| Crushing a `grep` result or a built-in JSON tool | Not designed yet; see [roadmap](../../roadmap.md) M9 |
+| Summarizing older turns | [context-management.md](../workspace/context-management.md) |
 
 ## Problem
 

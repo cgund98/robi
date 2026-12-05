@@ -17,6 +17,7 @@ help:
 	@echo "  make openapi-spec  - write $(OPENAPI_SPEC)"
 	@echo "  make docs          - build the mdBook documentation"
 	@echo "  make docs-serve    - serve the docs locally and open a browser"
+	@echo "  make specs         - check the Quint state specs (needs quint)"
 
 .PHONY: api
 api:
@@ -77,3 +78,16 @@ docs:
 .PHONY: docs-serve
 docs-serve:
 	mdbook serve docs --open
+
+# The Quint state specs. See docs/src/reference/state-specs.md. Not run in CI:
+# the runners do not install quint.
+SPEC_SAMPLES := 20000
+
+.PHONY: specs
+specs:
+	quint test specs/chat_runtime.qnt --main=current
+	quint test specs/chat_runtime.qnt --main=unfixed
+	quint test specs/chat_client.qnt
+	quint run specs/chat_runtime.qnt --main=current --invariant=allInvariants --max-samples=$(SPEC_SAMPLES) --max-steps=40 --verbosity=1
+	quint run specs/chat_client.qnt --invariant=runningShown --max-samples=$(SPEC_SAMPLES) --max-steps=40 --verbosity=1
+	quint run specs/chat_client.qnt --step=stepConnected --invariant=approvalShown --max-samples=$(SPEC_SAMPLES) --max-steps=40 --verbosity=1

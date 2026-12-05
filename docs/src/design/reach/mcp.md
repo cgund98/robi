@@ -10,7 +10,7 @@ approval bar is in [chat-ui.md](../shell/chat-ui.md). Child agents are in
 
 | Topic | Where it belongs |
 |---|---|
-| Built-in read, edit, and shell tools | [read-tools.md](../tools/read-tools.md), [editing-tools.md](../tools/editing-tools.md), [shell-tool.md](../tools/shell-tool.md) |
+| Built-in read, edit, and shell tools | [reference/tools.md](../../reference/tools.md), [shell-tool.md](../tools/shell-tool.md) |
 | How a large MCP result is crushed | [mcp-output.md](../compression/mcp-output.md) |
 | Robi as an MCP server | Later. This page is the host: Robi connects to servers other people run |
 | A skill file | [skills.md](skills.md). A server prompt template is not a skill |

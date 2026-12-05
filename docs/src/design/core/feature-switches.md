@@ -6,6 +6,8 @@ describes its backend counterpart: one Cargo feature per workstream, in
 `crates/robi/Cargo.toml`, all off by default.
 
 Read [streamlining.md](../../streamlining.md) for what each workstream removes.
+The design pages for the gated surfaces were deleted with them; `git log` on
+`docs/src/design/` has them if a flag comes back on.
 
 ## The flags
 
@@ -22,6 +24,25 @@ S3 (the semantic index) and S4 (the language-server tools) are past the feature
 stage. Their code, `crates/robi-index`, and the LSP client are deleted, so no
 flag restores them. See [streamlining.md](../../streamlining.md) for what a
 return would need.
+
+## What a flag brings back
+
+- **`edit-tools`** registers `write_file`, `edit_file`, and `delete_file`. The
+  model edits with exact search-and-replace, never a patch it wrote, and a
+  match that is not exact fails. Each tool returns the diff of what landed. The
+  first write of a path in a session stores the file's prior body as a
+  baseline, so the session can be diffed and reverted without git.
+- **`review`** serves `GET /api/v1/chat_sessions/{id}/review` and its file
+  routes, which diff those baselines against the disk. The app has no screen
+  that calls them.
+- **`read-tools`** registers `read_file`, `list_dir`, `find`, and `grep`. Their
+  path rules are the same ones `shell` uses, in
+  [read-tools.md](../tools/read-tools.md).
+- **`docs-viewer`** serves the four `/workspaces/{id}/docs` routes: a markdown
+  listing, a literal search, a read, and a save that sends a change set and
+  three-way merges it against the disk. The front end for them is deleted:
+  `src/features/docs/`, `src/api/docs.ts`, and `src/state/docsStore.ts` would
+  need to come back, along with the route in `chatRoutePaths`.
 
 ## The edges
 

@@ -4,8 +4,7 @@ A skill is a directory with a `SKILL.md`. The prompt lists the name and
 description. The body loads when the user names it with `/id` in the composer,
 or when the model calls the `skill` tool. A bundled `create-skill` procedure
 interviews the user and writes the directory. This page is the design for skills
-in [M8](../../roadmap.md). The research behind it is
-[discovery/skills.md](skills.md).
+in [M8](../../roadmap.md).
 
 ## What this page does not cover
 

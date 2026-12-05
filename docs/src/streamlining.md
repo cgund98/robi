@@ -2,8 +2,8 @@
 
 This page sketches a smaller Robi: one
 general-purpose tool instead of a suite of specialised ones, fewer surfaces, and
-a shell that spends its width on the conversation. **Nine workstreams have
-shipped** — S1, S2, S3, S4, S5, S6, S7, S8, and S9 — so the roadmap is complete.
+a shell that spends its width on the conversation. All nine workstreams,
+S1 to S9, have shipped. This page records what each one removed and why.
 
 Nothing was deleted to get there. Each backend surface sits behind a Cargo
 feature, off by default, exactly as the front end has one switch in
@@ -14,7 +14,7 @@ small tool set with good prompts gives the model fewer ways to choose wrong, and
 a shell is the one interface that already knows how to read, search, edit, and
 verify a repository. The counter-premise is just as important: every tool we
 remove is a guarantee we stop enforcing in code and start enforcing in prompt
-copy. This roadmap exists to test the first claim without losing the second.
+copy.
 
 Read [roadmap.md](roadmap.md) first for the shipped milestones. This page
 describes M11, which subtracts from them.
@@ -70,26 +70,11 @@ rebuilt on the read-only shell.
 The bet is that a strong model with `grep`, `cat`, `git diff`, and a shell writes
 better code than a weaker model constrained by bespoke tools. If the bet is
 wrong, the model burns turns on shell syntax and the harness gets slower, not
-simpler. The measurement plan below is how we tell the difference.
-
-## What changes
-
-| # | Workstream | Outcome | State |
-|---|---|---|---|
-| S1 | Shell-first editing | `read_file`, `list_dir`, `find`, `grep`, `write_file`, `edit_file`, and `delete_file` are disabled. The agent reads, searches, and edits through `shell`, with prompt hints and `git diff` verification | **Shipped**. `read-tools` and `edit-tools` restore them |
-| S2 | No in-app code review | Review routes and the edited-file strip leave the app. Review happens in an IDE or `git diff` | **Shipped**. `review` restores the routes; the baseline table stays |
-| S3 | No semantic index | Indexing, embeddings, the `semantic_search` tool, and index UI are gone, along with `crates/robi-index`, tree-sitter, and the embedder | **Removed**. Nothing restores it |
-| S4 | No LSP diagnostics | The five language-server tools, the `lsp` setting, and the LSP client are gone | **Removed**. Nothing restores it |
-| S5 | No docs viewer | The `/docs` route, docs screen, docs editor, and the docs routes are removed | **Shipped**. `docs-viewer` restores them; `agent/docs/` stays |
-| S6 | Top-bar shell | The permanent left sidebar is removed; navigation moves into the top bar | **Shipped** |
-| S7 | Read-only shell in Ask and Plan | Ask gets a shell that cannot write; Plan may write only `.robi/plans` | **Shipped** |
-| S8 | Read-only subagents | No child can write, and none can run unsandboxed | **Shipped** |
-| S9 | No built-in todos | `todos` and `write_plan` go. A plan is `.robi/plans/<name>/PLAN.md` with a checkbox `TODO.md` beside it, written through the shell | **Shipped**. Nothing restores the tools |
+simpler.
 
 ## S1 — Shell-first editing
 
-**Shipped as shell-only**, which is further than this section first proposed.
-The original plan kept `find`, `grep`, `list_dir`, and `read_code`; the shipped
+**Shipped as shell-only.** The first plan kept `find`, `grep`, `list_dir`, and `read_code`; the shipped
 build removes them too, behind `--features read-tools`. `read_code` went further
 still: it was the last user of the tree-sitter outline, so it is deleted with
 S3's grammar crates, and `read_file` is the window into a source file. The shell
@@ -133,8 +118,7 @@ because a shell-first agent produces more output, not less.
 
 ### What this costs
 
-- **Checkpoints can no longer be recorded automatically.** The edit journal in
-  [checkpoints.md](design/tools/checkpoints.md) relies on `write_file` and
+- **Checkpoints can no longer be recorded automatically.** The edit journal relied on `write_file` and
   `edit_file` to capture a baseline before their first write. A `shell` command
   is opaque, so the harness cannot know which paths it touched. S1 therefore
   depends on S2: either review and undo move to git, or a shell-first session
@@ -148,24 +132,15 @@ because a shell-first agent produces more output, not less.
   touch many paths. The sandbox and the session path rules must stay the
   enforcement point; the prompt hints are convenience, not a boundary.
 - **The prompt gets longer.** Deleting three schemas buys some tokens back, but
-  the shell hints spend them. Measure the net change rather than assuming it is
-  a saving.
-
-### Exit criteria
-
-A representative edit task — read a file, change one function, run the tests,
-and inspect `git diff` — completes in the same number of turns as today, with no
-higher rate of failed commands. If it does not, keep the edit tools.
+  the shell hints spend them.
 
 ## S2 — No in-app code review
 
-**Shipped as a UI change.** The route and the screen are gone from the app, and
-the strip with them; the API routes and `features/review/` stay. Baselines are
-still written because the edit tools still write them — S2 coupled the baselines
-to S1, and S1 has not shipped, so there is nothing to remove yet. The inline file
-peek from a tool call card is not a review surface and stays.
+**Shipped.** The screen, the strip, and `src/features/review/` are deleted. The
+API routes are compiled only with `--features review`. Baselines are written
+only by the `edit-tools` restore path.
 
-Remove the review screen and the routes behind it:
+What went:
 
 - `GET /api/v1/chat_sessions/{id}/review`
 - `GET /api/v1/chat_sessions/{id}/review/file`
@@ -176,26 +151,10 @@ The user reviews in an IDE or with `git diff`, which is where review already
 happens for most people. The assistant can be asked to explain a diff, but it
 does not own a review surface.
 
-This is coupled to S1 and to [checkpoints.md](design/tools/checkpoints.md):
-
-- The review screen reads `session_file_baselines`, and so does checkpoint
-  undo. Removing review does not automatically remove the table, but a
-  shell-first agent cannot fill it.
-- Recommendation: **remove the baselines with the review screen.** Git becomes
-  the undo mechanism. A session that wants an independent snapshot can ask for
-  `git stash` or a branch, under the same approval as any other command.
-- Keep `crates/robi/src/agent/review/` behind the disabled switch until the
-  shell-first path has shipped for a release. If checkpoints return, they will
-  return as a git-backed feature, not a second journal.
-
-Also update [guides/code-review.md](guides/code-review.md): either delete the
-page or turn it into "reviewing changes with git and your editor". A guide for a
-removed screen is a broken link with extra steps.
-
-### Exit criteria
-
-No route, component, guide, or prompt mentions in-app review. `git diff` is the
-documented verification path, and the S1 prompt hints say so.
+The review screen and checkpoint undo both read `session_file_baselines`, and a
+shell-first agent cannot fill that table. Git is the undo. A session that wants
+a snapshot can ask for `git stash` or a branch, under the same approval as any
+other command. [Reviewing changes with git](guides/code-review.md) is the guide.
 
 ## S3 — No semantic index
 
@@ -227,12 +186,6 @@ window into a source file, and the shell covers the rest.
 `~/.robi/index/<workspace_id>/` is no longer written. The workspace asset
 cleaner still removes a directory an older install left behind.
 
-### Exit criteria
-
-A cold workspace start does no indexing work and opens no embedding model, and
-the index status UI is gone. `grep`/`find` cover the retrieval in the S1 task
-set without a measurable drop in success.
-
 ## S4 — No LSP diagnostics
 
 **Removed.** The first pass gated the five tools behind `--features lsp-tools`
@@ -254,43 +207,23 @@ The two smaller decisions:
 `docs/src/reference/tools.md` has no language-server section, and the design
 page for the client is deleted rather than bannered.
 
-### Exit criteria
-
-`lsp = on` is an unknown setting, no language-server tool is registered, and the
-S1 task set verifies with `cargo check` rather than `diagnostics`.
-
 ## S5 — No docs viewer
 
-**Shipped as a UI change.** The route is out of `chatRoutePaths`, `DocsScreen` and
-`ChatTray` are out of `ChatChrome`, and the toggle is out of the bar. The docs
-modules and the API routes stay, so a return is a flag flip plus a back link. A
-`#/docs` hash kept from an older build is rewritten to the chat on startup.
+**Shipped.** The route is out of `chatRoutePaths`, `DocsScreen` and `ChatTray`
+are out of `ChatChrome`, and the toggle is out of the bar. `src/features/docs/`,
+`src/api/docs.ts`, and the docs store are deleted. A `#/docs` hash kept from an
+older build is rewritten to the chat on startup.
 
-Temporarily remove the viewer and editor:
-
-- the `/docs` route and `ViewToggle`;
-- `src/features/docs/` (screen, tree, toolbar, find bar, editor, autosave);
-- `src/api/docs.ts` and the docs store.
-
-The backend question is separate. The agent can read and write markdown with the
-shell, so `web_api/docs.rs` is not needed by the model. Recommendation: disable
-the docs routes with the UI, and keep `agent/docs/` (change reconciliation and
-merge) behind the switch. When the viewer returns, it returns with its merge
-path intact rather than half-remembered.
+The agent reads and writes markdown with the shell, so the model never needed
+`web_api/docs.rs`. The routes are compiled only with `--features docs-viewer`.
+`agent/docs/`, the change reconciliation and merge, stays unconditional so a
+return does not have to rebuild it.
 
 Docs search goes with the viewer, and its guide went with it. If search should
 survive as a standalone surface, it needs its own entry point, which is a
 different feature.
 
-**Temporarily** means the removal is reversible and recorded: the design pages
-[design/shell/docs-viewer.md](design/shell/docs-viewer.md) and
-[design/shell/docs-mode.md](design/shell/docs-mode.md) stay, with the banner and
-a note on what a return would need.
-
-### Exit criteria
-
-No `/docs` route, no docs components, and the S1 prompt tells the agent to use
-the shell for markdown. The user browses docs in an external editor.
+What a return needs is in [feature-switches.md](design/core/feature-switches.md).
 
 ## S6 — Top-bar shell
 
@@ -337,13 +270,6 @@ Design constraints:
 - **State lives where it did.** `ChatChrome` keeps owning route and session
   state; only the presentation moves. Do not create a second source of truth for
   the selected workspace.
-
-### Exit criteria
-
-At 1280 px and 900 px wide, the transcript gets the full width, every sidebar
-function is reachable in two clicks or fewer, and no control is clipped. The
-`Sidebar.tsx` and `Sidebar.module.css` files are gone from the render path,
-along with `AppLayout`'s fixed left column.
 
 ## S7 — Read-only shell in Ask and Plan
 
@@ -404,12 +330,6 @@ Ask gains a shell it did not have. That is deliberate: with S1 and S3 in place,
 them. If Ask should stay tool-free of the shell, drop that row; do not keep the
 shell and leave it unconstrained.
 
-### Exit criteria
-
-In Ask and Plan, a command that writes fails inside the sandbox with a
-read-only refusal and no file changes. `git diff` still works. The tool schema
-in those modes has no `write_paths` or `unsandboxed`.
-
 ## S8 — Read-only subagents
 
 A subagent cannot ask for approval, and the current code already fails closed:
@@ -446,13 +366,6 @@ Two consequences to write down:
 - A subagent's transcript is in memory and the parent sees only the summary, so
   a write made by a child is the hardest kind of change to audit. Removing that
   path also removes a class of "where did this edit come from?" bugs.
-
-### Exit criteria
-
-No child tool schema contains `unsandboxed`, `write_paths`, or an unrestricted
-network option. A `general` child asked to write a file returns a refusal and
-the file is unchanged. A test asserts the read-only profile for both child
-modes, and a second test asserts the schema has no escalation keys.
 
 ## S9 — No built-in todos
 
@@ -543,114 +456,12 @@ Unlike S1–S5 there was nothing worth keeping behind a Cargo feature:
 - `PlanPage.tsx`, `TodoList.tsx`, `todoProgress.ts`, and the `write_plan` and
   `todos` cases in `toolCallView.ts`.
 
-### Exit criteria
-
-No `todos` or `write_plan` tool is registered in any mode, and a test asserts it
-in every feature combination. Plan mode's shell creates `.robi/plans/<name>/`
-with both files and the `.gitignore`, and is refused on `src/`, on a file at the
-workspace root, on `.git/`, and on a sibling that leaves the plans root. Agent
-mode's shell writes the same files. The prompt carries the layout, the checkbox
-convention, and the `.gitignore`.
-
-## Sequencing
-
-The order is chosen so the app is usable at every step and each step can be
-reverted alone.
-
-1. **S0 — the switch and the banners.** Add the single `streamlined` switch, the
-   disabled banners, and a prompt-hint test that asserts the shell hints are
-   present. No behavior changes.
-2. **S6 — the top bar.** Pure UI. Do it before removing features so the layout
-   is proven while the surfaces still exist. The sidebar can be hidden first,
-   then deleted.
-3. **S5 — the docs viewer.** Smallest backend surface, and its removal frees the
-   top bar of the Chat/Docs toggle.
-4. **S3, S4, and S8 — the intelligence layer and child confinement.** All three
-   are backend registrations plus a policy flag. None changes the editing path,
-   and S8 is a small, self-contained narrowing.
-5. **S2 — review and baselines.** Remove after the intelligence layer, because
-   it is the only workstream that deletes a safety net.
-6. **S7 — the read-only shell.** Land it before S1, so the mode policy exists
-   before the shell becomes the editing interface. S7 on its own is a small
-   behavior fix; it is required only because of S1.
-7. **S1 — shell-first editing.** Last, because it is the change that can
-   actually make the product worse. It ships behind the switch and is measured
-   against the current harness.
-8. **S9 — workspace plan directories.** Shipped last: after S1, because the
-   replacement writes through the shell, and after S7, because Plan's write
-   exception is defined against the read-only profile.
-
-S1 depends on S2's decision about baselines and on S7 being in place. If S1
-ships without S7, Plan and Ask become editing modes by accident. S3, S4, and S8
-must ship before S1's measurement run, so the "before" and "after" harnesses
-differ only in the editing path. If S1 fails its exit criteria, S2–S8 still
-stand on their own. S9 shipped last, and it could have shipped earlier: its
-replacement is a plain file write, so it needs only `write_file` or the shell.
-
-```mermaid
-graph LR
-  S0[S0 Switch] --> S6[S6 Top bar]
-  S0 --> S5[S5 Docs viewer]
-  S0 --> S3[S3 Semantic index]
-  S0 --> S4[S4 LSP]
-  S0 --> S8[S8 Read-only subagents]
-  S5 --> S2[S2 Review]
-  S3 --> S2
-  S8 --> S1[S1 Shell-first editing]
-  S2 --> S7[S7 Read-only shell]
-  S7 --> S1
-  S4 --> S1
-  S1 --> S9[S9 Workspace todos]
-  S7 --> S9
-```
-
-## How we will know
-
-The research claim is empirical, so the change is too. Run the same task set
-against the current harness and the streamlined one, with the same model and
-the same prompt:
-
-| Metric | Why |
-|---|---|
-| Task success | The only metric that matters if it moves the wrong way |
-| Model turns to done | A shell-first agent that needs ten extra turns is not simpler |
-| Tool-call errors | Shell syntax mistakes, bad paths, failed replacements |
-| Tokens in and out | The prompt gets longer and the schemas get shorter; measure the net |
-| Time to first useful diff | Perceived speed, not wall-clock |
-| Approval prompts per task | Fewer prompts is the point; more means the sandbox is doing too much |
-
-Keep the task set in the repository so the comparison is repeatable. A
-qualitative review of the traces is worth more than a single number: read the
-turns where the streamlined harness lost, and decide whether the loss is a
-prompt hint or a missing tool. That distinction is this roadmap's main open
-question.
-
-## Risks
-
-| Risk | Mitigation |
-|---|---|
-| Shell-first editing is less safe, not just simpler | The sandbox and approval policy are unchanged. `shell` stays mandatory-sandboxed; path rules stay the floor. Prompt hints are never described as a boundary. |
-| The model writes a broken heredoc and corrupts a file | Quoted delimiter in every example; verify with `git diff` before claiming success; keep `write_file` one switch away. |
-| No per-session undo | Git is the undo. Say so in the guide and the prompt. |
-| Removing review makes the agent's changes invisible | The chat already streams tool calls; the prompt requires a `git diff` after edits. |
-| The top bar cannot hold the navigation at small widths | Overflow menu for secondary actions, keep the primary three visible, test at 900 px. |
-| "Disabled" code rots | One switch, one banner convention, and a checklist in this page. Restore is a tested path, not a hope. |
-| We remove a tool the model actually used | Keep a month of tool-call counts before deleting the registration. If a tool is in the top five, it does not qualify. |
-| A read-only shell blocks `cargo check` and test runs | Scope writes to build and cache directories, or move verification to Agent mode and say so in the prompt. |
-| A read-only shell is enforced by scanning the command string | Do not scan. Use the OS profile's deny list. A regex on `>` is defeated by `python -c` on the first try. |
-| Plan mode becomes useless without a writable shell | Plan's one writable directory is `.robi/plans` (S9). Anything else is an Agent task. |
-| Subagents lose the ability to fix what they find | Expected. The summary names the fix; the parent applies it with its own approval. Measure the extra parent turns in the S1 run. |
-| S8 is "already true" and silently regresses | Assert the invariant with tests on the profile and the schema, not on the wrapper's behavior. |
-| Plan mode cannot write a plan once `write_plan` is gone | Plan's profile gets one writable directory: `Profile::extra_writes`, emitted before the floor and the `.git` and session denies. |
-| A plan directory is stale, duplicated, or fights the user's edits | Plan mode `ls`es `.robi/plans` first, and Agent mode re-reads `TODO.md` before rewriting it. |
-| A plan file pollutes every diff | `.robi/plans/.gitignore` holds `*`, so the directory ignores itself. Deleting that file is the opt-in to tracking. |
-
-## Open decisions
+## Decisions
 
 - **D1 — Is `read_file` really redundant?** **Settled: it went with the rest.**
   The trade is real — `read_file` reported truncation with an exact continuation
   offset, and `sed`/`wc` is the only substitute. `--features read-tools` brings
-  it back on its own if the S1 run shows repeated `sed`/`wc` calls.
+  it back on its own if traces show repeated `sed`/`wc` calls.
 - **D2 — Do checkpoints return as git-backed?** **Settled: no automatic
   journal.** A shell command is opaque, so no baseline is recorded and there is
   no in-app undo. The prompt points at `git diff`, `git stash`, and a branch. The
@@ -696,46 +507,3 @@ question.
   and S9 shipped there is no plan surface: the plan is markdown in the user's
   editor. A read-only page over the workspace file route is the follow-up if it
   is ever wanted.
-
-## What must be updated when this ships
-
-Done for S1, S2, S3, S4, S5, S6, S7, S8, and S9. A page a shipped workstream touches
-now says what the app does, not what it used to do.
-
-- [roadmap.md](roadmap.md): M6, M7, and M10 say "Disabled". **Done.**
-- [reference/tools.md](reference/tools.md): the tool set after S1, S3, and S4.
-  **Done.**
-- [guides/editor.md](guides/editor.md): the shell-first workflow. **Done.**
-- [guides/code-review.md](guides/code-review.md): review with git and an IDE.
-  **Done.**
-- The docs-search guide: removed with S5. **Done.**
-- [design/shell/frontend-layout.md](design/shell/frontend-layout.md),
-  [design/shell/visual-style.md](design/shell/visual-style.md), and
-  [design/shell/events-sse.md](design/shell/events-sse.md): the top-bar layout
-  and the removed left column. **Done.**
-- [design/core/agent-modes.md](design/core/agent-modes.md): the mode table, with
-  a read-only shell in Ask and Plan. **Done.**
-- [design/core/subagents.md](design/core/subagents.md): both children are
-  read-only, and no child can escalate. **Done.**
-- [design/tools/shell-tool.md](design/tools/shell-tool.md): the `ShellAccess`
-  flag, the read-only profile, and `Profile::extra_writes`. **Done.**
-- [design/tools/editing-tools.md](design/tools/editing-tools.md),
-  [read-tools.md](design/tools/read-tools.md), and
-  [checkpoints.md](design/tools/checkpoints.md): the shell is the interface and
-  there is no automatic journal. **Done.**
-- The design pages for review and docs: the disabled banner. The LSP, semantic
-  search, and code-outline pages are deleted with their subjects. **Done.**
-- [design/core/feature-switches.md](design/core/feature-switches.md): new, and
-  the backend counterpart of `src/app/surfaces.ts`. **Done.**
-- `AGENTS.md`: the layout table and the "removed surface is a Cargo feature"
-  rule. **Done.**
-- [reference/http-api.md](reference/http-api.md),
-  [reference/configuration.md](reference/configuration.md), and
-  [reference/file-locations.md](reference/file-locations.md): the removed
-  routes, the removed `lsp` key, and the index directory. **Done.**
-- `openapi/openapi.json` and `src/api/schema.d.ts`: regenerated, and they now
-  contain no review, docs, or index route. **Done.**
-- [design/core/agent-modes.md](design/core/agent-modes.md) and
-  [reference/tools.md](reference/tools.md): `todos` and `write_plan` removed,
-  Plan's one writable directory, and the `.robi/plans` convention in their place.
-  **Done.**

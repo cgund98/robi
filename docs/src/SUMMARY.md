@@ -8,7 +8,7 @@
 - [The terminal app](guides/terminal.md)
 - [Using an editor](guides/editor.md)
 - [Reviewing changes with git](guides/code-review.md)
-- [Setting up MCP servers](guides/mcp-servers.md)
+- [MCP servers](guides/mcp-servers.md)
 - [Releases](guides/releases.md)
 
 # Concepts
@@ -18,7 +18,6 @@
 - [Sessions and persistence](concepts/sessions-and-persistence.md)
 - [Skills](concepts/skills.md)
 - [Subagents](concepts/subagents.md)
-- [MCP](concepts/mcp.md)
 
 # Reference
 
@@ -26,6 +25,7 @@
 - [Configuration](reference/configuration.md)
 - [File locations](reference/file-locations.md)
 - [HTTP API](reference/http-api.md)
+- [State specs](reference/state-specs.md)
 
 # Project internals
 
@@ -46,30 +46,21 @@
         - [Chat UI](design/shell/chat-ui.md)
         - [Chat runtime](design/shell/chat-runtime.md)
         - [Events and SSE](design/shell/events-sse.md)
-        - [Docs viewer](design/shell/docs-viewer.md)
-        - [Docs editing](design/shell/docs-mode.md)
         - [File attachments](design/shell/file-attachments.md)
         - [Terminal shell](design/shell/tui.md)
         - [Parallel front ends](design/shell/parallel-front-ends.md)
     - [Persistence]()
         - [Persistence](design/persistence/persistence.md)
     - [Tools]()
-        - [Read tools](design/tools/read-tools.md)
-        - [Editing tools](design/tools/editing-tools.md)
-        - [Checkpoints](design/tools/checkpoints.md)
+        - [Read tools and path rules](design/tools/read-tools.md)
         - [Shell tool](design/tools/shell-tool.md)
         - [Container sandbox](design/tools/container-sandbox.md)
         - [Web tools](design/tools/web-tools.md)
     - [Workspace]()
         - [Context and compaction](design/workspace/context-management.md)
-    - [Review]()
-        - [Code review](design/review/code-review.md)
     - [Reach]()
         - [MCP](design/reach/mcp.md)
         - [Skills](design/reach/skills.md)
     - [Compression]()
         - [Shell output](design/compression/shell-output.md)
         - [MCP output](design/compression/mcp-output.md)
-- [Discovery notes]()
-    - [Skills discovery](discovery/skills.md)
-    - [S1 task set](discovery/streamlining-s1.md)

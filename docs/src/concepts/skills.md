@@ -75,7 +75,7 @@ them.
   you want to connect, whether the config is global (`~/.robi/mcp.json`) or for
   this workspace (`<workspace>/.robi/mcp.json`), the transport and its settings,
   and any secret references, then writes the entry and tells you to restart the
-  app. See [MCP](../concepts/mcp.md).
+  app. See [MCP servers](../guides/mcp-servers.md).
 
 In ask or plan mode both show the draft and tell you to switch to agent mode,
 because those modes cannot write.
@@ -83,5 +83,4 @@ because those modes cannot write.
 ## Where this is specified
 
 Discovery roots, the catalog, the load path, and the bundled skills are in
-[Skills](../design/reach/skills.md). The reference scan is in
-[Skills discovery](../discovery/skills.md).
+[Skills](../design/reach/skills.md).

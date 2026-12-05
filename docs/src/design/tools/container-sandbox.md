@@ -6,8 +6,8 @@ the OS sandbox, not a replacement for it: bubblewrap on Linux and Seatbelt on
 macOS stay, and a setting chooses between the two mechanisms. Both mechanisms
 run on both platforms. This page defines the runtime, the container lifecycle,
 the path mapping, the settings that select a mechanism, and the `retrieve`
-integration. It is a design for the container milestone, not a description of
-shipped code.
+integration. The code is in `crates/robi/src/agent/sandbox/container/`, selected
+with `sandbox_mechanism = "container"`.
 
 The tool contract, its arguments, and its approval rules are in
 [shell-tool.md](shell-tool.md). The output pipeline that collapses a long log is

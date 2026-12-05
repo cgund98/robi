@@ -10,7 +10,7 @@ lives in `robi-core::prompt`. The sources that fill those blocks live in
 | Topic | Where it belongs |
 |---|---|
 | How the request prepends the string | [providers-streaming.md](../providers/providers-streaming.md) |
-| Which tools exist | [read-tools.md](../tools/read-tools.md), [editing-tools.md](../tools/editing-tools.md) |
+| Which tools exist | [reference/tools.md](../../reference/tools.md) |
 | Skills | [skills.md](../reach/skills.md) |
 | A trust decision before reading a project file | [roadmap](../../roadmap.md) M8 |
 | Mode prefixes | [agent-modes.md](agent-modes.md) |

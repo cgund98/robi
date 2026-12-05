@@ -10,15 +10,12 @@ milestone. It adds no capability to the loop and changes nothing in `robi-core`.
 It exists because the domain layer already separates a service from a controller,
 so a second front end is a rendering problem and not a rewrite.
 
-Phases are numbered **T0–T6** rather than M-numbers, because they do not gate
-any M-milestone and no M-milestone gates them.
-
-**Scope is the chat surface only.** Review and docs are not planned here. Both
+**Scope is the chat surface only.** Review and docs are not built here. Both
 are already off in the GUI — `reviewScreen` and `docsViewer` in
 `src/app/surfaces.ts`, shipped as S2 and S5 in [streamlining.md](../../streamlining.md)
 — so a terminal copy would resurrect a surface the product has decided against.
 `git diff` and the user's own editor are the review path; the docs screen is not
-replaced at all. The backend routes stay served, as they do for the web shell.
+replaced at all.
 
 ## What this page does not cover
 
@@ -30,7 +27,7 @@ replaced at all. The backend routes stay served, as they do for the web shell.
 | Store, schema, migrations | [persistence.md](../persistence/persistence.md) |
 | What a tool card shows, and when approval pauses | [chat-ui.md](chat-ui.md) — the TUI reaches parity with it, and does not restate it |
 | Theme tokens | [visual-style.md](visual-style.md). `tui/theme.rs` is its terminal peer |
-| Crate layout and the process model | `docs/src/design/core/architecture.md`, still unwritten |
+| Crate layout and the process model | [how Robi works](../../concepts/how-robi-works.md) |
 
 ## Problem
 
@@ -74,9 +71,8 @@ flowchart LR
 the Axum handlers take. A controller is `State<AppState>` plus `Path` plus `Json`;
 the TUI is an `Arc<AppState>` plus a keymap.
 
-One of those it never reads: `docs_edits` (no docs surface; see *Deliberately
-not planned*). It stays in `AppState` because `build_app_state` is shared and
-the HTTP routes still serve it.
+One of those it never reads: `docs_edits` (no docs surface; see [Not built](#not-built)). It stays in `AppState` because `build_app_state` is shared and
+the HTTP routes serve it when `docs-viewer` is on.
 
 ### Where it lives
 
@@ -363,484 +359,48 @@ State lives in one of three places, and nothing is duplicated between them:
 
 ## Parity map
 
-Every GUI surface that is on today, its TUI form, and the phase that lands it.
+Every GUI surface that is on today, and its TUI form.
 The two surfaces the GUI has switched off — `reviewScreen` and `docsViewer` in
 `src/app/surfaces.ts` — are out of scope here as well, so a TUI flag is not
-needed for them; see *Deliberately not planned*. The index status is gone with
+needed for them; see [Not built](#not-built). The index status is gone with
 the index itself, so nothing in the frame carries an index line.
 
-| GUI surface | TUI form | Phase |
-|---|---|---|
-| `Transcript` + `AssistantMarkdown` | scrollable buffer, turn-grouped, styled spans; every message railed in the ink of the mode that produced its turn | T1, T4 |
-| `Composer` textarea, drafts per session | text area, draft kept per session in `App`, in memory | T1 |
-| Send / Stop button | `Enter` / `Esc` (`Ctrl-C` also stops) | T1, T2 |
-| `ActivityLine`, streaming | status strip above the composer: `Thinking for 4s` and animated dots, at the end of the transcript | T1 |
-| Turn footer `Worked for …` | one gray row under each closed turn, from the turn's first and last message ids | T3 |
-| `ToolCallCard` and its six variants | one background band per call, no border, muted heading and `$`; the per-variant bodies, and `Enter` on the selected card opens the whole body in a scrollable detail view | T2 |
-| Approval buttons on a card | **in-transcript**: `a` / `r` / `A` act on the selected card, with the reason as a one-line prompt | T2 |
-| `RecentsMenu` (filter, rename, delete) | sessions overlay: filter-as-you-type, running spinner, waiting dot, `Ctrl-R` rename, `Ctrl-D` delete behind a confirm; `New session…` is the first row | T3 |
-| `WorkspaceSwitcher` | workspace overlay: the eight most recent, then `Manage workspaces…` and `New workspace…` | T3 |
-| `WorkspacesPage` | `manage` view: every workspace with its own filter and remove, `Ctrl-N` to create; the create screen's typed path with directory completion | T3 |
-| `robi` workspace argument | `robi [PATH]`, the working directory by default; a path with no workspace is a prompt, not a fallback | T3 |
-| `ErrorNotices`, `ApiStatus` | status strip above the composer: `! <error>`, `! health: …`, `sending…`, `stopping…` | T3 |
-| MCP marks in the tray | one word at the header's right edge: `MCP Online` / `MCP Failed` (per-server detail later) | T3 |
-| New chat | `Ctrl-N`: the landing page, and no session until the first message | T3 |
-| `EmptyGreeting` + welcome composer | the landing page: the greeting centred in green, the composer under it | T3 |
-| Mode `ChoiceMenu` | `Ctrl-T` cycles, `/mode` names one; the word and the rail colour are the state | T4 |
-| `ModelEffortMenu` | `Ctrl-M`: one overlay with a model group and an effort group, `Use default` in each | T4 |
-| `SkillMenu` | `@` completion over the composer, with `· manual` and scope; accepting leaves `@id ` | T4 |
-| `ContextMeter` | the token count at the right edge of the composer's facts row | T4 |
-| Compact | `Ctrl-L` or `/compact`, behind a confirmation; divider row on `transcript_compacted` | T4 |
-| Composer command surface | `/models`, `/sessions`, `/workspaces`, `/new`, `/rename`, `/mode`, `/compact`, `/help` — each a keybinding's twin | T4 |
-| Nothing (the design promised `?`) | `?` from the transcript, or `/help`: a page of every key and command | T4 |
-| General settings | settings surface, section rail | T4, T5 | **Done** |
-| Model provider settings | settings surface, secrets masked | T5 | **Done** |
-| Permissions settings | settings surface, two toggles | T5 | **Done** |
-| Sandbox settings | settings surface, six fields and two choices | T5 | **Done** |
-| MCP settings | settings surface: servers, the two config paths, trust, logs | T5 | **Done** |
-| Audit log | settings surface: a paged service-call table, `Enter` expands a body | T5 | **Done** |
-| `Composer` attachments | `/attach` and `/detach`; images by path | T6 | **Done** |
-| `MermaidDiagram` | source fence | T6 | **Done** |
-| `OpenedFile`, `openWorkspaceFile` | `/open <file>`, configured program only | T6 | **Done** |
+| GUI surface | TUI form |
+|---|---|
+| `Transcript` + `AssistantMarkdown` | scrollable buffer, turn-grouped, styled spans; every message railed in the ink of the mode that produced its turn |
+| `Composer` textarea, drafts per session | text area, draft kept per session in `App`, in memory |
+| Send / Stop button | `Enter` / `Esc` (`Ctrl-C` also stops) |
+| `ActivityLine`, streaming | status strip above the composer: `Thinking for 4s` and animated dots, at the end of the transcript |
+| Turn footer `Worked for …` | one gray row under each closed turn, from the turn's first and last message ids |
+| `ToolCallCard` and its six variants | one background band per call, no border, muted heading and `$`; the per-variant bodies, and `Enter` on the selected card opens the whole body in a scrollable detail view |
+| Approval buttons on a card | **in-transcript**: `a` / `r` / `A` act on the selected card, with the reason as a one-line prompt |
+| `RecentsMenu` (filter, rename, delete) | sessions overlay: filter-as-you-type, running spinner, waiting dot, `Ctrl-R` rename, `Ctrl-D` delete behind a confirm; `New session…` is the first row |
+| `WorkspaceSwitcher` | workspace overlay: the eight most recent, then `Manage workspaces…` and `New workspace…` |
+| `WorkspacesPage` | `manage` view: every workspace with its own filter and remove, `Ctrl-N` to create; the create screen's typed path with directory completion |
+| `robi` workspace argument | `robi [PATH]`, the working directory by default; a path with no workspace is a prompt, not a fallback |
+| `ErrorNotices`, `ApiStatus` | status strip above the composer: `! <error>`, `! health: …`, `sending…`, `stopping…` |
+| MCP marks in the tray | one word at the header's right edge: `MCP Online` / `MCP Failed` (per-server detail later) |
+| New chat | `Ctrl-N`: the landing page, and no session until the first message |
+| `EmptyGreeting` + welcome composer | the landing page: the greeting centred in green, the composer under it |
+| Mode `ChoiceMenu` | `Ctrl-T` cycles, `/mode` names one; the word and the rail colour are the state |
+| `ModelEffortMenu` | `Ctrl-M`: one overlay with a model group and an effort group, `Use default` in each |
+| `SkillMenu` | `@` completion over the composer, with `· manual` and scope; accepting leaves `@id ` |
+| `ContextMeter` | the token count at the right edge of the composer's facts row |
+| Compact | `Ctrl-L` or `/compact`, behind a confirmation; divider row on `transcript_compacted` |
+| Composer command surface | `/models`, `/sessions`, `/workspaces`, `/new`, `/rename`, `/mode`, `/compact`, `/help` — each a keybinding's twin |
+| Nothing (the design promised `?`) | `?` from the transcript, or `/help`: a page of every key and command |
+| General settings | settings surface, section rail |
+| Model provider settings | settings surface, secrets masked |
+| Permissions settings | settings surface, two toggles |
+| Sandbox settings | settings surface, six fields and two choices |
+| MCP settings | settings surface: servers, the two config paths, trust, logs |
+| Audit log | settings surface: a paged service-call table, `Enter` expands a body |
+| `Composer` attachments | `/attach` and `/detach`; images by path |
+| `MermaidDiagram` | source fence |
+| `OpenedFile`, `openWorkspaceFile` | `/open <file>`, configured program only |
 
-## Phases
+## Not built
 
-### T0 — Skeleton and the pump
-
-**Goal** — a terminal app that renders a real transcript and nothing else.
-
-- `tui/mod.rs::run` owns the terminal: `ratatui::init`, a panic hook that
-  restores before the message prints, `ratatui::restore` on every exit path.
-- `bootstrap::build_app_state` for state. No `logs::init()` as-is: a debug build
-  writes tracing to **stderr**, which corrupts the frame. `logs::init_tui` is the
-  same file layer with no stderr layer in any build, and its files are named
-  `tui-<timestamp>.log` so a TUI run is distinguishable from the app's
-  `robi-api-`/`robi-dev-` files in the same directory. Pruning is per prefix, so
-  a TUI start never deletes the app's logs.
-- The four-source `select!`, the input thread, `Msg`, `Action`, `effects::run`.
-- `state/transcript.rs`: turn grouping, follow-the-bottom with a scroll lock that
-  yields on `PageUp` and re-arms at the bottom.
-- `theme.rs` from `visual-style.md`'s tokens, so the two front ends stay one
-  product.
-- A `TestBackend` harness: render `App::view` into a buffer and assert on a
-  string. This is the TUI's test strategy from the first commit.
-- Every message and every tool call is a **band**: a raised surface with a
-  one-cell rail on its left edge, one cell of horizontal padding, and one row of
-  padding above and below. The rail is the only vertical rule in the transcript
-  itself; the scrollbar, when there is one, sits in the gutter beside it.
-  — there is no drawn border, so the band contrast plus the rail is the whole
-  affordance. The rail's colour is what identifies the block. The rail cell
-  itself is `\u{258d}` (left three-eighths block) rather than the hairline `│`:
-  one box-drawing line is nearly invisible at a normal cell size, and the rail is
-  what a reader scans for. A block glyph costs the same one cell, so the wrap
-  width, the band width, and the scroll arithmetic are unchanged, and the colour
-  is still the whole signal — the glyph only decides how much ink it carries.
-
-  | Block | Band | Rail |
-  |---|---|---|
-  | User message | `--bg-user` | `--accent` (blue) |
-  | Tool call | `--code-bg` | `--ink-faint` (gray) |
-  | Composer | `--bg-surface` | `--accent` (blue) |
-
-  A user message is therefore a full-width band with the text left-aligned, not
-  a right-aligned capsule. The blue is the transcript's one piece of state:
-  the user's own turn. Machinery is gray. **The composer wears the blue rail
-  too**, because it is the user's turn before it is sent — the same column, the
-  same accent, so the two read as one thing at either end of the transcript —
-  and one row of canvas separates it from the transcript above, so the last row
-  of prose never reads as part of the band.
-- A tool call's card reads, in order:
-
-  ```text
-   │
-   │ # shell
-   │
-   │ $ cd /pocket && php artisan migrate --no-interaction
-   │
-   │ INFO  Running migrations.
-   │
-  ```
-
-  The heading is `# ` then the call's `description` argument or the tool's name,
-  in `--ink-muted`. A shell call with `unsandboxed: true` appends
-  ` · unsandboxed`, so the one property that changes what the command can touch
-  shows without opening the card: `# shell · unsandboxed`. A blank row separates
-  it from the contents; the subject line is `$ command`, with the `$` muted too
-  and the command in the card's ink; a second blank row precedes the output. **The output is not indented past `#` or
-  `$`** — all three start in the same column, so the card reads as one block
-  rather than a nested list.
-  At most `MAX_TOOL_OUTPUT_LINES` (6) lines of the result show, the cut counted
-  as `… (+N more lines)`. One blank row also separates every *block*, and that
-  one comes from `build_rows` alone, so inter-block spacing is uniform no matter
-  what a block does inside its own band. T2 replaces the output per variant and
-  adds expansion.
-
-**Exit** — `cargo run -p robi --features tui --bin robi` shows the most recent
-session of the active workspace, scrolls, and quits cleanly. One snapshot test
-renders a two-message transcript.
-
-### T1 — Send, stream, stop
-
-**Goal** — the M2 exit criteria, in a terminal.
-
-- Composer: `ratatui-textarea` on a `--bg-surface` band wearing the same blue
-  rail as a user message, two cells of horizontal padding inside the field, and
-  one blank row of canvas above the band. `Enter` sends, `Ctrl-J` inserts a
-  newline (`Alt-Enter` too, where a terminal reports it as one key — T2 binds
-  `Esc`, so the `Esc`, `Enter` ambiguity is why `Ctrl-J` is the documented one).
-  Draft per session, **in memory**, keyed the way `composerDrafts.ts` keys it. A
-  failed send restores the buffer and attachments.
-- `message_delta` → phase; `message_added` / `message_updated` /
-  `tool_call_updated` → `LoadMessage` for **that row**; `turn_finished` → reload,
-  then idle. Deltas never write text.
-- `Ctrl-C` sends `Stop` (T2 adds `Esc` as the same interrupt); a cancelled turn
-  leaves a resolvable transcript, so the view reloads rather than truncating.
-- Phase, elapsed, and a caret at the end of streaming text. The phase is the
-  status strip above the composer — `Thinking for 4s` with the webview's
-  `ThinkingDots` — not a header segment; T3 moved it there with every other
-  status.
-- Assistant prose rendered as markdown — headings, lists, tables, fenced code,
-  links, quotes, GFM alerts — through `tui-markdown`, styled from `theme.rs`.
-- Scrolling: `↑`/`↓` (when the composer is empty or the transcript has focus),
-  `PageUp`/`PageDown`, `Ctrl-U`/`Ctrl-D`, `Home`/`End`, and the mouse wheel. The
-  wheel is enabled next to raw mode and turned off before the alternate screen
-  goes.
-- The status strip's progress widget: eight cells with one moving head, at the
-  right edge of the strip above the composer, shown only while a turn runs or a
-  stop is in flight. T3 moved it there with the rest of the status.
-- The 2-second catch-up: while a turn is busy and no frame for the open session
-  has arrived, reload. Elapsed time and the quiet stretch are counted in 250 ms
-  ticks, not wall clock, so `update` stays a pure function.
-- A send while a turn is running **interrupts and queues**, as it does in the
-  GUI. T1 refused it, on the theory that `Enter` mid-stream more often means
-  "newline" in a terminal; T2 reversed that, because refusing made the terminal
-  disagree with the product in a way the user had to discover. `ChatRuntime::submit`
-  already replaces a pending instruction, so nothing had to be built.
-
-**Exit** — send a message, watch it stream, stop it, quit, restart, find the
-session intact. The turn ran through `SerializedChatRuntime` and the real
-provider.
-
-### T2 — Approval and tool cards
-
-**Goal** — the loop's pause invariant, made visible and unmissable.
-
-- **A pause takes the keyboard, off an empty composer.** When a call starts
-  waiting, the card is selected and focus moves to the transcript, so the first
-  `a` answers the question instead of landing in a message. It only does that when
-  the composer is **empty**: a draft is the reader's work in progress, and an
-  arriving pause is no reason to take the caret out of it. With a draft the card is
-  still selected and its rail still says it needs an answer, and the keyboard is
-  one `Tab` away. A detail view or a reason field the reader opened is never
-  interrupted, and a second call in the same batch follows the same rule.
-- **A waiting card wears an orange rail and moving dots.** The rail column every
-  card row shares is `--attention` (`#e39a3c`, the same value as `--mode-plan`,
-  under its own name) while the call is `pending`, `not_started`, **and the turn
-  is idle**, and the quiet `--ink-faint` otherwise. The idle half is the peer of
-  `needsDecision` in `toolCallView.ts`, and without it the rail was wrong for
-  every call between the model's response and its own execution: that is exactly
-  the `pending` + `not_started` state, because that is how a model's request
-  arrives. A shell command that runs without asking wore the rail and the label
-  of a question for the whole of that window.
-  The label row reads **waiting for approval** followed by one, two, or three
-  dots, advancing **once a second** — four 250 ms ticks a step, so a full cycle is
-  three seconds. A quarter-second flicker reads as machinery waiting on itself; a
-  slow, even beat reads as a prompt. That is what makes a pause visible when it is
-  *not* the selected card: the selection only ever marks one block, and a pause can
-  be anywhere in the transcript.
-  A card in the running window says **running…** instead, and its heading reads
-  `shell · running` rather than `shell · not started`: the turn is what the reader
-  is watching, and a call that is next in line is not a call that has stalled.
-  The phase is what tells those two apart, so a **session switch has to rebuild
-  it**: an opening session whose actor is still live opens at `Thinking`, from
-  `App::running` — the same set the list read fills — rather than at idle. The
-  frames that would have set it belong to the session that was on screen, and a
-  phase left at idle drew the in-flight call of a running turn as a question. For
-  the same reason `turn_started` and `turn_finished` keep `App::running` current
-  for a session that is *not* on screen, so a switch does not have to wait for a
-  list read to learn whether the actor is still there.
-- **The dots are painted, not stored.** A row whose text changed every second would
-  rebuild and rewrap the transcript once a second, and the scroll offset would
-  twitch. The dots play into the band's own padding instead: the view rebuilds the
-  label from `WAITING_LABEL` plus a fixed **three-cell** dot field, and `band_line`
-  pads the result to the content width. Fixed field, not appended dots, for one
-  reason: the first dot has to stay in its column, so growing to two and three
-  extends rightwards instead of shifting what is already on screen. Editing the
-  padded row text in place — the first attempt — made the row `width + dots` cells
-  long, and the band's fill saturated to nothing. The clock is a tick
-  counter on `App`, never the wall clock, so `update` stays a pure function of the
-  messages it has seen and `view` a pure function of the state.
-- **The activity line's dots sit in the same fixed field.** `Thinking for 4s .`
-  keeps its column as the marker advances, for the same reason as the waiting
-  card's: a fixed three-cell field after the text, never appended dots. The line
-  used to be a right-aligned header segment; T3 moved it to the strip above the
-  composer, where the webview puts it, and the header's right edge now carries the
-  one-word MCP summary instead.
-- **A selected block is lighter than the rest.** Every row of it is painted on
-  `--surface-hover` and filled to the frame's content width, so a message, a
-  paragraph, and a card all read the same way. This replaced a `▸` on a card's
-  heading, which was too quiet and left prose with no mark at all. The foreground
-  is kept — a heading stays muted, a diff stays green and red — because only the
-  background is saying "this is the one the keys act on".
-- **The arrows select; a key acts on the selection.** With the transcript
-  focused, `↑`/`↓` (and `j`/`k`) move a selection over the transcript's blocks. A
-  block is a user message, an assistant prose run, or **one tool call** — so every
-  card, pending or finished, is addressable. The selection is a `BlockRef`
-  (`message`, optional `call`), keyed on the message id rather than a row offset,
-  so it survives a rewrap, a reload, and a row arriving underneath it.
-- **There is no modal.** T2 shipped one because the GUI can disable a composer and
-  a terminal cannot. Selecting in the transcript replaces it: the pause is state
-  (`Approval`), not a mode, and nothing covers the frame. What replaces the
-  modal's *visibility* is that a pause takes the selection to the waiting card —
-  without that, a pause arriving mid-transcript would be invisible.
-- **The footer hint is contextual**, because the actions are: a selected pending
-  card offers `a approve · r reject · A approve all · Enter open · Ctrl-C decline`,
-  a finished card offers `Enter open`, and nothing selected shows the composer's
-  keys. A hint that offered approval on a card that already ran would be a lie the
-  user has to test.
-- **`Enter` opens a card in a detail view**: the whole body, uncapped (the band
-  stops at forty lines and an edit at twenty-four), its own scroll, `Esc` back
-  with the selection where it was. On a prose block it does nothing — a message
-  has no second view. The body is wrapped to `view::content_width` when the view
-  opens and again on `Msg::Resize`, because a `Paragraph` without `.wrap()`
-  truncates: one long shell command ran off the right edge and its tail was
-  unreachable. Rows are built in the state, so `offset` counts rows and the
-  `1-22 of 83` position stays honest.
-- **In-card expansion is dormant.** The detail view replaced it: growing the band
-  in place could push the turn it belonged to off the screen. `Render.expanded`,
-  the `tui.json` key, the expanded branch and the expanded shell/MCP original
-  fetch stay in the code behind `#[allow(dead_code)]`, so re-enabling is deleting
-  a marker. Nothing toggles them, so the set stays empty and no original is
-  fetched for them.
-- **A send interrupts and rejects, like the webview.** There is no busy refusal
-  and there is no pause protection: `ChatRuntime::submit` replaces a queued
-  instruction (`interrupt_if_running`), and `Agent::user_input` rejects a paused
-  turn's waiting calls with "the user sent a new message" before appending. The
-  terminal now inherits both rather than disagreeing with them, and clears its own
-  pause state as soon as the send is taken.
-- Card variants, matching `ToolCallCard`: edit diff, shell, MCP, retrieve,
-  delegate steps, generic. An edit shows the four changed lines it is asking
-  about, or the result's patch once it has run. A shell or MCP card shows six
-  lines; the detail view is what shows the rest, so an opened card no longer
-  fetches anything by itself — opening the view does, through
-  `OriginalStore::lookup`, the same body `getToolOriginal` serves the GUI.
-- **A card's line stops at two frame widths.** Lines are wrapped, not counted, so
-  a cap on *lines* said nothing about a result that is one enormous line: a JSON
-  body, a minified bundle, or a base64 blob arrived as a single line of thousands
-  of cells and wrapped into dozens of rows of one band, pushing the rest of the
-  turn a page away. Every line the band draws — heading, subject, and body —
-  is cut to `CARD_LINE_FACTOR` (2) times the frame width, with `…` as the mark,
-  and the cut is measured in cells so a run of wide characters cannot overflow
-  the frame. Two widths is long enough to read the shape of the line and short
-  enough that one result cannot own the transcript. The cut belongs to the
-  collapsed card only: `Enter` opens the detail view, which builds its own lines
-  from `tool_card::full_body` and draws them whole, so the full context is always
-  one key away.
-- **A retrieve card shows no output at all.** Its body is a page of *another*
-  call's log, so the transcript is the wrong place for it: the card keeps the
-  window — `# retrieve` over `> 0193a1b2 stdout`, the id and the stream — and one
-  muted `… Enter opens the output`. The page is built only by
-  `tool_card::full_body`, the uncapped form the detail view calls, so the two
-  cannot drift apart, and the transcript pays nothing for a log it would have had
-  to truncate anyway.
-- `awaiting_approval` while the window is unfocused → terminal bell, and the
-  title becomes **robi — approval needed** either way. No OS notification; that is
-  Tauri-only. Focus reporting is optional (DECSET 1004), so a terminal that does
-  not implement it simply never rings.
-- **A pause is not the end of a turn.** The loop emits `awaiting_approval` and
-  then `turn_finished` with outcome `paused`, because the actor really does exit.
-  That frame must not close the pause: the transcript is parked, not finished.
-- **A pause is entered from the transcript as well as from the frame.** Reopening
-  a session paused by an earlier run — a restart, or a switch back to it — selects
-  the waiting card the same way a live pause does, from the loaded transcript.
-  Without that, a pause on screen had no way in from the keyboard, and the only
-  remaining answer was "send a message to clear it". The list is `pending` approval
-  with `not_started` execution, which is the same predicate the loop uses, so a
-  call that ran without asking is never a prompt. Idle only: after a decision the
-  phase is `Thinking`, so a reload still in flight cannot re-list a settled call.
-
-**Exit** — a turn that needs approval selects its waiting card, `a` or `r` on it
-decides, and the turn resumes; a refusal reaches the model as a structured
-rejection. That is `Event::AwaitingApproval` →
-`ChatMessageService::decide_tool_call` → `Event::ToolCallUpdated` in
-[agent-loop.md](../core/agent-loop.md).
-
-### T3 — Sessions and workspaces
-
-**Goal** — you can get to any session without the mouse. **Done.**
-
-- Sessions overlay on `Ctrl-S`: a filter field with the keyboard, arrows over the
-  rows, `Enter` to open, `Ctrl-R` to rename, `Ctrl-D` or `Del` to delete behind a
-  one-line confirmation. Each row carries one cell of state: a braille spinner
-  while the actor runs, an `--accent` dot while the turn waits on approval.
-  **`New session…` is the first row**, so a fresh chat is the first thing under
-  the cursor when nothing is open, and `Enter` on it creates one. `Enter` on the
-  session that is already open still issues a read: "open" always means "show me
-  this transcript".
-- Workspace overlay on `Ctrl-W`: the eight most recently **selected** workspaces
-  followed by `Manage workspaces…` and `New workspace…`. The create screen is a
-  typed path with directory completion on `Tab`. The GUI's folder dialog has no
-  terminal equivalent, so the path is resolved with the tools' own resolver
-  (`~`, relative, absolute) and handed to `open_workspace`, which still refuses a
-  path that is not a directory.
-- **Managing workspaces is a view** (`mode` `manage`), not a screen of the
-  switcher: every workspace, filtered, with remove behind the confirmation, and
-  `Ctrl-N` to create. A menu is a thing you leave in one keystroke; reading paths
-  and deleting rows is a place you stay.
-- **Panels erase what is under them.** A `Block` paints a background colour but
-  leaves the characters, so an empty transcript's centred sentence read through
-  the switcher. Every panel clears its rectangle first, and every list row is
-  painted with its background applied *after* the text style, so a selected row
-  is one unbroken band — including the two action rows, which the theme helpers
-  were silently cancelling to canvas.
-- `robi [PATH]` — the process opens the workspace at `PATH`, or the working
-  directory. A path with no workspace is a prompt (`y` create, `n` switcher over
-  the question), not a fallback to whichever workspace an earlier run left open;
-  see *The workspace argument*.
-- **`Ctrl-N` opens the landing page and creates nothing.** A workspace with no
-  session open shows the webview's welcome: the time-of-day greeting
-  (`Good morning` / `afternoon` / `evening`, in `--mode-ask` green) centred above
-  the composer. The session row is created when the first message is sent —
-  `Action::StartSession` creates and submits in one step — so opening a workspace,
-  reading the list, and leaving never leaves an empty chat behind. A failed first
-  send keeps the row and puts the text back in the field.
-- `Ctrl-R` renames the open one.
-- A status strip above the composer: `! <app error>`, `! health: <reason>` from a
-  `list_workspaces` probe every five seconds, and the turn's own activity. The
-  HTTP health route is not called: the terminal does not speak HTTP, and a store
-  that answers is the fact the route is standing in for.
-- The frame keeps one blank row above the header and one below the hint
-  (`view::FRAME_PAD`), and one between the composer's underside and the hint.
-  Chrome that touches the terminal's edge reads as cut off rather than placed;
-  the transcript pays for those rows out of `body_height`.
-- One faint row of `\u{2500}` under the header, exactly the content width: the
-  frame draws no other border, so a single line is enough to say the bar above is
-  chrome and the page below is the conversation.
-- A one-word MCP summary at the header's right edge — `MCP Online`, `MCP Failed`,
-  `MCP Starting`, `MCP Offline` — because a terminal tray would cost cells and
-  say less; a status surface can carry the per-server detail later.
-- A gray `Worked for 2m 5s` under every closed turn, the webview's turn footer,
-  computed from the turn's first and last message ids.
-- `robi.session.v1.*` frames refetch the list and never the transcript;
-  `robi.mcp.v1.status` refetches the marks for the active workspace.
-- Choosing a workspace also focuses its MCP servers once, the peer of
-  `focusOpenWorkspace` in `workspaceStore.ts`, so the marks have something to
-  report without waiting for a turn.
-
-**Exit** — create a workspace by path from inside the TUI, create and rename a
-session, delete one, and see a second one marked running while a turn is in
-flight.
-
-### T4 — Modes, model, effort, skills, context
-
-**Goal** — everything the composer carries, minus attachments. **Done.**
-
-- **The facts row is the composer band's last row**: `Agent · GLM-5.3 ·
-  OpenCode Go · High` on the left, the token meter on the right. It is the row
-  `view/composer.rs` already reserved as the band's bottom padding, so the band does
-  not grow and T3's layout is untouched. See *The composer band*.
-- **The rail is the mode.** Agent `--accent`, ask `--mode-ask`, plan `--mode-plan`,
-  on the user band and the composer — not on the assistant's reply, which is the
-  model's output rather than a statement of mode. The colour follows the mode a
-  message was **submitted** under, so a plan-mode message keeps its orange after
-  `Ctrl-T`; see *The mode on the rail*.
-- `Ctrl-T` cycles ask → plan → agent, writing `mode` on the session row or the draft
-  when there is no row yet.
-- `Ctrl-M` opens one picker over `pickable_models` — `tool_capable()` filtered by the
-  provider-enabled settings, the same function `/api/v1/models` calls. That helper
-  is lifted, not copied; see *Gaps*. **Effort comes first**: three fixed rows should
-  not sit below thirty models.
-- **Two sigils.** `@` completes this workspace's skills (`· manual` and scope) and
-  leaves `@id `; `/` completes commands, and each one is a keybinding's twin. See
-  *The two sigils* and *Composer commands*.
-- A leading `@` or `/` that names nothing is **refused without being sent**, and the
-  field keeps its text.
-- The meter is `contextUsage.ts`'s estimate, ported; `Ctrl-L` compacts behind a
-  confirmation, and the divider appears on `transcript_compacted`.
-- `?` from the transcript, or `/help`: a page of every key and command, sectioned,
-  with its own scroll. The key was documented since T0 and never mapped.
-
-**Exit** — cycle the mode mid-session and watch the band and the new turn's rail
-change colour while the earlier turns keep theirs; pick another model and put it
-back with `Use default`; type `@` and accept a skill; send, press `Ctrl-L`, answer
-`y`, and see the divider and a smaller meter; type `/nope` and get a refusal with
-the text still in the field.
-
-### T5 — Settings
-
-**Goal** — configure the app without leaving the terminal. **Done.**
-
-- **One surface, six sections**, in the GUI's row order: General, Model
-  providers, Permissions, Sandbox, MCP, Audit log. The rail is the nav; `h`/`l`
-  (or `←`/`→`) move it and `j`/`k` move the row. See *The settings surface*.
-- **A field is explicit, because a terminal has no blur.** `Enter` opens an
-  editor band, `Enter` applies, `Esc` reverts. A toggle flips and a choice
-  advances on `Enter` at once, since there is nothing to type. An empty buffer
-  clears the key — except on a secret, where the service refuses to remove one, so
-  an empty buffer leaves the stored credential alone.
-- **A secret is one bit.** `effects` reduces a credential read to
-  `configured: bool` before the outcome exists, so the plaintext never enters
-  `App`; the row draws `••••••••`, and the editor band starts empty.
-- **The audit log is the TUI's own**, not a lift: the webview records HTTP with an
-  `openapi-fetch` middleware, and the terminal records service calls in
-  `effects::dispatch`. See *The audit log*.
-- **A write is followed by a read.** `saved · Model` appears over the surface, and
-  both `LoadSettings` and `LoadModels` are re-issued; a refusal reverts the row and
-  shows the service's own sentence.
-
-**Exit** — set an API key from the TUI, press `Ctrl-C` twice (`Esc` out of the
-surface first, or let the second press leave the process), start a turn that uses
-it. Then set `max_iterations` to `abc` and watch the row revert with the service's
-own sentence under the table.
-
-### T6 — Attachments and the graphical remainder
-
-**Goal** — close the parity gap on the chat surface, and name what is
-permanently out. **Done.**
-
-- **Attachments are two commands, not a menu.** `/attach <path>` reads one file
-  into the composer; `/detach` takes every one off and `/detach <name>` takes
-  one. An `@` file picker was the plan and was dropped: a command takes the path
-  the reader meant without a per-workspace file index, a relaxed `@` token rule,
-  or an `ignore` walk behind the menu — and the line they typed is its own record
-  of what was attached. `@` stays skills-only.
-- **A path may be relative, `~`, or absolute.** Relative resolves against the
-  workspace root; an attach outside it lands as `path: None`, name only, because
-  an explicit attach is the consent and the GUI's picker does the same.
-- **Text or image is decided by the bytes.** An image signature is an image
-  (10 MiB) with its bytes still bound for the model; otherwise the NUL-and-UTF-8
-  rule makes it text (64 KiB). `MAX_ATTACHMENTS`, `MAX_TEXT_FILE_BYTES` and
-  `MAX_TEXT_TOTAL_BYTES` are the GUI's numbers, now shared through
-  `domain::chat_message::attachment` rather than restated.
-- **A path may carry `:start-end`.** `/attach src/app.rs:40-80` attaches those
-  lines, which is how a file over the text cap gets in at all; the chip says
-  `(40-80)` and the model's block says `lines="40-80"`. A clamped tail reports
-  the lines it actually took.
-- Images by path: no thumbnail, a `[image name, 1.2 MB]` chip in the composer.
-  The bytes still travel to the model, and the transcript shows
-  `[image, image/png]` — the stored attachment is an id and a media type, so the
-  name and weight are the composer's.
-- **`Backspace` on an empty field takes the last attachment off**, the peer of the
-  GUI chip's `×`; `/detach` is the spelling that names one.
-- Mermaid fences render as source with the language on the fence line, never as a
-  diagram.
-- **Opening a file is `/open <path>` and nothing else.** The command resolves the
-  path inside the workspace and hands it to the configured `file_open_command`. It
-  never falls back to `$EDITOR`, never suspends the terminal, and never opens
-  anything in-process: when no command is configured it says so and stops, which
-  is the same refusal `POST /workspaces/{id}/open` returns. A terminal user sees
-  the file in the editor they already chose for the GUI.
-- **Both lifted, in the same change**, with the `web_api` callers switched over —
-  see *Gaps to lift out of `web_api`*.
-
-**Exit** — `/attach src/error.rs`, send it, see it in the user message and in the
-model's context; `/attach shot.png` and see `[shot.png, 1.2 MB]` with the bytes
-reaching the provider; `/detach src/error.rs` leave the image and `/detach` leave
-nothing; render an assistant message containing a mermaid fence without
-panicking; `/open src/error.rs` land in the configured program and get a clear
-message rather than a fallback when none is set.
-
-### Deliberately not planned
 
 | Not built | Why |
 |---|---|
@@ -1463,38 +1023,16 @@ one page size; a second cursor inside one section would be a mode within a mode.
 sequence number, so a call arriving at the front moves the expansion down with the
 row it belongs to rather than onto its neighbour.
 
-## Gaps to lift out of `web_api`
+## Shared logic
 
-Four pieces of logic a controller owned and the TUI also needs. Each one is
-**lifted into `domain` (or `agent`), never copied**: two front ends reading one
-implementation is the point of the module boundary. Three landed in T4 with their
-callers switched over.
-
-| Logic | Today | Needed by | Action |
-|---|---|---|---|
-| Attachment ingestion — `build_files`, `classify_path`, `decode_base64`, `decode_text`, `matches_media_type` | `web_api/chat_message.rs` | T6 | **Done**, as `domain::chat_message::attachment`; the handler maps `AttachmentError` to its statuses and keeps `FileAttachmentInput` as the wire DTO |
-| Provider-enabled model filter — `provider_on` + `tool_capable` | `web_api/models.rs` | T4 | **Done**, as `adapters::model_source::pickable_models`; the route calls it |
-| User-invocable skill list — `scan` + the filter | `web_api/workspace.rs` | T4 | **Done**, as `agent::skills::user_invocable`; the handler also moved its scan onto `spawn_blocking` |
-| Model and effort resolution — override → mode key → fallback → default | `adapters/model_source.rs::provider_settings` | T4 | **Done**, as `effective_choice`; the builder and the facts row both read it |
-| File opener — `spawn_opener`, template rendering, the 10-second wait | `web_api/workspace.rs` | T6 (`/open`) | **Done**, as `agent::workspace::{argv_for, open}` with `absolute_inside` in `agent::workspace::paths`; both callers keep the same refusal when the command is unset |
-
-The audit log is the one row T5 did **not** lift: the webview's lives in the
-client, over HTTP, and the terminal makes no HTTP. It is a port at a different
-boundary — see *The audit log* — and there is no shared implementation to want,
-because the thing being recorded is different.
-
-The docs merge (`merge3`, `version_hash`, `docs_edits`, the `409` path) and the
-review reader stay where they are: with no docs or review surface, the TUI never
-calls them, and two front ends do not need one implementation of something only
-one of them uses.
-
-Eradicated on sight: `#[utoipa::path]`, status codes, `Json` wrappers,
-`parse_session_id`, CORS, the multipart body limit, the SSE keep-alive.
-
-`ingest_multipart` is the interesting one. It is not HTTP logic — it is "turn a
-name and bytes into an `ImageAttachment` or a `FileAttachment` within the size
-caps". It belongs in `domain/chat_message`, and the controller keeps only the
-multipart parse.
+Logic a `web_api` controller owned and the TUI also needs is lifted into
+`domain`, `adapters`, or `agent`, never copied: attachment ingestion
+(`domain::chat_message::attachment`), the pickable model list
+(`adapters::model_source::pickable_models`), the user-invocable skills
+(`agent::skills::user_invocable`), model and effort resolution
+(`effective_choice`), and the file opener (`agent::workspace::{argv_for, open}`).
+The audit log is the exception: the webview's lives in the client over HTTP, so
+the terminal records its own on `effects::dispatch`.
 
 ## Persisted UI state
 
@@ -1530,7 +1068,7 @@ collapsed directories, docs-tray width, UI scale.
    loses `robi_core::message::Message` — a strictly better type with the approval
    and execution status enums intact. Nothing about a same-machine second front
    end justifies a socket.
-2. **A TUI as a Tauri-managed sidecar.** Rejected for T0–T6. Same cost as 1, plus
+2. **A TUI as a Tauri-managed sidecar.** Rejected. Same cost as 1, plus
    process lifecycle. Process placement stays **D3** and this page does not
    reopen it.
 3. **A new crate now.** Rejected, above. A feature gate isolates the dependency
@@ -1839,105 +1377,59 @@ collapsed directories, docs-tray width, UI scale.
   a `!` is `DANGER`, `MCP Online` is `SUCCESS`, and a `Worked for` row is
   `INK_MUTED`.
 
-- T4, the two sigils: prose sends; a leading `@id` sends unchanged; `/nope`,
+- the two sigils: prose sends; a leading `@id` sends unchanged; `/nope`,
   `@nope`, a lone sigil, `/create-skill` and an argument where none is taken each
   refuse with their own sentence; a sigil mid-line and a command on a second line
   are prose. A refusal leaves the field exactly as it was and sets a `DANGER`
   footer notice.
-- T4, the two menus: the trigger (line start, after a space, inside a word, a
+- the two menus: the trigger (line start, after a space, inside a word, a
   second line, a bare sigil), the rows a query matches, `· manual` and scope, and
   the replacement length on a multibyte line — with a test that the rewrite
   *replaces* the token, because `delete_str` runs forward from the cursor.
-- T4, the rail: `mode_ink`'s three values are the tokens'; a stamped user band keeps
+- the rail: `mode_ink`'s three values are the tokens'; a stamped user band keeps
   the mode's ink after the session has moved on, an unstamped one follows the session,
   and **the reply under it is `--ink-faint` in every mode** — the reply is the model's
   output, so a mode colour there was the transcript claiming the assistant was in ask
   or plan mode. A **waiting card in a plan-mode turn is cyan and not `MODE_PLAN`** —
   the case the old shared value made invisible.
-- T4, the keys: `Ctrl-T` cycles and issues one `SetSessionMode`, and on the landing
+- the keys: `Ctrl-T` cycles and issues one `SetSessionMode`, and on the landing
   page changes the draft and issues nothing; `Ctrl-M` opens the picker on the row in
   force; `Ctrl-L` is refused while a turn runs and opens the confirmation when idle,
   where `n` sends nothing and `y` is one `Compact`.
-- T4, the help page: every entry is filed where `section_of` puts it, no key is
+- the help page: every entry is filed where `section_of` puts it, no key is
   listed twice in a section, every `BuiltIn` appears in the generated Commands
   section, `/help` names `?`, and the scroll stops at both ends. `/help` opens with
   no session at all; `?` from the composer is a character and from the transcript
   opens the page; `PageDown` inside it moves the page and leaves the transcript's
   offset alone.
-- T4, the band: the facts row is the band's last row with a blank row above it — both
+- the band: the facts row is the band's last row with a blank row above it — both
   asserted on cell contents, the rail glyph trimmed before the gap is judged empty —
   and a cell test pins the separator's background to `--surface`, because a
   `--bg-canvas` dot in a band is invisible to a glyph assertion. The row drops the
   meter, then the provider, then the effort as the band narrows, never the mode.
-- T4, one overlay style: the picker and the completion menu both draw a bordered
+- one overlay style: the picker and the completion menu both draw a bordered
   panel with a title, a panel row's cell background is the panel's own, and a
   confirmation reports `prompt_rows() == 0` — it is a panel, so the transcript keeps
   its rows. The picker's groups put effort first, and the test walks to the first
   model by *kind* rather than by counting rows, so a reorder fails only where it is
   wrong.
-- T5, the table: four tests hold it against the store — every key is one
+- the table: four tests hold it against the store — every key is one
   `known_setting` returns, a `Secret` field is exactly a secret key, every `Choice`
   option is a value the service accepts, and no key appears twice. A fifth pins the
   six section titles to `SettingsLayout.tsx`'s pages.
-- T5, the surface: `Ctrl-,` and `/settings` land on General with the rail's six
+- the surface: `Ctrl-,` and `/settings` land on General with the rail's six
   titles; the Sandbox page shows the defaults the first read wrote (`OS`,
   `robi/agent:0.1.0`, `4096`, `Sandboxed`, `off`); a 50-column frame folds the rail
   and names the section in the title. A stored credential draws bullets and
   `plain(key)` is `None`, which is the reduction asserted rather than assumed.
-- T5, the writes: the second `Enter` sends exactly one `SaveSetting` with the
+- the writes: the second `Enter` sends exactly one `SaveSetting` with the
   buffer appended to the stored value; an empty buffer on a secret sends **nothing**
   and on a plain key sends `None`; a toggle sends the other word and the row follows
   the keystroke before the store answers; a `Choice` advances `on` → `off`; a
   `SettingFailed` puts the service's sentence in the footer and issues one
   `LoadSettings`; a `SettingSaved` names the field and re-reads models **and**
   settings. `Esc` closes the band, and the second `Esc` leaves.
-- T5, the keys: `j`/`k` move the row, `PageDown` moves a page, `q` does nothing,
+- the keys: `j`/`k` move the row, `PageDown` moves a page, `q` does nothing,
   and the audit table's `Enter` expands the selected row, draws its body, and folds
   it again. `Ctrl-C` closes the settings, help, and detail views instead of
   quitting, which it had done from all three.
-
-## Implementation order
-
-1. Workspace dependency, feature, `[[bin]]`, `tui/mod.rs::run`, terminal
-   lifecycle, and a `TestBackend` harness that renders one `Paragraph`. Proves the
-   plumbing before any state exists.
-2. `Msg` / `Action` / `effects::run` and the input thread.
-3. `state/transcript.rs` and `view/transcript.rs` reading `list_messages`. This is
-   T0.
-4. Composer, `Submit`, the event pump, phases and catch-up. **T1, done.**
-5. The card variants, then approvals on the selected card and the detail view.
-   **T2, done.** The modal shipped first and was replaced: covering the frame was
-   the wrong answer to "a terminal has no disabled composer", and selecting a card
-   answers it without taking the keyboard away.
-6. Sessions and workspaces overlays, then the status surface. **T3, done.** The
-   confirmation and the visible prompt came with it: the reject reason had keys
-   but no view from T2, and one shared one-row prompt fixes both. The status
-   surface is a strip above the composer rather than a bar below it, plus the
-   header's MCP word and the per-turn `Worked for` footer. The phase's last pass
-   took the startup path (`robi [PATH]` and the missing-workspace prompt),
-   lifted managing workspaces out of the switcher into its own view, put
-   `New session…` first in the sessions overlay, and fixed two things only the
-   screen showed: a highlighted action row that was not, and an empty state
-   reading through a panel.
-7. Lift the model-filter helper and the model/effort resolution; the mode label
-   and the mode-coloured rail; modes, the picker, the two sigils, the confirmation,
-   and the help page. **T4, done.** The phase shipped the facts row inside the
-   composer band rather than above it, added a rail to assistant prose (the one
-   layout change), stamped the mode on each turn's user message so history keeps
-   its colour, took `--attention` to cyan now that a plan-mode turn is orange
-   throughout, and implemented `?` — the one key the global bindings table had
-   promised since T0 and nothing had mapped.
-8. Settings surface. **T5, done.** Six sections in the GUI's order, four field
-   kinds, and the audit table ported from the webview's client-side request log onto
-   `effects::dispatch`, since the terminal makes no HTTP. The phase also corrected
-   the parity map, which had never listed the GUI's Sandbox page, and gave
-   `Ctrl-C` the branch the keyboard table had always promised: it closes the
-   settings, help, and detail views rather than quitting from them.
-9. Lift the file opener and the attachment ingestion together; `/attach`,
-   `/detach` and `/open`; the chips row; the mermaid pin. **T6, done.** The phase
-   replaced the planned `@` file picker with two commands — a menu over a
-   per-workspace index needed an `ignore` walk, a relaxed `@` token rule, and a
-   Cargo feature edge, and a path typed after a command is the same gesture with
-   none of that. It also added a `:start-end` suffix, without which a text file
-   over 64 KiB could not be attached at all, and `file_open_command` to the
-   General settings page, so a terminal-only install can configure `/open`.

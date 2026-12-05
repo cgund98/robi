@@ -12,7 +12,7 @@ delivery stays in [events-sse.md](events-sse.md).
 | Streaming caret and painting `message_delta` text | Later on this page. The assistant row is stored only when the model stream finishes, so this cut does not paint tokens |
 | Syntax highlighting, copy, retry, edit-and-resend | Later on this page. Assistant text is Markdown; highlighting is not |
 | Mermaid diagrams | This page. A fenced `mermaid` block renders as a diagram in assistant text, on a plan page, and in the markdown file preview |
-| Grant and session-allow editing | `docs/src/design/workspace/permissions.md` (M3) |
+| Grant and session-allow editing | [read-tools.md](../tools/read-tools.md) |
 | Creating the session row | [persistence.md](../persistence/persistence.md). The shell delays that call |
 | `/id` skill mentions and the **Using** row | [skills.md](../reach/skills.md) |
 | A shell card showing the uncompressed command output | [shell-output.md](../compression/shell-output.md). The transcript body the model sees may be the compressed view |

@@ -1,4 +1,4 @@
-# Setting up MCP servers
+# MCP servers
 
 The **Model Context Protocol** (MCP) lets Robi call tools that other programs
 provide. Robi is an MCP **host** (client): it connects to servers you configure,
@@ -7,9 +7,6 @@ and each remote tool joins the assistant's registry as
 
 MCP tools are registered in **agent** mode only. Ask and plan keep their built-in
 tool sets, and subagents never receive MCP tools.
-
-This guide is the walkthrough. For how the host behaves under the hood, see
-[MCP](../concepts/mcp.md).
 
 If you would rather be walked through it, load the bundled `configure-mcp`
 skill (`/configure-mcp`, or just ask to add an MCP server). It asks where the
@@ -25,7 +22,7 @@ Two JSON files share one shape:
 - `<workspace>/.robi/mcp.json` — servers for one project.
 
 Either edit the file directly, or open **Settings → MCP**. That page lists the
-servers Robi knows about and their connection state (the same list as the tray
+servers Robi knows about and their connection state (the same list as the marks
 in the top bar), shows both files as stored, and points at where the server logs
 live. It has a **Refresh** button to reread the files and the list. A missing
 file is an empty server list.
@@ -156,10 +153,11 @@ Switching workspaces, or deleting one, closes its servers. A server that drops
 restarts with backoff (1s, 2s, 4s, 8s, then 30s), at most five times in ten
 minutes; after that it is `failed` until you retry or change the config.
 
-The sidebar **MCP** tray shows a mark per configured server, coloured by status —
-`connected`, `starting`, `failed`, or `disconnected`. Hovering a mark shows the
-name, status, and (when connected) its tool count, and clicking it opens
-**Settings → MCP**.
+The top bar's overflow menu shows a mark per configured server, coloured by
+status: `connected`, `starting`, `failed`, or `disconnected`. Hovering a mark
+shows the name, status, and (when connected) its tool count, and clicking it
+opens **Settings → MCP**. `GET /api/v1/workspaces/{id}/mcp` returns the same
+list, with each server's icon. Icons are cached in `~/.robi/mcp-icons.json`.
 
 **stdio** servers run with a scrubbed environment — no `DYLD_*`, `LD_PRELOAD`,
 `LD_LIBRARY_PATH`, or any name containing `KEY`, `TOKEN`, `SECRET`, `PASSWORD`,
@@ -251,6 +249,5 @@ in [MCP output](../design/compression/mcp-output.md).
 
 ## Next
 
-- [MCP](../concepts/mcp.md) — how the host behaves.
 - [Subagents](../concepts/subagents.md) — why children never get MCP tools.
 - [Approvals](../concepts/approvals.md) — how the approval gates compose.

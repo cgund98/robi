@@ -131,25 +131,10 @@ appears immediately, before the stored row exists.
 
 **Where a range comes from.** The composer never sets one: the OS file picker and
 a drop have no notion of a source line, so the composer only ever produces
-whole-file attachments (`filename`, no range). A range is a producer concern, and
-both built producers are currently removed from the app (streamlining S5 and S2):
-
-- The docs viewer's add-to-chat button slices a hovered block's raw markdown
-  lines (`attachmentFromDocument` in `src/features/docs/docAttachment.ts`) and
-  hands the composer a ready `FileAttachment` with `start_line` and `end_line`.
-  The block's source range comes from `data-md-lines`, which
-  `AssistantMarkdown`'s document mode takes from the mdast `position`
-  react-markdown carries on every element — the file line, not a rendered one.
-  See [docs-viewer.md](docs-viewer.md#attach-a-line-to-chat).
-- The review screen's **Reject with reason** sends directly rather than handing
-  off to the composer. It builds one attachment from the hunk's `new_start` /
-  `new_count` range (`src/features/review/reviewAttachment.ts`), or a whole-file
-  attachment, then decides the reject, returns to the chat, and calls
-  `sendInstruction`. See [code-review.md](../review/code-review.md).
-
-Both stay in the tree behind `showSurface('docsViewer')` and
-`showSurface('reviewScreen')`. The tray handoff below is what a restored producer
-would call.
+whole-file attachments (`filename`, no range). A range comes from a producer
+outside the composer. The docs viewer and the review screen were the two
+producers, and both were removed in M11, so nothing in the app sets a range
+today. The handoff below is what a new producer would call.
 
 The producer does not pass the attachment down as a prop, because attaching a
 line opens the chat tray and the composer is not mounted until it does. It calls
@@ -158,8 +143,7 @@ a keyed one-shot queue, and the composer drains it on mount and on each request.
 The key is the composer's `draftKey` — the selected session id, or `draft` when no
 session is selected, so a line attached with no chat open lands in a new chat. The
 drained attachment goes through the same caps as a picker or a drop
-(`appendAttachments`). A future code viewer on the M10 shared editor is the next
-producer, and it uses the same handoff.
+(`appendAttachments`).
 
 ## Prefix caching
 

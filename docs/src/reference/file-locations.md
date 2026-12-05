@@ -18,7 +18,7 @@ variable says otherwise. The directory is created mode `0700` on first use.
 | `~/.robi/mcp.json` | User-scoped MCP server config. |
 | `~/.robi/mcp-icons.json` | Cached MCP server icons (capped at 256 KiB). |
 | `~/.robi/logs/` | Process logs. One file per start: `robi-api-<timestamp>.log`, `robi-dev-<timestamp>.log`, or `tui-<timestamp>.log`. Each prefix is pruned on its own; the newest prior file is kept, older than seven days is pruned. |
-| `~/.robi/logs/mcp/<server_id>/` | One MCP server's logs, one `mcp-<timestamp>.log` per connection. Mode `0600`. See [MCP](../concepts/mcp.md). |
+| `~/.robi/logs/mcp/<server_id>/` | One MCP server's logs, one `mcp-<timestamp>.log` per connection. Mode `0600`. See [MCP servers](../guides/mcp-servers.md#logs). |
 
 The lock files are empty apart from one line naming the holder: `pid 4812 scope
 turn database sqlite://… at …`. A refused process reads that line, so the message
@@ -64,7 +64,7 @@ A workspace is a directory you opened in Robi. Three things may be written into
 it:
 
 - `<workspace>/.robi/mcp.json` — a project-scoped MCP server config. It does not
-  start until you trust the current file hash. See [MCP](../concepts/mcp.md).
+  start until you trust the current file hash. See [MCP servers](../guides/mcp-servers.md#4-enable-and-trust).
 - `<workspace>/.robi/skills/` — project skills, found by the skill scan. See
   [Skills](../concepts/skills.md).
 - `<workspace>/.robi/plans/<name>/PLAN.md` and `TODO.md` — a plan and its

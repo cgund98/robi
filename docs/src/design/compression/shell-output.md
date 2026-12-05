@@ -6,8 +6,7 @@ how the model gets the capped stdout and stderr back. It is the log row of
 256 KiB stream cap stay in [shell-tool.md](../tools/shell-tool.md). The session
 database that holds the original stays in [persistence.md](../persistence/persistence.md).
 
-JSON arrays and search hits are not this page. They remain
-`docs/src/design/compression/tool-output-compression.md`.
+JSON arrays and search hits are not this page, and have no design yet.
 
 ## What this page does not cover
 
@@ -15,8 +14,8 @@ JSON arrays and search hits are not this page. They remain
 |---|---|
 | Whether the command runs, and the 256 KiB cap on each stream | [shell-tool.md](../tools/shell-tool.md) |
 | Which MCP result uses this collapser | [mcp-output.md](mcp-output.md). The line pass calls this collapser. JSON takes that page's own pass |
-| Crushing JSON or a `grep` result | `docs/src/design/compression/tool-output-compression.md` |
-| The context meter drawing the saving | [roadmap](../../roadmap.md) F3.4. This page says the compressor reports bytes in and bytes out |
+| Crushing JSON or a `grep` result | Not designed yet; see [roadmap](../../roadmap.md) M9 |
+| The context meter drawing the saving | [context-management.md](../workspace/context-management.md). This page says the compressor reports bytes in and bytes out |
 
 ## Problem
 
@@ -256,7 +255,7 @@ eleven are not copied.
 
 `<<<ROBI_LOG` is the marker prefix. It is not a comment and it is not
 source. `edit_file` and `write_file` reject `<<<ROBI_` in `old_string`, `new_string`, and
-`content`, as [editing-tools.md](../tools/editing-tools.md) specifies.
+`content`. Those tools exist only with `--features edit-tools`.
 
 A green `cargo test` of a few hundred tests becomes the progress summaries,
 one test summary, and the real `test result:` line. That result is under

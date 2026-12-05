@@ -13,8 +13,8 @@ the design doc for the chat-instruction half of **M2** in the
 | The turn state machine, cancellation inside a model turn, and how a tool call is settled | [agent-loop.md](../core/agent-loop.md) (M0) |
 | Schema, migrations, chat-session CRUD, and the message route table | [persistence.md](../persistence/persistence.md) (M2) |
 | Provider wire format, retries, and the delta stream | [providers-streaming.md](../providers/providers-streaming.md) (M1) |
-| Streaming those deltas to the window | `docs/src/design/core/architecture.md` and `docs/src/design/shell/chat-ui.md` (M2). This slice has no SSE |
-| Which tools need approval | `docs/src/design/workspace/permissions.md` (M3) |
+| Streaming those deltas to the window | [events-sse.md](events-sse.md) and [chat-ui.md](chat-ui.md). This slice has no SSE |
+| Which tools need approval | [read-tools.md](../tools/read-tools.md), [approvals](../../concepts/approvals.md) |
 | The model writing a title after a completed turn | [Session title](#session-title) on this page |
 
 ## Problem
@@ -250,6 +250,15 @@ and `Failed` stores `failed`. That write happens after the actor clears its
 running slot, and it publishes the same event. The
 loop does not read the column.
 
+These writes happen after the slot lock is dropped, so two of them could land
+in either order: a submit's `pending` after the actor stored the outcome of
+the turn it started, or an old actor's display after the next turn wrote
+`pending`. Each write takes a ticket from its slot under the slot lock, in the
+same critical section as the `running` change it describes. It is stored
+through a lock for that session alone, and dropped if a newer ticket has
+already been stored, so the row always ends at the newest transition. The
+slot map's lock is not held across the write.
+
 Each of those writes also settles the row, since `pending` is the only display
 written while a turn runs. That is what keeps the startup repair down to the
 sessions a killed process was mid-turn in. See
@@ -270,7 +279,11 @@ sessions a killed process was mid-turn in. See
 
 `submit` builds the session tool registry for the stored mode and reads that
 mode's override, then asks `models` for a model with that registry, mode, and
-choice, before it marks the session running. `build` receives both. A missing
+choice, before it marks the session running. `start_actor`, `start_decision`,
+and `start_compact` also read `max_iterations` from settings before they take
+the slot lock. An error there leaves the slot idle; read after the slot was
+marked running, it would leave a running slot with no actor, which accepts
+every later submit and never runs it. `build` receives both. A missing
 session, a missing key, an unknown model, or a bad effort returns the error
 and leaves the slot idle. An actor that is already running keeps its model
 and its tools; the instruction replaces the pending one. A mode or choice
@@ -351,6 +364,10 @@ to the factory.
   slots. The next submit builds a new actor. A transcript that is waiting on
   approval is rejected by that submit and then the new instruction runs.
 - `GET` during a write is a normal SQLite read. It does not wait on the actor.
+- A settings read that fails before an actor starts returns the error. The
+  slot stays idle, so the next submit tries again and `stop` returns at once.
+- A `turn_display` write older than the one already stored is dropped and
+  logged at debug.
 
 ## Testing
 
@@ -370,6 +387,12 @@ to the factory.
   `NotFound` for submit, list, and get; a real instruction is passed through
   and list reads the store. Get returns the message with that id, and a
   missing message id is `NotFound`.
+- A settings store whose reads fail: submit returns the error, no session is
+  listed as running, a second submit fails the same way, and `stop` returns.
+- Display tickets: a write with an older ticket than the stored one is
+  dropped, and a newer one is stored. A turn that fails leaves `failed`.
+- `settle_lease` called for an older generation than the slot's keeps the
+  lease; called for the slot's own generation, it releases it.
 - A completed turn on an unnamed session stores the model's title and publishes
   `robi.session.v1.updated`. A session that already has a title does not ask the model
   again. A failed turn leaves the title null.

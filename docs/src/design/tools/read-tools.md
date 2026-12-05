@@ -1,45 +1,29 @@
-# Read tools
+# Read tools and path rules
 
-> **Disabled in M11. Kept for reference.** `read_file`, `list_dir`, `find`, and
-> `grep` are not registered; the shell reads and searches. `grant` and `retrieve`
-> stay: `grant` persists an outside-workspace allow the sandbox honours, and
-> `retrieve` reads back a folded shell stream. The tools and the path filter
-> below still exist behind the `read-tools` Cargo feature. `read_code` and its
-> tree-sitter outline are deleted; see
-> [streamlining.md](../../streamlining.md#s1--shell-first-editing).
-
-This page defines the read-only workspace tools and the session path
-filter they share. It is the design for **F3.1** in the
-[roadmap](../../roadmap.md). Approval cards stay in `docs/src/design/workspace/permissions.md`.
-The shell sandbox stays in `docs/src/design/tools/shell-tool.md`. Schema and `PATCH`
-stay in [persistence.md](../persistence/persistence.md).
-
-## What this page does not cover
+The default build registers none of the read tools: the shell reads and
+searches. This page is kept for the part that is still live, the session path
+filter and `grant`, which the shell sandbox enforces on every command. The four
+read tools come back with `--features read-tools`; their contract is at the end.
+`retrieve`, the other tool that survived S1, is in
+[shell-output.md](../compression/shell-output.md).
 
 | Topic | Where it belongs |
 |---|---|
-| Per-call approval and session grants | `docs/src/design/workspace/permissions.md` (M3) |
-| OS sandbox for a shell tool | `docs/src/design/tools/shell-tool.md` (M4) |
-| Compaction when a read fills the window | `docs/src/design/workspace/context-management.md` (M3) |
+| The sandbox that enforces these rules | [shell-tool.md](shell-tool.md) |
+| Compaction when a read fills the window | [context-management.md](../workspace/context-management.md) |
 | How the actor is built | [chat-runtime.md](../shell/chat-runtime.md) |
-| Folding a source file down to its symbols | Deleted with S3. `read_file` is an exact window; the shell covers the rest |
+| The session row the lists are stored on | [persistence.md](../persistence/persistence.md) |
 
 ## Problem
 
-The model has to read the workspace, and a read has to stay inside that
-workspace. Secret files and `.git` should be left out unless the session
-says otherwise. Those exceptions differ per chat, so they belong on the
-session row. Content search should use ripgrep when it is installed, and
-still work when it is not.
+A read has to stay inside the workspace. Secret files and `.git` should be left
+out unless the session says otherwise. Those exceptions differ per chat, so
+they belong on the session row.
 
 ## Decision
 
-`read_file`, `list_dir`, `find`, `grep`, and `grant` live in
-`crates/robi/src/agent/tools/`. Each read resolves its path, then asks a
-`PathFilter` compiled from that session's rules. The `std::fs` reads, and the
-`find` and fallback `grep` walks, run on Tokio's blocking pool so a slow disk
-does not occupy an async worker. The same rule covers every blocking call in
-`robi-api`; see [persistence.md](../persistence/persistence.md). `grant` is exclusive and
+Every path is resolved, then checked against a `PathFilter` compiled from that
+session's rules. `grant` lives in `crates/robi/src/agent/tools/grant.rs`. It is exclusive and
 always needs approval. It appends one allow for the refused path, `read` or
 `write`, including a path outside the workspace such as `../gopi`. A directory
 pattern matches that directory and its children. The workspace root is `^.*$`,
@@ -79,12 +63,7 @@ those two keys from it on every call. `path_entries` is appended to the
 read allow list the same way. A line starting with `~/` expands to
 the home directory. Each path is appended to that session's allow list: a
 file is an exact allow, and any other path is that directory and its
-children. Compiling a filter for a
-session adds one read allow for `~/.robi/plans/<session_id>`, matched on the
-workspace-relative path, including a path that starts with `..`. That allow
-covers the directory and the markdown files in it. It does not cover another
-session's plans, the rest of `~/.robi`, or writes. `edit_file` still cannot
-change a plan. Both deny lists start from:
+children. Both deny lists start from:
 
 - `^\.\.(/|$)` — a workspace-relative path that starts with `..`
 - `(^|/)\.git(/|$)`
@@ -101,12 +80,9 @@ deny. A pattern that does not compile is `400` and is not stored.
 fixed it. The actor builds a registry whose tools close over the session.
 Each call reloads the lists, so a `PATCH` applies on the next tool call.
 The same registry is what `ModelSource::model` offers the provider.
-`requires_approval` returns allow immediately for the read tools. `grant`
-always needs approval. A denied path, including one outside the workspace,
-is a tool error on `read_file`, `list_dir`, and the start path of `find` and
-`grep`. A denied file under an allowed directory is omitted from `find` and
-`grep`. After `grant` saves an allow such as `../gopi`, later calls may read
-that tree. A more specific deny, such as `.git`, still wins.
+`grant` always needs approval. After it saves an allow such as `../gopi`,
+later calls may read that tree. A more specific deny, such as `.git`, still
+wins.
 
 ### Path arguments
 
@@ -125,7 +101,12 @@ A search pattern or a glob is not a path and is not expanded. The same
 helper is what a later shell uses for its working directory and path
 arguments.
 
-### Tools
+### The read tools (`--features read-tools`)
+
+Each read runs on Tokio's blocking pool. `requires_approval` allows them
+without a prompt. A denied path is a tool error on `read_file`, `list_dir`,
+and the start path of `find` and `grep`; a denied file under an allowed
+directory is left out of `find` and `grep`.
 
 | Tool | Arguments | Result |
 |---|---|---|
@@ -182,9 +163,6 @@ All four tools are `Concurrent`.
 - **The `ignore` crate as the only search engine.** Ripgrep is faster on
   a large tree. The crate is the fallback so a machine without `rg` still
   searches, and so that fallback honors `.gitignore` the same way.
-- **Putting the tools in `robi-core`.** They read the filesystem. The
-  loop crate stays free of I/O. The trait signatures stay fixed, and the
-  session is closed over at the actor.
 
 ## Failure modes
 

@@ -12,7 +12,7 @@ to **OpenCode Go**. Read this page before writing code in `crates/robi::agent::p
 | Topic | Where it belongs |
 |---|---|
 | The `Model` trait, the `Delta` enum, and the loop that consumes it | [agent-loop.md](../core/agent-loop.md) (M0) |
-| The IPC encoding of a delta, and how the UI subscribes | `docs/src/design/core/architecture.md` (M2) |
+| The IPC encoding of a delta, and how the UI subscribes | [events-sse.md](../shell/events-sse.md) |
 | Where the API key lives, and the settings UI that produces it | `docs/src/design/persistence/persistence.md` (M2) |
 | Token accounting and compaction triggers | `docs/src/design/workspace/context-management.md` (M3) |
 
@@ -692,9 +692,6 @@ cancellation point at the call site, the additive `Message.images` field with
 [agent-loop.md](../core/agent-loop.md), which owns the transcript types and the
 `Model` trait. Everything else in the core stays as M0 left it: the turn state
 machine, the approval path, the delta vocabulary, and the other three traits.
-
-`docs/src/roadmap.md` F0.1 names `robi-providers` as the M1 crate. `AGENTS.md` is the
-layout authority and says `crates/robi`; follow `AGENTS.md`, and fix the roadmap.
 
 ## Dependencies
 

@@ -279,6 +279,62 @@ struct Slot {
     /// call this one is still showing as pending. Dropping it releases one
     /// reference, and the last reference closes the session's `redb` handle.
     lease: Option<LeaseGuard>,
+    /// The last `turn_display` ticket issued for this session.
+    display_ticket: u64,
+    /// Where this session's `turn_display` writes are put in ticket order.
+    display: Arc<DisplayOrder>,
+}
+
+/// Orders one session's `turn_display` writes.
+///
+/// A display write happens after the slot lock is dropped, so two writes can
+/// land in either order: the submit's `Pending` after the actor stored the
+/// outcome of the turn it started, or an old actor's `Idle` after the next
+/// turn wrote `Pending`. Each write takes a ticket under the slot lock, in the
+/// same critical section as the `running` change it describes, and a write
+/// whose ticket is older than one already stored is dropped. The lock here
+/// covers one session, so it never holds the slot map across a write.
+#[derive(Default)]
+struct DisplayOrder {
+    /// The ticket of the newest write that has been stored.
+    stored: Mutex<u64>,
+}
+
+/// A place in a session's `turn_display` order, taken under the slot lock.
+struct DisplayTicket {
+    seq: u64,
+    order: Arc<DisplayOrder>,
+}
+
+impl Slot {
+    fn display_ticket(&mut self) -> DisplayTicket {
+        self.display_ticket += 1;
+        DisplayTicket {
+            seq: self.display_ticket,
+            order: Arc::clone(&self.display),
+        }
+    }
+}
+
+/// Store a session's display unless a newer ticket already has.
+async fn store_display(
+    sessions: Option<&Arc<ChatSessionService>>,
+    session: SessionId,
+    ticket: DisplayTicket,
+    turn_display: TurnDisplay,
+) {
+    let Some(sessions) = sessions else {
+        return;
+    };
+    let mut stored = ticket.order.stored.lock().await;
+    if *stored > ticket.seq {
+        tracing::debug!(%session, ?turn_display, "dropped a turn display older than the stored one");
+        return;
+    }
+    if let Err(err) = sessions.set_turn_display(session, turn_display).await {
+        tracing::warn!(%session, %err, "failed to store turn display");
+    }
+    *stored = ticket.seq;
 }
 
 struct Slots {
@@ -350,12 +406,15 @@ impl SerializedChatRuntime {
         images: Vec<robi_core::message::ImageAttachment>,
         files: Vec<robi_core::message::FileAttachment>,
         actor: Actor,
-    ) -> Result<SubmitOutcome, ServiceError> {
+    ) -> Result<(SubmitOutcome, DisplayTicket), ServiceError> {
+        // Read before the slot is marked running: an error after that would
+        // return with `running` set and no actor to clear it.
+        let max_iterations = self.factory.max_iterations().await?;
         let mut slots = self.slots.map.lock().await;
         let slot = slots.entry(session).or_default();
         if slot.running {
             replace_pending(slot, session, instruction, images, files);
-            return Ok(SubmitOutcome::Accepted);
+            return Ok((SubmitOutcome::Accepted, slot.display_ticket()));
         }
         self.take_turn(slot, session)?;
         slot.running = true;
@@ -365,10 +424,10 @@ impl SerializedChatRuntime {
             images,
             files,
         });
+        let ticket = slot.display_ticket();
         drop(slots);
-        let max_iterations = self.factory.max_iterations().await?;
         self.spawn_actor(session, actor, max_iterations);
-        Ok(SubmitOutcome::Accepted)
+        Ok((SubmitOutcome::Accepted, ticket))
     }
 
     async fn start_decision(
@@ -377,7 +436,8 @@ impl SerializedChatRuntime {
         call: ToolCallId,
         reject: Option<String>,
         actor: Actor,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<DisplayTicket, ServiceError> {
+        let max_iterations = self.factory.max_iterations().await?;
         let mut slots = self.slots.map.lock().await;
         let slot = slots.entry(session).or_default();
         if slot.running {
@@ -388,13 +448,14 @@ impl SerializedChatRuntime {
         slot.running = true;
         slot.generation += 1;
         slot.pending = Some(Work::Decision { call, reject });
+        let ticket = slot.display_ticket();
         drop(slots);
-        let max_iterations = self.factory.max_iterations().await?;
         self.spawn_actor(session, actor, max_iterations);
-        Ok(())
+        Ok(ticket)
     }
 
     async fn start_compact(&self, session: SessionId, actor: Actor) -> Result<(), ServiceError> {
+        let max_iterations = self.factory.max_iterations().await?;
         let mut slots = self.slots.map.lock().await;
         let slot = slots.entry(session).or_default();
         if slot.running {
@@ -406,18 +467,18 @@ impl SerializedChatRuntime {
         slot.generation += 1;
         slot.pending = Some(Work::Compact);
         drop(slots);
-        let max_iterations = self.factory.max_iterations().await?;
         self.spawn_actor(session, actor, max_iterations);
         Ok(())
     }
 
-    async fn note_turn_display(&self, session: SessionId, display: TurnDisplay) {
-        let Some(sessions) = &self.factory.sessions else {
-            return;
-        };
-        if let Err(err) = sessions.set_turn_display(session, display).await {
-            tracing::warn!(%session, %err, "failed to store turn display");
-        }
+    async fn note_turn_display(&self, session: SessionId, ticket: DisplayTicket) {
+        store_display(
+            self.factory.sessions.as_ref(),
+            session,
+            ticket,
+            TurnDisplay::Pending,
+        )
+        .await;
     }
 
     /// Build the model the session's actor will hold, without tools.
@@ -465,7 +526,7 @@ impl ChatRuntime for SerializedChatRuntime {
         images: Vec<robi_core::message::ImageAttachment>,
         files: Vec<robi_core::message::FileAttachment>,
     ) -> Result<SubmitOutcome, ServiceError> {
-        if interrupt_if_running(
+        if let Some(ticket) = interrupt_if_running(
             &self.slots,
             session,
             &instruction,
@@ -474,7 +535,7 @@ impl ChatRuntime for SerializedChatRuntime {
         )
         .await
         {
-            self.note_turn_display(session, TurnDisplay::Pending).await;
+            self.note_turn_display(session, ticket).await;
             return Ok(SubmitOutcome::Accepted);
         }
 
@@ -488,8 +549,9 @@ impl ChatRuntime for SerializedChatRuntime {
             let slot = slots.entry(session).or_default();
             if slot.running {
                 replace_pending(slot, session, instruction, images, files);
+                let ticket = slot.display_ticket();
                 drop(slots);
-                self.note_turn_display(session, TurnDisplay::Pending).await;
+                self.note_turn_display(session, ticket).await;
                 return Ok(SubmitOutcome::Accepted);
             }
         }
@@ -505,7 +567,7 @@ impl ChatRuntime for SerializedChatRuntime {
                 return Err(error);
             }
         };
-        let outcome = self
+        let (outcome, ticket) = self
             .start_actor(
                 session,
                 instruction,
@@ -514,7 +576,7 @@ impl ChatRuntime for SerializedChatRuntime {
                 Actor { model, tools, mode },
             )
             .await?;
-        self.note_turn_display(session, TurnDisplay::Pending).await;
+        self.note_turn_display(session, ticket).await;
         Ok(outcome)
     }
 
@@ -543,9 +605,10 @@ impl ChatRuntime for SerializedChatRuntime {
         };
         let approved = reject.is_none();
         tracing::info!(%session, %call, approved, "tool decision accepted");
-        self.start_decision(session, call, reject, Actor { model, tools, mode })
+        let ticket = self
+            .start_decision(session, call, reject, Actor { model, tools, mode })
             .await?;
-        self.note_turn_display(session, TurnDisplay::Pending).await;
+        self.note_turn_display(session, ticket).await;
         Ok(())
     }
 
@@ -632,7 +695,17 @@ impl ChatRuntime for SerializedChatRuntime {
 /// so releasing here would let a second process resume a call this one is still
 /// showing as pending. `unresolved_turn` is the same test the loop uses to decide
 /// whether a transcript is mid-turn, so the two cannot drift.
-async fn settle_lease(store: &Arc<dyn MessageStore>, slots: &Arc<Slots>, session: SessionId) {
+///
+/// `generation` is the actor that read the transcript. A newer actor can start,
+/// pause, and go idle between that read and the lock below, so the read says
+/// nothing about the transcript once the generation has moved on; that actor
+/// settles the lease itself.
+async fn settle_lease(
+    store: &Arc<dyn MessageStore>,
+    slots: &Arc<Slots>,
+    session: SessionId,
+    generation: u64,
+) {
     let paused = match store.messages(session).await {
         Ok(messages) => robi_core::message::unresolved_turn(&messages).is_some(),
         Err(err) => {
@@ -649,8 +722,8 @@ async fn settle_lease(store: &Arc<dyn MessageStore>, slots: &Arc<Slots>, session
     }
     let mut guard = slots.map.lock().await;
     if let Some(slot) = guard.get_mut(&session) {
-        if slot.running {
-            // A new actor took the session between the notify and this lock.
+        if slot.running || slot.generation != generation {
+            // A new actor took the session between the read and this lock.
             return;
         }
         if slot.lease.take().is_some() {
@@ -665,16 +738,14 @@ async fn interrupt_if_running(
     instruction: &str,
     images: Vec<robi_core::message::ImageAttachment>,
     files: Vec<robi_core::message::FileAttachment>,
-) -> bool {
+) -> Option<DisplayTicket> {
     let mut slots = slots.map.lock().await;
-    let Some(slot) = slots.get_mut(&session) else {
-        return false;
-    };
+    let slot = slots.get_mut(&session)?;
     if !slot.running {
-        return false;
+        return None;
     }
     replace_pending(slot, session, instruction.to_owned(), images, files);
-    true
+    Some(slot.display_ticket())
 }
 
 fn replace_pending(
@@ -761,18 +832,16 @@ async fn run_actor(
             let Some(work) = slot.pending.take() else {
                 slot.running = false;
                 slot.cancel = None;
+                let generation = slot.generation;
+                let ticket = slot.display_ticket();
                 tracing::info!(%session, "session actor idle");
                 drop(guard);
                 slots.idle.notify_waiters();
-                if let Some(sessions) = &sessions {
-                    if let Err(err) = sessions.set_turn_display(session, display).await {
-                        tracing::warn!(%session, %err, "failed to store turn display");
-                    }
-                }
+                store_display(sessions.as_ref(), session, ticket, display).await;
                 // Last, because it decides whether this process still owns the
                 // session, and the answer depends on the transcript the turn
                 // just wrote.
-                settle_lease(&store, &slots, session).await;
+                settle_lease(&store, &slots, session, generation).await;
                 return;
             };
             let cancel = CancellationToken::new();
@@ -876,7 +945,10 @@ mod tests {
     use crate::adapters::model_source::{FixedModelSource, ModelSource};
     use crate::domain::chat_message::runtime::{ChatRuntime, SubmitOutcome};
     use crate::domain::chat_session::{
-        model::{AgentMode, ChatSession, CreateChatSessionCommand, ModeOverride, ModelConfig},
+        model::{
+            AgentMode, ChatSession, CreateChatSessionCommand, ModeOverride, ModelConfig,
+            TurnDisplay,
+        },
         repo::ChatSessionRepository,
         service::ChatSessionService,
     };
@@ -2115,6 +2187,204 @@ mod tests {
 
         let error = runtime.compact(session).await.unwrap_err();
         assert_eq!(error, ServiceError::Conflict("nothing to compact".into()));
+    }
+
+    /// Every read fails, as a settings store whose backing file cannot be read.
+    struct FailingSettings;
+
+    #[async_trait]
+    impl crate::domain::settings::store::SettingsStore for FailingSettings {
+        async fn get(
+            &self,
+            _key: &str,
+        ) -> Result<Option<crate::domain::settings::store::Setting>, ServiceError> {
+            Err(ServiceError::Unknown)
+        }
+
+        async fn set(&self, _key: &str, _value: String, _secret: bool) -> Result<(), ServiceError> {
+            Err(ServiceError::Unknown)
+        }
+
+        async fn remove(&self, _key: &str) -> Result<(), ServiceError> {
+            Err(ServiceError::Unknown)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_settings_error_leaves_the_slot_idle() {
+        let store = Arc::new(MemoryStore::new());
+        let session = store.create_session(WorkspaceId::new());
+        let runtime = SerializedChatRuntime::new(AgentFactory {
+            locks: Arc::new(MemoryLocks::new()),
+            store,
+            events: Arc::new(NopSink),
+            models: Arc::new(FixedModelSource::new(Arc::new(TitleModel {
+                calls: AtomicUsize::new(0),
+                prompts: Mutex::new(Vec::new()),
+                fail_user_turns: false,
+            }))),
+            tools: Arc::new(ToolRegistry::new()),
+            config: LoopConfig::default(),
+            sessions: None,
+            file_changes: None,
+            bus: None,
+            search: idle_search(),
+            settings: Some(Arc::new(FailingSettings)),
+            mcp: None,
+            originals: None,
+        });
+
+        let error = runtime
+            .submit(session, "first".into(), Vec::new(), Vec::new())
+            .await
+            .unwrap_err();
+        assert_eq!(error, ServiceError::Unknown);
+        // A running slot with no actor would list the session and take the next
+        // submit into `pending`, where nothing would ever run it.
+        assert!(runtime.running_session_ids().await.is_empty());
+        assert_eq!(
+            runtime
+                .submit(session, "second".into(), Vec::new(), Vec::new())
+                .await
+                .unwrap_err(),
+            ServiceError::Unknown
+        );
+        tokio::time::timeout(Duration::from_secs(1), runtime.stop(session))
+            .await
+            .expect("stop returns")
+            .unwrap();
+    }
+
+    fn display_sessions(session: SessionId) -> Arc<ChatSessionService> {
+        Arc::new(ChatSessionService {
+            locks: Arc::new(MemoryLocks::new()),
+            repository: Arc::new(MemorySessions::new(session)),
+            workspaces: Arc::new(AnyWorkspace),
+            events: None,
+            session_cleaner: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_display_older_than_the_stored_one_is_dropped() {
+        let session = SessionId::new();
+        let sessions = display_sessions(session);
+        let mut slot = super::Slot::default();
+        // The submit takes its ticket before it spawns the actor, and the actor
+        // takes its own when it goes idle, so the actor's is newer.
+        let submit = slot.display_ticket();
+        let actor = slot.display_ticket();
+
+        super::store_display(Some(&sessions), session, actor, TurnDisplay::Failed).await;
+        super::store_display(Some(&sessions), session, submit, TurnDisplay::Pending).await;
+
+        assert_eq!(
+            sessions
+                .get_chat_session(session)
+                .await
+                .unwrap()
+                .turn_display,
+            TurnDisplay::Failed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_display_newer_than_the_stored_one_is_stored() {
+        let session = SessionId::new();
+        let sessions = display_sessions(session);
+        let mut slot = super::Slot::default();
+        // An old actor's idle write, then the next turn's `Pending`, in order.
+        let old_actor = slot.display_ticket();
+        let next_turn = slot.display_ticket();
+
+        super::store_display(Some(&sessions), session, old_actor, TurnDisplay::Idle).await;
+        super::store_display(Some(&sessions), session, next_turn, TurnDisplay::Pending).await;
+
+        assert_eq!(
+            sessions
+                .get_chat_session(session)
+                .await
+                .unwrap()
+                .turn_display,
+            TurnDisplay::Pending
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_turn_leaves_the_failed_display() {
+        let store = Arc::new(MemoryStore::new());
+        let session = store.create_session(WorkspaceId::new());
+        let sessions = display_sessions(session);
+        let runtime = titled_runtime(
+            store,
+            Arc::new(TitleModel {
+                calls: AtomicUsize::new(0),
+                prompts: Mutex::new(Vec::new()),
+                fail_user_turns: true,
+            }),
+            Arc::clone(&sessions),
+            Arc::new(EventBus::new()),
+        );
+
+        runtime
+            .submit(session, "hello".into(), Vec::new(), Vec::new())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let row = sessions.get_chat_session(session).await.unwrap();
+                if runtime.running_session_ids().await.is_empty()
+                    && row.turn_display != TurnDisplay::Pending
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the turn's display is stored");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        assert_eq!(
+            sessions
+                .get_chat_session(session)
+                .await
+                .unwrap()
+                .turn_display,
+            TurnDisplay::Failed
+        );
+    }
+
+    fn slots_with(session: SessionId, slot: super::Slot) -> Arc<super::Slots> {
+        let mut map = std::collections::HashMap::new();
+        map.insert(session, slot);
+        Arc::new(super::Slots {
+            map: tokio::sync::Mutex::new(map),
+            idle: Notify::new(),
+        })
+    }
+
+    #[tokio::test]
+    async fn a_settle_from_an_older_actor_keeps_the_lease() {
+        let store = Arc::new(MemoryStore::new());
+        let session = store.create_session(WorkspaceId::new());
+        let store: Arc<dyn MessageStore> = store;
+        // Actor 1 read a settled transcript. Actor 2 has since run, paused, and
+        // gone idle, keeping the lease.
+        let slots = slots_with(
+            session,
+            super::Slot {
+                generation: 2,
+                lease: Some(LeaseGuard::noop()),
+                ..super::Slot::default()
+            },
+        );
+
+        super::settle_lease(&store, &slots, session, 1).await;
+        assert!(slots.map.lock().await[&session].lease.is_some());
+
+        super::settle_lease(&store, &slots, session, 2).await;
+        assert!(slots.map.lock().await[&session].lease.is_none());
     }
 
     /// Chat session rows for title tests. Message storage stays on `MemoryStore`.

@@ -12,7 +12,7 @@ in the [roadmap](../../roadmap.md). Read it before writing code in
 |---|---|
 | The `MessageStore` trait, and emit-after-persist | [agent-loop.md](../core/agent-loop.md) (M0) |
 | How a submitted instruction is serialized and interrupted | [chat-runtime.md](../shell/chat-runtime.md) (M2) |
-| IPC between the loop and the desktop UI | `docs/src/design/core/architecture.md` (M2) |
+| IPC between the loop and the desktop UI | [events-sse.md](../shell/events-sse.md) |
 | Chat rendering | `docs/src/design/shell/chat-ui.md` (M2) |
 | API keys and other settings | This page, under [Settings](#settings). They do not go in this database. A later `SettingsStore` can keep secrets in the OS keychain |
 | Where the app's home directory lives | Settings use `~/.robi`. The database file stays on `ROBI_DATABASE_URL` |
@@ -179,7 +179,6 @@ written or deleted. The edit tools insert it, so in the default build — where 
 shell is the editor — nothing writes it and nothing reads it. The table stays
 because the `edit-tools` restore path still uses it, and because dropping it is a
 migration that should ride with the code that stopped reading it. See
-[checkpoints.md](../tools/checkpoints.md) and
 [feature-switches.md](../core/feature-switches.md).
 
 | Column | Type | Notes |

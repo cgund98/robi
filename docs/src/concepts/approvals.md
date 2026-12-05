@@ -72,7 +72,7 @@ refuses — including a path outside the workspace. The allow is **session-scope
 
 MCP approvals are a separate list on the session: the first call to a server's
 tool asks, and "allow for this session" remembers that pair. See
-[MCP](mcp.md) for the current state of that control.
+[MCP](../guides/mcp-servers.md) for the current state of that control.
 
 ## The policy floor
 
@@ -110,6 +110,4 @@ The three gates and the session-grant rules are in
 [Read tools](../design/tools/read-tools.md); the sandbox, its profile, the
 constructed `PATH`, and the network rules are in
 [Shell tool](../design/tools/shell-tool.md). The approval lifecycle in the loop
-is in [The agent loop](../design/core/agent-loop.md). A dedicated
-`docs/src/design/workspace/permissions.md` page is queued; until it is written,
-those three design docs are the source of truth.
+is in [The agent loop](../design/core/agent-loop.md).

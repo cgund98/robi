@@ -95,7 +95,7 @@ becomes an approval prompt for that call.
 
 Writes through the shell record no checkpoint: a command is opaque, so the
 harness cannot know which paths it touched. `git diff` is the verification and
-git is the undo. See [Checkpoints](../design/tools/checkpoints.md).
+git is the undo.
 
 ## Shell
 
@@ -207,12 +207,12 @@ tool names outside `[A-Za-z0-9_-]` are replaced with `_`. A server entry may set
 `tools` to a list of glob or `re:` patterns; only the matching tools are
 registered, so the rest never reach a request. To see a server's list from the
 shell, run `cargo run -p robi --bin mcp-tools -- <server-id>`. See
-[MCP](../concepts/mcp.md).
+[MCP servers](../guides/mcp-servers.md).
 
 ## Where this is specified
 
 Per-tool detail is in the design docs: [Read tools](../design/tools/read-tools.md),
-[Editing tools](../design/tools/editing-tools.md), [Shell tool](../design/tools/shell-tool.md),
+[Shell tool](../design/tools/shell-tool.md),
 [Web tools](../design/tools/web-tools.md), [Subagents](../design/core/subagents.md),
 [Feature switches](../design/core/feature-switches.md), and
 [MCP](../design/reach/mcp.md).

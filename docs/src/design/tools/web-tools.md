@@ -13,7 +13,7 @@ in [persistence.md](../persistence/persistence.md).
 | Path grants and the file filter | [read-tools.md](read-tools.md) |
 | Shell network | [shell-tool.md](shell-tool.md). A command that needs the network still uses `network: unrestricted` |
 | Child agents | [subagents.md](../core/subagents.md). Explore and general do not register these tools |
-| Compressing a large result | `docs/src/design/compression/tool-output-compression.md` (M9). These tools already cap what they return |
+| Compressing a large result | Not designed yet; see [roadmap](../../roadmap.md) M9. These tools already cap what they return |
 
 ## Problem
 

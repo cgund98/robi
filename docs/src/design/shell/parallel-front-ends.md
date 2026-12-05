@@ -17,9 +17,8 @@ out not to be corruption but where the refusal lands: it used to arrive as
 | The turn lifecycle, approvals, tool execution order | [agent-loop.md](../core/agent-loop.md) |
 | The per-session actor, `AgentFactory`, interrupt | [chat-runtime.md](chat-runtime.md) |
 | Schema, migrations, session lifecycle | [persistence.md](../persistence/persistence.md) |
-| The terminal front end, phases T0–T8 | [tui.md](tui.md) |
+| The terminal front end | [tui.md](tui.md) |
 | Session rows and what survives a restart | [sessions-and-persistence.md](../../concepts/sessions-and-persistence.md) |
-| The shared read-modify-write guard | [editing-tools.md](../tools/editing-tools.md) |
 
 ## Problem
 
@@ -136,6 +135,12 @@ the first is still showing as pending. Release when the transcript has no
 unfinished tool call (`robi_core::message::unresolved_turn`), or when the process
 exits, whichever comes first. That ordering is what makes closing a window with a
 paused turn transfer ownership cleanly instead of stranding it.
+
+The check reads the transcript before it takes the slot lock, so a newer actor
+can start, pause, and go idle in between. The release therefore also requires
+the slot's actor generation to be the one that read: an older actor's read
+says nothing about a transcript a newer turn has written, and that newer actor
+settles the lease itself.
 
 ### The invariant
 
@@ -435,35 +440,7 @@ tools.
   repairs a session left `pending`, and skips one another process holds. Display
   only; the owning actor rewrites it.
 
-## Build order
-
-All six steps are in. Each landed with its tests and its page.
-
-1. `domain/chat_session/lease.rs` + `adapters/locks.rs`: the resources, the
-   refcount, the holder line, the path hash, the startup prune, the filesystem
-   probe, and the bounded wait.
-2. `SessionBlobs::close_session` and the release hook in bootstrap, so the
-   handle's lifetime is the lock's.
-3. `Turn` in `SerializedChatRuntime` including the paused-turn rule;
-   `delete_chat_session` and prune behind it; `reconcile_turn_displays` taking
-   `Turn` per session and skipping what it cannot take. This is the step that
-   stopped a second process failing at boot.
-4. The global image index deleted and `BlobImageStore` reading through the
-   session file.
-5. The degraded transcript and the `open in another process (pid N)` line.
-6. `path_lock` across processes, with `ToolError::Locked`.
-
-## Documentation
-
-| Page | Change |
-|---|---|
-| [persistence.md](../persistence/persistence.md) | The session file is the image index; no shared `image-index.redb`. |
-| [file-locations.md](../../reference/file-locations.md) | The `locks/` tree replaces `image-index.redb`. |
-| [tui.md](tui.md) | The one-front-end rule is gone; a refusal surfaces as a notice and a card line. |
-| [terminal.md](../../guides/terminal.md) | *Two terminals*, in place of *One at a time*. |
-| [AGENTS.md](../../../../AGENTS.md) | The command table no longer says one at a time. |
-
-## Open decisions
+## Decisions
 
 | # | Decision | Notes |
 |---|---|---|

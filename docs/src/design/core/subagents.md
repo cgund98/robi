@@ -5,7 +5,7 @@ answer. The parent transcript stays small. The card under the call stays
 collapsed to **Explore** or **General**, with the running spinner while the
 child works. Opening it shows the child's tool calls.
 
-This page is the design for **F5.4** in the [roadmap](../../roadmap.md). The loop
+This page is the design for **M5** in the [roadmap](../../roadmap.md). The loop
 that runs the child is [agent-loop.md](agent-loop.md). The card is
 [chat-ui.md](../shell/chat-ui.md). Ask, plan, and agent modes are
 [agent-modes.md](agent-modes.md). `delegate` is registered in agent mode.

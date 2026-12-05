@@ -1,7 +1,7 @@
 # Context and compaction
 
 This page defines token accounting for the context meter, when a session
-compacts, and what the rewrite keeps. It is **F3.4** in the
+compacts, and what the rewrite keeps. It is part of **M3** in the
 [roadmap](../../roadmap.md). The meter drawing lives in
 [chat-ui.md](../shell/chat-ui.md). The system prompt, including the plan
 checklist, is rebuilt on every request and is specified in

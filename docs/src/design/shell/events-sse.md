@@ -10,8 +10,8 @@ This page is the design for **event delivery** in **M2** of the
 the desktop shell receives loop events over HTTP SSE on `robi-api`, not over
 Tauri events. Commands (send a message, settle an approval) stay HTTP as
 [chat-runtime.md](chat-runtime.md) and [persistence.md](../persistence/persistence.md) already
-describe them. Process placement of the loop (in-process vs. sidecar) stays
-**D3** and belongs in `docs/src/design/core/architecture.md` when that page is written.
+describe them. Process placement of the loop (in-process vs. sidecar) is
+**D3** in the [roadmap](../../roadmap.md).
 
 ## What this page does not cover
 
@@ -22,7 +22,7 @@ describe them. Process placement of the loop (in-process vs. sidecar) stays
 | Who may call `user_input`, interrupt, approval refusal | [chat-runtime.md](chat-runtime.md) (M2) |
 | Message REST and the transcript snapshot | [persistence.md](../persistence/persistence.md) (M2) |
 | Streaming caret, scroll-lock, tool-card layout | `docs/src/design/shell/chat-ui.md` (M2) |
-| In-process loop vs. sidecar, command IPC | `docs/src/design/core/architecture.md` (M2) |
+| In-process loop vs. sidecar, command IPC | The [roadmap](../../roadmap.md) decision table, D3 |
 
 ```mermaid
 flowchart LR
@@ -158,7 +158,7 @@ These are not core `Event`s. Build them with `EventEnvelope::from_payload`.
 | `robi.session.v1.deleted` | `robi/session` | session id | `{ "session_id" }` | After the session row is removed |
 | `robi.app.v1.error` | `robi/app` | `app` | `{ "message" }` | A failure the user should see. `message` is short text. The first publisher is an MCP server that failed to start |
 | `robi.mcp.v1.status` | `robi/mcp` | workspace id | `{ "workspace_id" }` | After an MCP server is marked starting, connected, or failed, and once when the stream opens. The shell refetches `GET /workspaces/{id}/mcp` |
-| `robi.workspace.v1.file_changed` | `robi/workspace` | workspace id | `{ "workspace_id", "path", "source", "session_id", "outcome" }` | After a file is written: a docs-editor save or an edit-tool write. `source` is `user` or `agent`; `outcome` is `applied`, `merged`, `created`, `deleted`, or `unchanged`; `session_id` is null for a save with no open session. The viewer refreshes the tree, and the open page, from this frame — see [docs-mode.md](docs-mode.md) |
+| `robi.workspace.v1.file_changed` | `robi/workspace` | workspace id | `{ "workspace_id", "path", "source", "session_id", "outcome" }` | After a file is written: a docs-editor save or an edit-tool write. `source` is `user` or `agent`; `outcome` is `applied`, `merged`, `created`, `deleted`, or `unchanged`; `session_id` is null for a save with no open session. No screen in the default build reads it |
 
 A `session_id` query still delivers these four types, plus `turn_started` and
 `turn_finished` for every session. The four are the session list and
@@ -239,7 +239,7 @@ behavior is specified in [chat-ui.md](chat-ui.md).
 | `robi.app.v1.error` | Record `message` and show it at the top of the shell until it is dismissed |
 | `robi.index.v1.progress` | Dropped. The default build publishes none, because nothing takes an index lease, and no client reads it. `--features semantic-index` restores the frames; a client that wants them must add its own reader |
 | `robi.mcp.v1.status` | `GET /workspaces/{id}/mcp` for `subject` when that workspace is active. The stream publishes once when it opens, then again as a server's status changes. The tray does not poll |
-| `robi.workspace.v1.file_changed` | Record the path, source, and outcome in the docs store. The viewer refreshes the tree, and refetches the open page unless it holds unsaved edits — see [docs-mode.md](docs-mode.md). No fetch of its own |
+| `robi.workspace.v1.file_changed` | Ignored. The docs store that read it was removed with the docs viewer |
 
 Do not open a second `EventSource` per feature.
 
