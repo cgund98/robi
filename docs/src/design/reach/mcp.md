@@ -219,9 +219,11 @@ HTTP client. One connection per enabled server per workspace, shared by
 the sessions of that workspace. The shell starts them when that workspace
 becomes the open one (`POST /api/v1/workspaces/{id}/mcp`). Switching to
 another workspace closes the previous servers. Deleting the workspace
-closes them too. An agent-mode turn reuses the open connections and
-registers their tools; if the shell has not focused a workspace yet, that
-turn starts them. Process exit kills any children still running.
+closes them too. An agent-mode turn makes its session's workspace the open
+one, starts the servers that are not up, and registers their tools. A
+session can outlive the shell's focus, so without that step a turn in
+another workspace would reach the model with no MCP tools. Process exit
+kills any children still running.
 
 The child does not inherit the parent environment. The scrub is the one
 in [shell-tool.md](../tools/shell-tool.md): no `DYLD_*`, `LD_PRELOAD`,

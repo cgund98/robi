@@ -207,6 +207,10 @@ impl McpHub {
     /// open for the workspace are reused. A server that is still down is
     /// omitted. The project file is used only when `stored_hash` equals the
     /// file's SHA-256.
+    ///
+    /// The turn's workspace becomes the open one. A session can outlive the
+    /// shell's focus, and a workspace whose servers were never started would
+    /// otherwise reach the model with no MCP tools.
     pub async fn attach(
         &self,
         workspace: WorkspaceId,
@@ -217,6 +221,8 @@ impl McpHub {
         open: &dyn session::SessionOpener,
     ) {
         let _gate = self.gate.lock().await;
+        *self.open.lock().await = Some(workspace);
+        self.close_except(workspace).await;
         let servers = self.ensure(workspace, root, stored_hash, open).await;
         let filters: std::collections::HashMap<String, filter::ToolFilter> = servers
             .into_iter()
@@ -262,9 +268,6 @@ impl McpHub {
         stored_hash: Option<&str>,
         open: &dyn session::SessionOpener,
     ) -> Vec<ServerConfig> {
-        if self.open.lock().await.is_some_and(|id| id != workspace) {
-            return Vec::new();
-        }
         let loaded = config::load(
             &self.home,
             root,
@@ -743,6 +746,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_trusted_project_file_registers_its_tools() {
+        let dir = std::env::temp_dir().join(format!(
+            "robi-mcp-project-{}-{}",
+            std::process::id(),
+            uuid::Uuid::now_v7().simple()
+        ));
+        let root = dir.join("workspace");
+        std::fs::create_dir_all(root.join(".robi")).unwrap();
+        let bytes = br#"{"mcpServers":{"srv":{"command":"fake"}}}"#;
+        std::fs::write(root.join(".robi").join("mcp.json"), bytes).unwrap();
+        let hub = McpHub::new(
+            Arc::new(MemorySettingsStore::new()),
+            dir.clone(),
+            Arc::new(EventBus::new()),
+        );
+        let workspace = WorkspaceId::new();
+        let registry = ToolRegistry::new();
+        let hash = file_hash(bytes);
+        hub.attach(
+            workspace,
+            &root,
+            Some(&hash),
+            &registry,
+            Arc::new(Never),
+            &FilteredOpener,
+        )
+        .await;
+        assert!(registry.get("mcp_srv_keep_one").is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn an_agent_turn_opens_its_own_workspace_and_registers_its_tools() {
+        let dir = std::env::temp_dir().join(format!(
+            "robi-mcp-open-{}-{}",
+            std::process::id(),
+            uuid::Uuid::now_v7().simple()
+        ));
+        let a = dir.join("a");
+        let b = dir.join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(
+            dir.join("mcp.json"),
+            r#"{"mcpServers":{"srv":{"command":"fake"}}}"#,
+        )
+        .unwrap();
+        let hub = McpHub::new(
+            Arc::new(MemorySettingsStore::new()),
+            dir.clone(),
+            Arc::new(EventBus::new()),
+        );
+        let workspace_a = WorkspaceId::new();
+        let workspace_b = WorkspaceId::new();
+        hub.focus(workspace_a, &a, None, &FilteredOpener).await;
+        let registry = ToolRegistry::new();
+        hub.attach(
+            workspace_b,
+            &b,
+            None,
+            &registry,
+            Arc::new(Never),
+            &FilteredOpener,
+        )
+        .await;
+        assert!(
+            registry.get("mcp_srv_keep_one").is_some(),
+            "a turn in another workspace gets its own servers"
+        );
+        // The workspace the shell had open is closed, so one workspace's
+        // servers are up at a time.
+        let rows = hub.status(workspace_a, &a, None).await;
+        assert_eq!(rows[0].status, "disconnected");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn a_tools_list_keeps_the_other_tools_out_of_the_registry() {
         let dir = std::env::temp_dir().join(format!("robi-mcp-filter-{}", std::process::id()));
         let root = dir.join("workspace");
@@ -875,9 +955,8 @@ mod trust_tests {
         let dir = std::env::temp_dir().join(format!(
             "robi-mcp-trust-{}-{}",
             std::process::id(),
-            file_hash(bytes)
+            uuid::Uuid::now_v7().simple()
         ));
-        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(".robi")).unwrap();
         std::fs::write(dir.join(".robi").join("mcp.json"), bytes).unwrap();
         let root = dir.canonicalize().unwrap();

@@ -149,11 +149,12 @@ after the project file is trusted. Until then the user entry stays.
 ## 5. Start and see status
 
 One connection per enabled server per workspace is shared by that workspace's
-sessions. The shell starts them when the workspace becomes the open one, and an
-agent-mode turn starts any that are not up yet. Switching workspaces, or deleting
-one, closes its servers. A server that drops restarts with backoff (1s, 2s, 4s,
-8s, then 30s), at most five times in ten minutes; after that it is `failed` until
-you retry or change the config.
+sessions. The shell starts them when the workspace becomes the open one. An
+agent-mode turn makes its session's workspace the open one and starts any server
+that is not up yet, so a session keeps its tools after you switch away.
+Switching workspaces, or deleting one, closes its servers. A server that drops
+restarts with backoff (1s, 2s, 4s, 8s, then 30s), at most five times in ten
+minutes; after that it is `failed` until you retry or change the config.
 
 The sidebar **MCP** tray shows a mark per configured server, coloured by status —
 `connected`, `starting`, `failed`, or `disconnected`. Hovering a mark shows the
