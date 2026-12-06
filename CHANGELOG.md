@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.14](https://github.com/cgund98/robi/compare/v0.1.13...v0.1.14) (2026-12-06)
+
+
+### Bug Fixes
+
+* add updated screenshot of TUI in README ([563df13](https://github.com/cgund98/robi/commit/563df136d5a4166bdaf64a0d2d722f18b2d27183))
+* update cargo lock ([2775e25](https://github.com/cgund98/robi/commit/2775e254aca595fbfc4ba3650ae0ab71301171e8))
+
 ## [0.1.13](https://github.com/cgund98/robi/compare/v0.1.12...v0.1.13) (2026-12-06)
 
 
