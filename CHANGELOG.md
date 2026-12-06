@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.13](https://github.com/cgund98/robi/compare/v0.1.12...v0.1.13) (2026-12-06)
+
+
+### Features
+
+* prune docs, add state machine specs ([5cd5d34](https://github.com/cgund98/robi/commit/5cd5d34dfaf7104a602020f4f0772cbc2b27f2a3))
+
+
+### Bug Fixes
+
+* re-load mcp servers when switching workspace ([3788854](https://github.com/cgund98/robi/commit/3788854db12a3e84015325c485ee79b7cb2e817f))
+* solve edge cases in chat client spec ([388c058](https://github.com/cgund98/robi/commit/388c058619ceae40cd148afefeac0eee9523a1be))
+
 ## [0.1.12](https://github.com/cgund98/robi/compare/v0.1.11...v0.1.12) (2026-11-14)
 
 
