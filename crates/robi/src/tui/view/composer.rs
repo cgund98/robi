@@ -1,10 +1,9 @@
-//! The composer band: the text field, on a raised surface with an accent rail.
+//! The composer band: the text field, on a raised surface.
 //!
-//! A band, not a box. It is the transcript's own affordance — one cell of rail
-//! on the left edge, one cell of padding, no drawn border — so the frame has
-//! one meaning for "this is a surface". The rail is `--accent` blue, the same
-//! column a user message wears, because the composer *is* the user's turn
-//! before it is sent. A tool card's rail is gray; this one is not machinery.
+//! A band, not a box: a `--bg-surface` fill with no border and no rail. The text
+//! starts at the band's first column, so a line typed here copies out with
+//! nothing in front of it. The surface is what says where the field is, and the
+//! rule above the band separates it from the transcript.
 //!
 //! Inside the band: a padding row, the attachments row when anything is attached,
 //! the text, and a padding row. Nothing else —
@@ -14,26 +13,25 @@
 //! T4.
 
 use ratatui::layout::Rect;
-use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::tui::app::App;
 use crate::tui::state::composer::{file_chip, image_chip, Pending};
-use crate::tui::state::transcript::RAIL_CHAR;
 use crate::tui::theme;
 use crate::tui::view::facts;
 
 /// Rows of padding above the text.
 const PAD_TOP: u16 = 1;
-/// Cells of padding between the rail and the text, and at the right edge.
+/// Cells kept clear inside each edge of the band.
 ///
-/// Two the left: one is the band's own inset, the second is the field's. The
-/// text never touches the rail, which is a rule, not a preference.
-const PAD_X: u16 = 2;
-/// One column of rail on the left edge.
-const RAIL_W: u16 = 1;
+/// The left cell is the indent the transcript's own rows carry, so the field lines
+/// up with the message it becomes. The right cell is the room the facts row needs:
+/// the token meter is the rightmost thing in the frame, and against the terminal's
+/// edge it read as clipped. The band's surface still runs to both edges; only its
+/// contents stop short.
+const PAD_X: u16 = 1;
 /// The band's bottom: a blank row, the facts row, and a blank row under it.
 ///
 /// The facts row is boxed in by a gap on both sides, so it reads as a caption on the
@@ -41,40 +39,20 @@ const RAIL_W: u16 = 1;
 const FACTS_ROWS: u16 = 3;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
-    if area.height == 0 || area.width <= RAIL_W {
+    if area.height == 0 || area.width == 0 {
         return;
     }
     // The whole band, so the surface is unbroken behind the text.
     frame.render_widget(Paragraph::new("").style(theme::composer_surface()), area);
 
-    // The rail runs the band's full height, top to bottom, exactly as a user
-    // message's does. One column: the accent is the whole affordance.
-    let rail = Rect {
-        width: RAIL_W,
-        ..area
-    };
-    let rail_lines: Vec<Line<'_>> = (0..area.height)
-        .map(|_| {
-            Line::from(Span::styled(
-                RAIL_CHAR.to_string(),
-                theme::composer_rail(app.agent_mode()),
-            ))
-        })
-        .collect();
-    frame.render_widget(Paragraph::new(rail_lines), rail);
-
-    // Everything else sits one rail plus the field's horizontal padding in, and
-    // the same padding off the right edge, so a long line wraps inside the band
-    // rather than against it.
-    let inner = Rect {
-        x: area.x.saturating_add(RAIL_W),
-        width: area.width.saturating_sub(RAIL_W),
-        ..area
-    };
+    // The text sits one cell in from each edge: the left cell puts it on the same
+    // column as the transcript's rows, the right one keeps the facts row's meter
+    // off the terminal's edge. The surface is painted over the whole rect, so the
+    // background still reaches the frame's edges either side of it.
     let content = Rect {
-        x: inner.x.saturating_add(PAD_X),
-        width: inner.width.saturating_sub(PAD_X * 2),
-        ..inner
+        x: area.x.saturating_add(PAD_X),
+        width: area.width.saturating_sub(PAD_X * 2),
+        ..area
     };
 
     // The attachments row: the band's first content row, above the text, because
@@ -110,8 +88,21 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             .max(1),
         ..content
     };
-    // `&TextArea` is a `Widget`: it draws the buffer and the placeholder.
+    // `&TextArea` is a `Widget`: it draws the buffer and the caret.
     frame.render_widget(app.composer().textarea(), body);
+
+    // The empty field's prompt, drawn over the widget's blank cursor cell. The
+    // widget would start it one cell in, and the first character of the field has
+    // to sit in the frame's first column.
+    if app.composer().text().is_empty() {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                placeholder(),
+                theme::faint().bg(theme::BG_SURFACE),
+            ))),
+            body,
+        );
+    }
 
     // The facts row: the band's second-to-last row, with a blank row under it.
     // Anchored to the band's bottom edge rather than to the text, so both gaps stay
@@ -176,10 +167,4 @@ fn chip_lines(app: &App, width: usize) -> Line<'static> {
 /// cannot drift.
 pub fn placeholder() -> &'static str {
     crate::tui::state::composer::PLACEHOLDER
-}
-
-/// The rail style, re-exported so a test can assert the accent without naming
-/// the theme twice.
-pub fn rail_style(mode: crate::domain::chat_session::model::AgentMode) -> Style {
-    theme::composer_rail(mode)
 }

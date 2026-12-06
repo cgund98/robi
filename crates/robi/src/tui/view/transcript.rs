@@ -10,9 +10,7 @@ use ratatui::Frame;
 
 use crate::tui::app::App;
 use crate::tui::state::tool_card;
-use crate::tui::state::transcript::{
-    display_width, wrap_text, Row, RowKind, Transcript, RAIL_CHAR,
-};
+use crate::tui::state::transcript::{display_width, wrap_text, Row, RowKind, Transcript, INDENT};
 use crate::tui::state::Phase;
 use crate::tui::theme;
 
@@ -25,7 +23,6 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let paint = Paint {
         selection: transcript.selection(),
         dots: app.pending_dots(),
-        mode: app.agent_mode(),
     };
     let mut lines: Vec<Line<'_>> = transcript
         .visible()
@@ -36,16 +33,47 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     // A caret on the last row while the reply is arriving. It is appended to
     // the built line rather than drawn by the row builder, so the wrapped rows
     // and the scroll offset stay exactly what `state::transcript` computed.
+    //
+    // A band row already fills the width with its background, so the caret takes
+    // the fill's last cell rather than being pushed past the frame: one space out,
+    // one caret in, and the row's width never changes.
     if transcript.phase() == Phase::Responding {
         if let Some(line) = lines.last_mut() {
+            if line.width() >= usize::from(area.width) {
+                take_trailing_space(line);
+            }
             if line.width() < usize::from(area.width) {
-                line.spans.push(Span::styled("\u{258d}", theme::caret()));
+                line.spans.push(Span::styled(CARET_CHAR, theme::caret()));
             }
         }
     }
 
     frame.render_widget(Paragraph::new(lines).style(theme::canvas()), area);
     draw_scrollbar(frame, area, transcript);
+}
+
+/// `at`, pulled back to the nearest character boundary of `text`.
+///
+/// Span ranges are byte offsets that a wrap or a rebuild can leave past the end
+/// of the row, and slicing a multi-byte character in half panics. Clamping to a
+/// boundary turns a stale range into a shorter span rather than a crash.
+fn boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while at > 0 && !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// Drop one trailing space from `line`, so the line is a cell narrower.
+fn take_trailing_space(line: &mut Line<'static>) {
+    let Some(last) = line.spans.last_mut() else {
+        return;
+    };
+    let Some(trimmed) = last.content.as_ref().strip_suffix(' ') else {
+        return;
+    };
+    last.content = trimmed.to_owned().into();
 }
 
 /// The track and thumb glyphs of the transcript's scrollbar.
@@ -63,7 +91,8 @@ pub const SCROLL_THUMB: &str = "\u{2503}";
 /// the bands, and the scroll arithmetic stay exactly what `state::transcript`
 /// computed: the bar is chrome beside the text, not a column of it. Nothing is
 /// drawn when every row fits, so a short transcript has no bar to explain, and
-/// the frame keeps the empty gutter it had before.
+/// the frame keeps the empty gutter it had before. `Ctrl-B` turns the bar off
+/// entirely, and the rows get its column back.
 fn draw_scrollbar(frame: &mut Frame, area: Rect, transcript: &Transcript) {
     let total = transcript.rows().len();
     let seen = transcript.visible().len();
@@ -120,13 +149,6 @@ struct Paint {
     selection: Option<crate::tui::state::transcript::BlockRef>,
     /// Dots after a waiting card's label. 1, 2, or 3.
     dots: usize,
-    /// The mode the session is in now, which a row with no stamp falls back to.
-    ///
-    /// A row is stamped by the user message that started its turn, so a turn keeps
-    /// the colour of the mode that produced it after `Ctrl-T`. Everything written
-    /// before that label existed is unstamped, and follows the session: one
-    /// coherent colour for an old transcript rather than a bare one.
-    mode: crate::domain::chat_session::model::AgentMode,
 }
 
 fn line_for(row: &Row, width: u16, paint: Paint) -> Line<'static> {
@@ -165,6 +187,10 @@ fn selected_line(mut line: Line<'static>, width: u16) -> Line<'static> {
     line
 }
 
+/// The caret drawn while a reply is still arriving: a solid bar, the same glyph
+/// the composer's cursor would wear, in the accent tone.
+const CARET_CHAR: &str = "\u{258d}";
+
 /// Cells reserved for the animation, so the dots never move as they are added.
 const DOT_CELLS: usize = 3;
 
@@ -194,7 +220,8 @@ fn waiting_row(row: &Row, dots: usize) -> Option<Row> {
     // others.
     let mut animated = row.clone();
     animated.text = format!(
-        "{RAIL_CHAR} {}{:<width$}",
+        "{}{}{:<width$}",
+        " ".repeat(INDENT),
         tool_card::WAITING_LABEL,
         ".".repeat(dots.min(DOT_CELLS)),
         width = DOT_CELLS
@@ -202,54 +229,43 @@ fn waiting_row(row: &Row, dots: usize) -> Option<Row> {
     Some(animated)
 }
 
-/// A card's rail: orange while the call is waiting on the user, quiet otherwise.
-///
-/// The rail is the one column every card row shares, so it is where "this needs
-/// you" can be said without touching the text, and without depending on the
-/// selection — a pause two cards up the transcript still reads as a pause.
-fn card_rail(row: &Row) -> ratatui::style::Style {
-    if row.attention {
-        theme::attention_rail()
-    } else {
-        theme::tool_card_rail()
-    }
-}
-
 fn plain_line(row: &Row, width: u16, paint: Paint) -> Line<'static> {
     let selected = paint.selection.is_some() && row.block == paint.selection;
-    // The turn's own mode, or the session's when the row has no stamp.
-    let mode = row.mode.unwrap_or(paint.mode);
-    let (band, rail) = match row.kind {
-        RowKind::User => (theme::user_bubble(), theme::user_rail(mode)),
-        RowKind::ToolHeading => (theme::tool_card_heading(), card_rail(row)),
-        RowKind::ToolHint => (theme::tool_card_marker(), card_rail(row)),
-        RowKind::DiffAdd => (theme::diff_add(), card_rail(row)),
-        RowKind::DiffDel => (theme::diff_del(), card_rail(row)),
-        _ => (theme::tool_card(), card_rail(row)),
-    };
+    // The waiting label is the one row that carries a tone of its own, because it
+    // is the row that asks for an answer.
     if let Some(animated) = waiting_row(row, paint.dots) {
-        return band_line(&animated, width, band, rail);
+        return band_line(&animated, width, theme::attention_band());
     }
     if selected && row.kind == RowKind::ToolHeading {
         // `# heading` becomes `\u{25b8} heading`. Two cells for two cells, so the
         // row's width and the scroll offset do not move when the cursor lands.
         if let Some(marked) = marked_heading(row) {
-            return band_line(&marked, width, band, rail);
+            return band_line(&marked, width, theme::tool_card_heading());
         }
     }
     match row.kind {
-        RowKind::User => band_line(row, width, band, rail),
-        RowKind::ToolHeading => band_line(row, width, band, rail),
-        RowKind::ToolCard | RowKind::ToolHint => band_line(row, width, band, rail),
-        RowKind::DiffAdd | RowKind::DiffDel => band_line(row, width, band, rail),
-        // Railed prose: the band is the canvas, so only the rail and the aligned
-        // column show. **The rail is quiet, not the turn's mode**: the mode belongs
-        // to what a person asked for, so it colours the user's band and the composer
-        // and stops there. A reply is the model's, whichever mode asked for it.
-        RowKind::Assistant => band_line(row, width, theme::prose(), theme::prose_rail()),
+        RowKind::User => band_line(row, width, theme::user_bubble()),
+        RowKind::ToolHeading => band_line(row, width, theme::tool_card_heading()),
+        RowKind::ToolCard => band_line(row, width, theme::tool_card()),
+        RowKind::ToolHint => band_line(row, width, theme::tool_card_marker()),
+        RowKind::DiffAdd => band_line(row, width, theme::diff_add()),
+        RowKind::DiffDel => band_line(row, width, theme::diff_del()),
+        // The band is the canvas, so a reply is plain prose with no surface under
+        // it: the tone of the text is the only thing that separates it.
+        RowKind::Assistant => band_line(row, width, theme::prose()),
+        // The rule between two turns: one faint line across the frame, where the
+        // band of the next turn begins.
+        RowKind::Rule => Line::from(Span::styled(
+            "\u{2500}".repeat(usize::from(width)),
+            theme::divider(),
+        )),
         // The closed turn's duration. Gray and unmarked, like the webview's:
-        // it is a footnote to the turn, not another block in it.
-        RowKind::TurnFooter => Line::from(Span::styled(row.text.clone(), theme::muted())),
+        // it is a footnote to the turn, not another block in it. Indented to the
+        // same column as the text it closes.
+        RowKind::TurnFooter => Line::from(Span::styled(
+            format!("{}{}", " ".repeat(INDENT), row.text),
+            theme::muted(),
+        )),
         RowKind::Divider => Line::from(Span::styled(
             format!("\u{2014} {} \u{2014}", row.text),
             theme::divider(),
@@ -273,26 +289,18 @@ fn marked_heading(row: &Row) -> Option<Row> {
     Some(marked)
 }
 
-/// One row of a band: the rail cell, then the content and its fill.
+/// One row of a band: the content and its fill, both on the band's background.
 ///
 /// The row's spans are the byte ranges it wants painted in a finer tone — a
-/// card's `$` marker — and are clamped so a stale range cannot panic.
-fn band_line(
-    row: &Row,
-    width: u16,
-    band: ratatui::style::Style,
-    rail: ratatui::style::Style,
-) -> Line<'static> {
-    let rail_span = Span::styled(RAIL_CHAR.to_string(), rail);
-    let body = row.text.strip_prefix(RAIL_CHAR).unwrap_or(&row.text);
-    // Span ranges are measured against `row.text`, so shift them past the rail.
-    let shift = row.text.len() - body.len();
-
-    let mut spans = vec![rail_span];
+/// card's `$` marker — and are clamped so a stale range cannot panic. The text
+/// starts at the row's first cell: nothing is drawn in front of it.
+fn band_line(row: &Row, width: u16, band: ratatui::style::Style) -> Line<'static> {
+    let body = row.text.as_str();
+    let mut spans = Vec::new();
     let mut cursor = 0usize;
     for (range, style) in &row.spans {
-        let start = range.start.saturating_sub(shift).min(body.len());
-        let end = range.end.saturating_sub(shift).min(body.len());
+        let start = boundary(body, range.start);
+        let end = boundary(body, range.end);
         if start > cursor {
             spans.push(Span::styled(body[cursor..start].to_owned(), band));
         }
@@ -305,9 +313,9 @@ fn band_line(
         spans.push(Span::styled(body[cursor..].to_owned(), band));
     }
 
-    // The fill to the full band width: `width` cells, minus the rail, minus
-    // what the text already covers.
-    let fill = usize::from(width).saturating_sub(display_width(&row.text));
+    // The fill to the full band width: `width` cells, minus what the text already
+    // covers.
+    let fill = usize::from(width).saturating_sub(display_width(body));
     if fill > 0 {
         spans.push(Span::styled(" ".repeat(fill), band));
     }
@@ -483,10 +491,10 @@ mod waiting_tests {
         let offset_before = app.transcript().offset();
         for step in 0..6 {
             let y = row_y(&app);
-            // The last content column, inside the two-cell gutter.
+            // The last content column, just inside the scrollbar's column.
             assert_eq!(
                 testing::background(&app, 80, 24, 77, y),
-                crate::tui::theme::CODE_BG,
+                crate::tui::theme::BG_CARD,
                 "the band reaches its right edge on step {step}"
             );
             for _ in 0..4 {
@@ -552,9 +560,10 @@ mod waiting_tests {
                 app.update(Msg::Tick);
             }
         }
-        // The gutter's two cells, then the rail, then one cell of pad. The dot
-        // field is three cells wide, so it reads the same however many are lit.
-        let label = |dots: &str| format!("  {RAIL_CHAR} {}{dots}", tool_card::WAITING_LABEL);
+        // One cell of indent, then the label. The dot field is three cells wide,
+        // so it reads the same however many dots are lit.
+        let label =
+            |dots: &str| format!("{}{}{dots}", " ".repeat(INDENT), tool_card::WAITING_LABEL);
         assert_eq!(
             drawn,
             vec![label("."), label(".."), label("...")],
@@ -676,6 +685,51 @@ mod scroll_tests {
             bar(rows.last().expect("a bar")),
             Some(SCROLL_TRACK),
             "at the top: the bottom of the bar is track: {rows:#?}"
+        );
+    }
+
+    #[test]
+    fn hiding_the_scrollbar_takes_the_column_back() {
+        let mut app = long_app();
+        assert!(
+            body(&app).iter().any(|row| bar(row).is_some()),
+            "the overflow draws a bar"
+        );
+        assert_eq!(
+            app.transcript().width(),
+            crate::tui::view::content_width(80, true),
+            "the rows wrap short of the bar's column"
+        );
+
+        // `Ctrl-B`, the toggle's key.
+        let ctrl_b = || {
+            Msg::Key(ratatui::crossterm::event::KeyEvent::new(
+                ratatui::crossterm::event::KeyCode::Char('b'),
+                ratatui::crossterm::event::KeyModifiers::CONTROL,
+            ))
+        };
+        app.update(ctrl_b());
+
+        assert!(!app.scrollbar());
+        let rows = body(&app);
+        assert!(
+            rows.iter().all(|row| bar(row).is_none()),
+            "no bar is drawn: {rows:#?}"
+        );
+        // The column the bar held is given back, so the bands reach the terminal's
+        // edge and the text re-wraps into it.
+        assert_eq!(
+            app.transcript().width(),
+            crate::tui::view::content_width(80, false),
+            "the rows take the bar's column back"
+        );
+
+        // And it comes back.
+        app.update(ctrl_b());
+        assert!(app.scrollbar());
+        assert!(
+            body(&app).iter().any(|row| bar(row).is_some()),
+            "the bar is back"
         );
     }
 }

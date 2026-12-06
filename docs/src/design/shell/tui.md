@@ -355,7 +355,7 @@ State lives in one of three places, and nothing is duplicated between them:
 |---|---|---|
 | `AppState` services | every domain fact | restart |
 | `App` | the mode stack, scroll offset, composer buffer, expansion flags | the process |
-| `~/.robi/tui.json` | workspace, open session, expansion flags, layout | restart |
+| `~/.robi/tui.json` | workspace, open session, expansion flags, scrollbar, layout | restart |
 
 ## Parity map
 
@@ -367,7 +367,7 @@ the index itself, so nothing in the frame carries an index line.
 
 | GUI surface | TUI form |
 |---|---|
-| `Transcript` + `AssistantMarkdown` | scrollable buffer, turn-grouped, styled spans; every message railed in the ink of the mode that produced its turn |
+| `Transcript` + `AssistantMarkdown` | scrollable buffer, turn-grouped, styled spans; a user message is a raised band, a reply is prose on the canvas, and a rule separates the turns |
 | `Composer` textarea, drafts per session | text area, draft kept per session in `App`, in memory |
 | Send / Stop button | `Enter` / `Esc` (`Ctrl-C` also stops) |
 | `ActivityLine`, streaming | status strip above the composer: `Thinking for 4s` and animated dots, at the end of the transcript |
@@ -382,17 +382,17 @@ the index itself, so nothing in the frame carries an index line.
 | MCP marks in the tray | one word at the header's right edge: `MCP Online` / `MCP Failed` (per-server detail later) |
 | New chat | `Ctrl-N`: the landing page, and no session until the first message |
 | `EmptyGreeting` + welcome composer | the landing page: the greeting centred in green, the composer under it |
-| Mode `ChoiceMenu` | `Ctrl-T` cycles, `/mode` names one; the word and the rail colour are the state |
+| Mode `ChoiceMenu` | `Ctrl-T` cycles, `/mode` names one; the word on the composer's facts row, in the mode's ink, is the state |
 | `ModelEffortMenu` | `Ctrl-M`: one overlay with a model group and an effort group, `Use default` in each |
 | `SkillMenu` | `@` completion over the composer, with `· manual` and scope; accepting leaves `@id ` |
 | `ContextMeter` | the token count at the right edge of the composer's facts row |
 | Compact | `Ctrl-L` or `/compact`, behind a confirmation; divider row on `transcript_compacted` |
-| Composer command surface | `/models`, `/sessions`, `/workspaces`, `/new`, `/rename`, `/mode`, `/compact`, `/help` — each a keybinding's twin |
+| Composer command surface | `/models`, `/sessions`, `/workspaces`, `/new`, `/rename`, `/mode`, `/compact`, `/scrollbar`, `/help` — each a keybinding's twin |
 | Nothing (the design promised `?`) | `?` from the transcript, or `/help`: a page of every key and command |
 | General settings | settings surface, section rail |
 | Model provider settings | settings surface, secrets masked |
 | Permissions settings | settings surface, two toggles |
-| Sandbox settings | settings surface, six fields and two choices |
+| Sandbox settings | settings surface, six container fields, the three path lists, and two choices |
 | MCP settings | settings surface: servers, the two config paths, trust, logs |
 | Audit log | settings surface: a paged service-call table, `Enter` expands a body |
 | `Composer` attachments | `/attach` and `/detach`; images by path |
@@ -465,7 +465,7 @@ Global bindings, checked before the mode's own map:
 | `Ctrl-,` | Settings |
 | `Ctrl-L` | Compact |
 | `Tab` / `Shift-Tab` | Move focus between the transcript and the composer |
-| `↑` / `↓`, `j` / `k` | Move the selection block to block. The selected block is painted on `--surface-hover`, every row of it; a card waiting on a decision — idle turn, `pending`, `not_started` — has an `--attention` rail and animated dots after **waiting for approval** |
+| `↑` / `↓`, `j` / `k` | Move the selection block to block. The selected block is painted on `--surface-hover`, every row of it; a card waiting on a decision — idle turn, `pending`, `not_started` — writes **waiting for approval** in `--attention`, with animated dots after it |
 | Mouse wheel | Scroll the transcript (three rows a notch) |
 | `PageUp` / `PageDown` | Scroll by a screen, and release the follow lock |
 | `Ctrl-U` / `Ctrl-D` | Half a screen |
@@ -473,6 +473,7 @@ Global bindings, checked before the mode's own map:
 | `Ctrl-T` | Cycle the mode: ask → plan → agent |
 | `Ctrl-M` | The model and effort picker |
 | `Ctrl-L` | Compact, behind a confirmation |
+| `Ctrl-B` | Hide the scrollbar, or show it. A display preference, so it works from either focus |
 | `?` | The help page — transcript focus only, because `?` typed in the field is a character |
 | `/` | Commands, and `@` skills, as completion over the field |
 
@@ -564,14 +565,14 @@ centred group, the greeting and the composer together, with the header above and
 the hint below.
 
 ```
-  robi · workspace · New chat
+ robi · workspace · New chat
+────────────────────────────────────────
 
-                     Good morning
+              Good morning
 
-  │
-  │   Message robi…
-  │
-  Enter send · Esc stop · Ctrl-J newline · Tab focus · ↑↓ select
+ Message robi…
+ 
+ Enter send · Esc stop · Ctrl-J newline · Tab focus · ↑↓ select
 ```
 
 - The greeting is `greeting.ts`'s three words, in `--mode-ask` green. The clock is
@@ -598,15 +599,21 @@ the hint below.
 
 The webview puts the mode, model and effort controls inside the composer, and the
 terminal does the same: the band's last row carries them, on the band's own surface,
-with the rail unbroken beside.
+one cell in from each edge like the field above it.
 
 ```text
-  ┃ src/app.rs (40-80)  [shot.png, 1.2 MB]
-  ┃ Message robi…
-  ┃
-  ┃ Agent · GLM-5.3 · OpenCode Go · High            214k / 1.0M · 21%
-  ┃
+ src/app.rs (40-80)  [shot.png, 1.2 MB]
+ Message robi…
+
+Agent · GLM-5.3 · OpenCode Go · High            214k / 1.0M · 21%
+
 ```
+
+**The right edge keeps a cell too, and it is there for the meter.** The token count
+is the rightmost thing in the frame; drawn against the terminal's last column it
+reads as clipped rather than placed, and on a terminal whose scrollbar steals a
+column it disappears. `PAD_X` is one cell on each side, so the band's contents stop
+one cell short while the surface still fills the rect it was given.
 
 **The attachments row is the band's first content row, and only when there is
 something on it.** A chip is what the message *carries* and the text is what it
@@ -628,6 +635,11 @@ edge, so it is a caption on the band rather than the field's last line. The band
 four rows taller than the text — a padding row, the text, a blank row, the facts row,
 a blank row — and `App::body_height` follows `Composer::height`.
 
+**The meter is the row's right edge, with one cell of band past it.** `facts::split`
+hands the meter its own segment and `view/facts.rs` pads to the right of the row, so
+the number sits where the eye expects it; the cell after it is still `--bg-surface`,
+because the padding is inside the fill rather than beside it.
+
 **Every span on the row carries the band's background.** The theme's text helpers are
 built for the canvas, so a `theme::faint()` separator here paints `--bg-canvas` in the
 middle of a `--surface` band, which reads as a dark dot. The background is patched
@@ -644,7 +656,50 @@ not be able to punch a hole in a band.
 - The model's name is the catalog's, with the `OCG - ` prefix where the webview's
   `modelDisplayName` adds one, so the two front ends label a model the same way.
 
-### The mode on the rail
+### One cell of indent, no rail
+
+**Every row of text starts one cell in, and nothing is drawn in front of it.** The
+frame used to keep two cells of margin and draw a `▍` rail down the left edge of
+every band. Both became leading spaces in anything copied out of the terminal, and
+the transcript and the composer are exactly what people copy. `INDENT` is one cell
+now: enough to keep the text off the edge, small enough that a pasted line needs no
+tidying.
+
+- **A band is a background, not a drawn edge, and it reaches the frame.** A user
+  message and a tool call sit on their own surfaces filled to the content width,
+  indent cell included, so the surface runs from the terminal's first column to the
+  last. A reply is prose on `--bg-canvas` with no surface under it. Colour carries
+  what the rail used to: a waiting card writes its question in `--attention`, and a
+  diff line is tinted.
+- **The two bands differ in hue, because that is the only thing left to say which
+  is which.** `BG_USER` is `#15202c`, a faint blue; `BG_CARD` is `#251c11`, a faint
+  orange. Each is the colour its old rail wore — `--accent` and `--mode-plan`'s
+  orange — at about one part in eight over the canvas. Two near-blacks a pixel apart
+  in value said nothing once the rail was gone, and `#181817` against `#1a1a19` is
+  exactly that pair. `--bg-user`'s faint blue is the value that token carried before
+  the webview swapped it for a neutral gray.
+- **A card owns its tone end to end.** Its heading, `$` marker, diff rows, cursor
+  marker and attention row all paint `BG_CARD`, so nothing punches a hole in the
+  band. Inline code stays `--code-bg` (`#1a1a19`) on the canvas: a chip is not a
+  card, and the two must not share a fill.
+- **A rule separates the turns.** One row of `─` in `--rule` runs across the frame
+  before each user message but the first, so the boundary between one exchange and
+  the next is a horizontal divider rather than a vertical one. The frame's chrome
+  keeps its rule under the header; nothing else draws one. A rule that sat above the
+  composer landed on top of the activity line whenever a turn was running, and read
+  as part of it.
+- **One column stays clear on the right** for the scrollbar. The content is wrapped
+  to `content_width` (the frame width minus that column), so the bar never covers a
+  character and appears and disappears without a rewrap.
+- **The chrome takes the same indent.** The header, the status strip, a prompt, and
+  the footer hint are text without a band, so `view::inset` moves each of them one
+  cell in. A rule is not text and keeps the full width.
+
+The bands keep a blank row above and below their text. That padding is vertical,
+so a copied message gains empty lines but never a character, and the background
+runs through it as one unbroken surface.
+
+### The mode on the facts row
 
 | Mode | Token | Ink |
 |---|---|---|
@@ -652,30 +707,21 @@ not be able to punch a hole in a band.
 | Ask | `--mode-ask` | `#6fbf7a` |
 | Plan | `--mode-plan` | `#e39a3c` |
 
-**Two surfaces wear it: the composer's rail and a user message's band.** A mode is
-what a *person* asked for, so it colours what they typed and what they are about to
-type, and it stops there. A reply is the model's output, not a statement of mode.
+**The composer's facts row wears it.** The mode word is drawn in the mode's own ink,
+on the band's own surface, and `Ctrl-T` changes both the word and its colour. That is
+the one place in the frame where a mode is visible: the transcript has no rail left to
+colour, and a message's background is the same `--bg-user` in every mode.
 
-**Assistant prose gained a rail in T4**, and that is the phase's one layout change: it
-wraps one rail and one pad narrower and starts in the same column as a user message.
-Its rail is `--ink-faint` — the quiet tone a tool card's rail wears — in every mode.
+The stamp on a user message (`Message::mode`, an opaque label `robi-core`'s loop writes
+and never reads back) is still stored and still travels with the message. Nothing
+paints it now. If per-turn mode colour comes back, it needs a surface that does not
+sit in front of the text.
 
-**Per message, not per session.** The band says which mode *that* message was typed
-under, so a session cycled from plan into agent keeps a readable history. Nothing else
-remembers that: the session row holds only the mode in force now. So the mode is
-stamped on the **user message** itself (`Message::mode`, an opaque label
-`robi-core`'s loop writes and never reads back). A message with no stamp — everything
-written before the label existed — follows the session's current mode, so an old
-transcript is one coherent colour rather than a bare one.
-
-**Tool cards keep their own rail.** A card is machinery inside the turn, not the
-turn's voice. Its waiting rail is `--attention`, which is now **cyan** (`#4ec9d6`)
-rather than `--mode-plan`'s orange: with the mode's ink on the band and the composer,
-a card asking a question in a plan-mode turn would otherwise share the one colour the
-turn already wears, and the question would be the least visible thing in the frame. The palette documented
-`--attention` as a second name for that value "so 'this needs you' can diverge"; T4
-is when it does. The animated `waiting for approval` dots stay `--ink-muted`: the cyan
-is one cell and the word does the rest.
+**A waiting card is cyan** (`#4ec9d6`) on its `waiting for approval` row. The palette
+documented `--attention` as a second name for `--mode-plan`'s orange "so 'this needs
+you' can diverge", and T4 is when it did. A card is machinery inside the turn, not the
+turn's voice, so the question is a colour of its own rather than the turn's. The
+animated dots stay `--ink-muted`: the cyan covers the words and the dots only move.
 
 ### One overlay style
 
@@ -805,7 +851,7 @@ so it reads as the turn's footnote rather than its last sentence.
 
 ### The scrollbar
 
-When the transcript is taller than its viewport, the first column of the right
+When the transcript is taller than its viewport, the one column of the right
 gutter carries a scrollbar: a full-height track in `--rule` and a proportional
 thumb in `--ink-faint`, both `│` (`\u{2502}`) and `┃` (`\u{2503}`) — two weights
 of the same box-drawing line, so the cells line up and a moving thumb changes
@@ -819,12 +865,23 @@ wrapped to `content_width`, so the bar costs no wrap width and no row, and the
 scroll arithmetic stays exactly what `state::transcript` computed. Nothing is
 drawn when every row fits: a bar is a statement that there is more, and a
 full-height thumb on a short conversation is a lie. Nothing is drawn either when
-the frame runs to the terminal's edge, because there is no gutter to draw in.
+the frame runs to the terminal's edge, because there is no column to draw in.
 
 It never brightens with focus or scroll, unlike the desktop shell's webview
-scrollbar: the transcript already spends its one piece of state on the user's
-blue rail, and a second thing that lights up would be a second answer to the
-same question.
+scrollbar: the transcript already uses colour to mark a waiting card, and a second
+thing that lights up would be a second answer to the same question.
+
+**`Ctrl-B` and `/scrollbar` turn it off.** The bar is a preference, not a
+structure: a reader who navigates with the wheel, `PageUp`, or `Home`/`End` loses
+nothing by hiding it, and a terminal that already scrolls its own scrollback gains
+a column. Off, the bar's column goes back to the text — `content_width` drops
+`GUTTER_RIGHT` and the rows re-wrap into the full frame — so the frame does not
+keep a margin with nothing in it. The setting is written to `tui.json` as
+`scrollbar` and survives a restart; a file from before the toggle reads as `true`.
+
+**One line is a toggle, not a third state.** The bar is either drawn when the
+transcript overflows or it is not: there is no "always" and no "auto" to choose
+between, because the overflow rule is the only one that ever said something true.
 
 ### Assistant markdown
 
@@ -875,6 +932,7 @@ it is answered with a notice rather than a decision.
 | `/rename` | optional title | `Ctrl-R` | the rename prompt, or the title outright |
 | `/mode` | optional `ask`\|`plan`\|`agent` | `Ctrl-T` | cycle, or set that mode |
 | `/compact` | none | `Ctrl-L` | the confirmation, then the compact |
+| `/scrollbar` | none | `Ctrl-B` | hide the scrollbar, or show it |
 | `/help` | none | `?` | the help page |
 | `/settings` | none | `Ctrl-,` | the settings surface |
 | `/attach` | `<path>` | — | put a file or an image on this message |
@@ -1047,7 +1105,8 @@ open session, tool-card expansion, and the workspace recents (the GUI keeps
 lists the eight most recently *selected*, and the service only knows creation
 order). Recents are unbounded, like the GUI's list; an id whose workspace has gone
 is skipped when the list is read. Version 3 added them; an older file loads with
-an empty list. Expansion is **one key per call id**, not
+an empty list. Version 4 added `scrollbar`, the `Ctrl-B` toggle; an older file
+loads with the bar on. Expansion is **one key per call id**, not
 the GUI's `id`, `id:diff`, `id:answer`: a terminal card is one band, so there is
 nothing for the extra keys to address. Scroll position and the last mode are not
 written — a rewrap invalidates a row offset, and a mode is where the reader is
@@ -1219,9 +1278,12 @@ collapsed directories, docs-tray width, UI scale.
   - an empty workspace list claimed there was no workspace when the process had
     opened a different database;
   - a tool card needed to be a band, not a bordered box;
-  - user and tool bands needed rails in different colours, from the buffer, not
-    from a glyph;
-  - the frame needed one gutter, which also caught the footer padding twice;
+  - the left rail and the two-cell gutter put characters in front of every line, so
+    a copied message arrived indented; one cell of indent, the bands, and the rules
+    between turns replaced them;
+  - user and tool bands needed different backgrounds and tones, read from the
+    buffer, not from a glyph;
+  - the frame's margins, which also caught the footer padding twice;
   - an assistant heading and table painted their own `##` and `|` characters
     instead of rendering as a document.
   - the transcript's scrollbar: absent while the rows fit, one track-or-thumb
@@ -1279,7 +1341,7 @@ collapsed directories, docs-tray width, UI scale.
 - The header: one word on the right, absent with no servers, and `MCP Failed`
   when any server has failed; frame tests assert the label and the cell colour. A
   frame test asserts the row under it is one unbroken rule that starts at the
-  gutter and ends at the header's right edge.
+  frame's edge and ends at the header's right edge.
 - A retrieve card: the page text is absent from the frame, the hint is there, and
   the detail view opened from the card holds both paged lines. The card builder's
   own test pins the same two facts against `card` and `full_body`.
@@ -1307,8 +1369,8 @@ collapsed directories, docs-tray width, UI scale.
   detail view on a card and does nothing on a paragraph. Frames assert the
   *background* of a cell, not a glyph: a selected band, paragraph, and card are all
   `BG_SELECTED`, the fill reaches the end of the row, and the unselected rows keep
-  their own tone. A waiting card's rail cell is `ATTENTION`, and a settled one goes
-  back to `INK_FAINT`. The dots cycle `1, 2, 3` over six ticks, and the row count
+  their own tone. A waiting card's `waiting for approval` row is `ATTENTION`, and a
+  settled card has no such row. The dots cycle `1, 2, 3` over six ticks, and the row count
   and scroll offset are asserted unchanged across them — the marker must not move
   the layout. Clearing a selection with `Esc` returns focus to the composer: the
   keys that acted on the block mean nothing once it is gone, and typing is what a
@@ -1327,8 +1389,8 @@ collapsed directories, docs-tray width, UI scale.
 - A send while a turn runs, and a send while a turn is paused, are both taken and
   recorded as one `Submit`: the runtime decides what they mean.
 - A tool call's two states: a `pending` + `not_started` call in a **running** turn
-  is `running…` with no attention rail, no approval list and no overlay; the same
-  call in an **idle** turn is `waiting for approval` with the rail, and the two are
+  is `running…` with no attention tone, no approval list and no overlay; the same
+  call in an **idle** turn is `waiting for approval` in cyan, and the two are
   asserted on the same fixture so a predicate that loses the phase fails both.
 - The detail view renders the whole body — a two-hundred-line shell result is 203
   lines, past the band's forty-line cap — and `Esc` returns with the selection
@@ -1386,12 +1448,14 @@ collapsed directories, docs-tray width, UI scale.
   second line, a bare sigil), the rows a query matches, `· manual` and scope, and
   the replacement length on a multibyte line — with a test that the rewrite
   *replaces* the token, because `delete_str` runs forward from the cursor.
-- the rail: `mode_ink`'s three values are the tokens'; a stamped user band keeps
-  the mode's ink after the session has moved on, an unstamped one follows the session,
-  and **the reply under it is `--ink-faint` in every mode** — the reply is the model's
-  output, so a mode colour there was the transcript claiming the assistant was in ask
-  or plan mode. A **waiting card in a plan-mode turn is cyan and not `MODE_PLAN`** —
-  the case the old shared value made invisible.
+- the surfaces: `mode_ink`'s three values are the tokens', the facts row keeps the
+  band's background under each one, a user band's first cell carries its band tone
+  even though it is the indent, and a reply's carries `--bg-canvas`. **The two bands
+  are asserted to differ in hue, not only in brightness** — that is the regression
+  that made a message and a tool call indistinguishable — and every part of a card is
+  asserted to share `BG_CARD`, so none of them can punch a hole in its band. A
+  **waiting card in a plan-mode turn is cyan and not `MODE_PLAN`** — the case the old
+  shared value made invisible.
 - the keys: `Ctrl-T` cycles and issues one `SetSessionMode`, and on the landing
   page changes the draft and issues nothing; `Ctrl-M` opens the picker on the row in
   force; `Ctrl-L` is refused while a turn runs and opens the confirmation when idle,
@@ -1402,11 +1466,17 @@ collapsed directories, docs-tray width, UI scale.
   no session at all; `?` from the composer is a character and from the transcript
   opens the page; `PageDown` inside it moves the page and leaves the transcript's
   offset alone.
-- the band: the facts row is the band's last row with a blank row above it — both
-  asserted on cell contents, the rail glyph trimmed before the gap is judged empty —
+- the band: the meter ends one cell inside the band, and the cell after it is still
+  `--bg-surface` rather than the canvas, so the padding is inside the fill. The facts
+  row is the band's last row with a blank row above it — both
+  asserted on cell contents, the fill trimmed before the gap is judged empty —
   and a cell test pins the separator's background to `--surface`, because a
   `--bg-canvas` dot in a band is invisible to a glyph assertion. The row drops the
   meter, then the provider, then the effort as the band narrows, never the mode.
+- the scrollbar toggle: `/scrollbar` and `Ctrl-B` reach the same setting, the
+  command clears the field and names the new state on the strip, the change is one
+  `SaveView`, and a frame with the bar hidden draws no bar and wraps its rows to
+  the column the bar was holding.
 - one overlay style: the picker and the completion menu both draw a bordered
   panel with a title, a panel row's cell background is the panel's own, and a
   confirmation reports `prompt_rows() == 0` — it is a panel, so the transcript keeps

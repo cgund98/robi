@@ -9,9 +9,6 @@ import { ModelDefaults } from './ModelDefaults'
 export function GeneralSettings() {
   const active = () =>
     workspaces.workspaces.find((workspace) => workspace.id === workspaces.activeWorkspaceId) ?? null
-  const [readPaths, setReadPaths] = createSignal('')
-  const [writePaths, setWritePaths] = createSignal('')
-  const [pathEntries, setPathEntries] = createSignal('')
   const [openPatterns, setOpenPatterns] = createSignal('')
   const [openCommand, setOpenCommand] = createSignal('')
   const [maxIterations, setMaxIterations] = createSignal('50')
@@ -20,9 +17,6 @@ export function GeneralSettings() {
   const [toolTimeout, setToolTimeout] = createSignal('120')
   const [error, setError] = createSignal<string | null>(null)
   const saved = {
-    read: '',
-    write: '',
-    entries: '',
     openPatterns: '',
     openCommand: '',
     iterations: '50',
@@ -42,9 +36,6 @@ export function GeneralSettings() {
     void (async () => {
       try {
         const [
-          readSetting,
-          writeSetting,
-          entriesSetting,
           iterations,
           subagent,
           subagentTimeoutSetting,
@@ -52,9 +43,6 @@ export function GeneralSettings() {
           openPatternsSetting,
           openCommandSetting
         ] = await getSettings([
-          SETTING_KEYS.pathAllowRead,
-          SETTING_KEYS.pathAllowWrite,
-          SETTING_KEYS.pathEntries,
           SETTING_KEYS.maxIterations,
           SETTING_KEYS.subagentMaxIterations,
           SETTING_KEYS.subagentTimeoutSeconds,
@@ -65,27 +53,18 @@ export function GeneralSettings() {
         if (cancelled) {
           return
         }
-        const read = readSetting.value ?? ''
-        const write = writeSetting.value ?? ''
-        const entries = entriesSetting.value ?? ''
         const turns = iterations.value ?? '50'
         const childTurns = subagent.value ?? '50'
         const childTimeout = subagentTimeoutSetting.value ?? '120'
         const shellTimeout = toolTimeoutSetting.value ?? '120'
         const patterns = openPatternsSetting.value ?? ''
         const command = openCommandSetting.value ?? ''
-        saved.read = read
-        saved.write = write
-        saved.entries = entries
         saved.iterations = turns
         saved.subagentIterations = childTurns
         saved.subagentTimeout = childTimeout
         saved.toolTimeout = shellTimeout
         saved.openPatterns = patterns
         saved.openCommand = command
-        setReadPaths(read)
-        setWritePaths(write)
-        setPathEntries(entries)
         setMaxIterations(turns)
         setSubagentIterations(childTurns)
         setSubagentTimeout(childTimeout)
@@ -287,45 +266,6 @@ export function GeneralSettings() {
                 setSubagentTimeout
               )
             }}
-          />
-        </div>
-      </section>
-      <section class={styles.section}>
-        <h2 class={styles.sectionTitle}>Sandbox</h2>
-        <p class={styles.sectionHint}>
-          Extra paths the next turn adds to the sandbox. One path per line. A path starting with ~/
-          is your home directory.
-        </p>
-        <div class={styles.card}>
-          <PathBlock
-            label="Read paths"
-            hint="Added to the read allow list."
-            ariaLabel="Sandbox read paths"
-            value={readPaths()}
-            onInput={setReadPaths}
-            onBlur={() =>
-              void savePaths(SETTING_KEYS.pathAllowRead, readPaths(), 'read', setReadPaths)
-            }
-          />
-          <PathBlock
-            label="Write paths"
-            hint="Added to the write allow list."
-            ariaLabel="Sandbox write paths"
-            value={writePaths()}
-            onInput={setWritePaths}
-            onBlur={() =>
-              void savePaths(SETTING_KEYS.pathAllowWrite, writePaths(), 'write', setWritePaths)
-            }
-          />
-          <PathBlock
-            label="PATH entries"
-            hint="Added to the sandbox PATH and to the read allow list."
-            ariaLabel="PATH entries"
-            value={pathEntries()}
-            onInput={setPathEntries}
-            onBlur={() =>
-              void savePaths(SETTING_KEYS.pathEntries, pathEntries(), 'entries', setPathEntries)
-            }
           />
         </div>
       </section>

@@ -18,7 +18,6 @@ use robi_core::message::ExecutionStatus;
 use robi_core::message::{Message, Role};
 use unicode_width::UnicodeWidthChar;
 
-use crate::domain::chat_session::model::AgentMode;
 use crate::tui::state::composer;
 use crate::tui::state::markdown;
 use crate::tui::state::tool_card::{self, CardLine, CardLineKind};
@@ -28,7 +27,7 @@ use crate::tui::theme;
 /// What one row is, which decides its style and its alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowKind {
-    /// A line of a user message's band: a raised surface with a blue rail.
+    /// A line of a user message's band: a raised surface.
     User,
     /// Assistant prose.
     Assistant,
@@ -46,6 +45,8 @@ pub enum RowKind {
     DiffDel,
     /// A full-width divider, such as **Context compacted**.
     Divider,
+    /// A rule across the frame between one turn and the next.
+    Rule,
     /// The gray `Worked for 2m 5s` line under a closed turn.
     TurnFooter,
     /// A blank line between turns.
@@ -108,13 +109,6 @@ pub struct Row {
     /// range is into `text`, not extra text, so the row's width is the same
     /// however it is painted.
     pub spans: Vec<(std::ops::Range<usize>, Style)>,
-    /// The mode the turn that owns this row was submitted under.
-    ///
-    /// Set on the rows a front end paints with the mode's ink — a user band and
-    /// assistant prose. Resolved in [`build_rows_with`] from the turn's stamped
-    /// user message, falling back to the session's current mode for a row written
-    /// before the label existed.
-    pub mode: Option<AgentMode>,
 }
 
 impl Row {
@@ -125,7 +119,6 @@ impl Row {
             attention: false,
             text: text.into(),
             spans: Vec::new(),
-            mode: None,
         }
     }
 
@@ -142,11 +135,6 @@ impl Row {
     }
 
     /// Paint this row's rail in the mode's ink, when the turn carries one.
-    fn in_mode_opt(mut self, mode: Option<AgentMode>) -> Self {
-        self.mode = mode;
-        self
-    }
-
     /// One styled row: the text and the runs of tone inside it.
     pub(crate) fn styled(
         kind: RowKind,
@@ -159,7 +147,6 @@ impl Row {
             attention: false,
             text,
             spans,
-            mode: None,
         }
     }
 
@@ -178,12 +165,19 @@ impl Row {
             attention: false,
             text: text.into(),
             spans: vec![(start..start + len, style)],
-            mode: None,
         }
     }
 
     fn spacer() -> Self {
         Self::new(RowKind::Spacer, "")
+    }
+
+    /// The rule between two turns.
+    ///
+    /// The text is empty: the view draws it to whatever width the frame has, so a
+    /// rule never has to be rebuilt when the terminal is resized.
+    fn rule() -> Self {
+        Self::new(RowKind::Rule, "")
     }
 }
 
@@ -202,9 +196,6 @@ pub const FOLLOW_THRESHOLD: usize = 3;
 /// thousands of lines, and the transcript has to stay scrollable; `retrieve`
 /// is the way back to the whole thing.
 pub const MAX_TOOL_OUTPUT_LINES: usize = tool_card::MAX_TOOL_OUTPUT_LINES;
-
-/// Cells of padding at each edge of a card's band.
-const PAD_X: usize = 1;
 
 /// The widest a card's line is drawn while the card is collapsed, as a multiple
 /// of the frame's width.
@@ -246,33 +237,30 @@ pub fn truncate_line(text: &str, limit: usize) -> String {
     cut
 }
 
-/// The vertical rail on a band's left edge. One column, on every row of the
-/// band, so the line is continuous from the top padding to the bottom.
+/// Cells of indent at the left of a row, inside its band.
 ///
-/// A block rather than the hairline `│`: the rail is how a block says what it is,
-/// and one box-drawing line is a hairline at a normal cell size. Three eighths of
-/// a cell is about three pixels of solid ink — a bar the eye catches without the
-/// band turning into a box — and it still measures one cell, so the wrap width,
-/// the band width, and the scroll arithmetic are what they were. `\u{258c}` (half
-/// block) and `\u{2588}` (full block) are the next steps up.
-pub const RAIL_CHAR: char = '\u{258d}';
+/// One space, so the text is off the terminal's edge but a copied line is only
+/// one space in. The band's own background runs through it, from the first
+/// column to the last: the indent is part of the row's text, so it is padded with
+/// the same tone as the text beside it and the surface never breaks.
+pub const INDENT: usize = 1;
 
-/// Cells the rail takes out of the content width, with the padding.
+/// The cells a row's text may use, once the indent has taken its share.
 fn inner_width(width: usize) -> usize {
-    width.saturating_sub(1 + PAD_X * 2)
+    width.saturating_sub(INDENT)
 }
 
-/// One row of a band: the rail, padding, the text, and the fill to full width.
+/// One row of a band: the indent, the text, then the fill to `inner` cells.
 ///
-/// The rail is part of the row's text, so a band row is exactly `width` cells
-/// however it is styled; the view paints the first cell separately.
+/// The background is what says a band is a band, so the row is filled to the
+/// content width however long its text is. The indent is a real space rather
+/// than a painted gap, because it is what keeps the text off the edge.
 fn band_line(text: &str, inner: usize) -> String {
     let pad = inner.saturating_sub(display_width(text));
-    let mut line = String::with_capacity(RAIL_CHAR.len_utf8() + PAD_X * 2 + text.len() + pad);
-    line.push(RAIL_CHAR);
-    line.extend(std::iter::repeat_n(' ', PAD_X));
+    let mut line = String::with_capacity(INDENT + text.len() + pad);
+    line.extend(std::iter::repeat_n(' ', INDENT));
     line.push_str(text);
-    line.extend(std::iter::repeat_n(' ', PAD_X + pad));
+    line.extend(std::iter::repeat_n(' ', pad));
     line
 }
 
@@ -304,22 +292,18 @@ fn attachment_lines(message: &Message, inner: usize) -> Vec<String> {
     wrap_text(&chips.join("  "), inner)
 }
 
-/// One assistant row as a railed line: `▍` and the padding, then the prose.
+/// One assistant row: the indent, the prose, and the fill.
 ///
-/// The markdown renderer draws to `inner` columns, so prefixing the rail keeps the
-/// row exactly one rail wider than its text and never wraps it again. `spans` are
-/// byte ranges into the row's own text, so every one of them shifts by the prefix
-/// length; without that, the markdown's bold and code tones would land on the
-/// wrong characters — a bug that reads as a styling glitch rather than a shift.
-fn railed(mut row: Row, inner: usize) -> Row {
-    // The rail, then `band_line`'s left pad. The view subtracts the rail's own
-    // bytes before slicing, so this is what puts a span on its own character.
-    let prefix_len = RAIL_CHAR.len_utf8() + PAD_X;
-    let padded = band_line(&row.text, inner);
+/// The markdown renderer draws to `inner` columns, so the row is already that
+/// wide's worth of text; `band_line` adds the indent and the fill. `spans` are
+/// byte ranges into the row's own text, so every one of them shifts by the
+/// indent: without that, a table's border or a bold run would land a character to
+/// the left of where it belongs.
+fn filled(mut row: Row, inner: usize) -> Row {
     for (range, _) in row.spans.iter_mut() {
-        *range = range.start + prefix_len..range.end + prefix_len;
+        *range = range.start + INDENT..range.end + INDENT;
     }
-    row.text = padded;
+    row.text = band_line(&row.text, inner);
     row
 }
 
@@ -481,6 +465,14 @@ impl Transcript {
     }
 
     /// The terminal width changed. Rewraps only when it actually moved.
+    /// The width the rows were wrapped to.
+    ///
+    /// The frame's content width, which is the terminal less the scrollbar's
+    /// column while the bar is drawn.
+    pub fn width(&self) -> u16 {
+        self.width
+    }
+
     pub fn set_width(&mut self, width: u16) {
         if width == self.width {
             return;
@@ -958,10 +950,6 @@ pub fn build_rows_with(
     // and a key acts on the selected one. A compaction divider is not a block: it
     // has nothing to act on.
     let mut blocks: Vec<Vec<Row>> = Vec::new();
-    // The mode of the turn being read, taken from the user message that started
-    // it. A turn with no stamp — every turn written before the label existed —
-    // leaves its rows unstamped, and the view falls back to the session's mode.
-    let mut stamped: Option<AgentMode> = None;
     for message in messages {
         let prose = BlockRef::message(message.id);
         match message.role {
@@ -970,37 +958,20 @@ pub fn build_rows_with(
                     blocks.push(vec![Row::new(RowKind::Divider, COMPACTION_LABEL)]);
                     continue;
                 }
-                stamped = message
-                    .mode
-                    .as_deref()
-                    .and_then(|label| AgentMode::parse(label).ok());
-                // A band like a tool card's, with the mode's rail instead of gray.
+                // A band like a tool card's: `--bg-user` from the first column to
+                // the last, with nothing drawn in front of the text.
                 let inner = inner_width(width);
-                let mut block = vec![Row::new(RowKind::User, band_line("", inner))
-                    .in_block(prose)
-                    .in_mode_opt(stamped)];
+                let mut block = vec![Row::new(RowKind::User, band_line("", inner)).in_block(prose)];
                 // What the message carries, above what it says — the same order
                 // the composer draws them in, so a sent attachment is where the
                 // reader last saw it.
                 for line in attachment_lines(message, inner) {
-                    block.push(
-                        Row::new(RowKind::User, band_line(&line, inner))
-                            .in_block(prose)
-                            .in_mode_opt(stamped),
-                    );
+                    block.push(Row::new(RowKind::User, band_line(&line, inner)).in_block(prose));
                 }
                 for line in wrap_text(&message.content, inner) {
-                    block.push(
-                        Row::new(RowKind::User, band_line(&line, inner))
-                            .in_block(prose)
-                            .in_mode_opt(stamped),
-                    );
+                    block.push(Row::new(RowKind::User, band_line(&line, inner)).in_block(prose));
                 }
-                block.push(
-                    Row::new(RowKind::User, band_line("", inner))
-                        .in_block(prose)
-                        .in_mode_opt(stamped),
-                );
+                block.push(Row::new(RowKind::User, band_line("", inner)).in_block(prose));
                 blocks.push(block);
             }
             Role::Assistant => {
@@ -1010,16 +981,14 @@ pub fn build_rows_with(
                     // source characters is showing the author's markup rather
                     // than the document.
                     //
-                    // Railed, and wrapped one rail narrower, so the turn's colour
-                    // runs from the user band through the reply. The band itself
-                    // is the canvas: the rail and the aligned column are the only
-                    // marks prose takes, because prose is not a surface.
+                    // Prose on the canvas: no band, so the text tone is the only
+                    // thing that separates a reply from the turn above it.
                     let inner = inner_width(width);
                     blocks.push(
                         markdown::rows(&message.content, inner)
                             .into_iter()
-                            .map(|row| row.in_block(prose).in_mode_opt(stamped))
-                            .map(|row| railed(row, inner))
+                            .map(|row| row.in_block(prose))
+                            .map(|row| filled(row, inner))
                             .collect(),
                     );
                 }
@@ -1047,6 +1016,11 @@ pub fn build_rows_with(
         }
         if !rows.is_empty() {
             rows.push(Row::spacer());
+            // A turn opens on the user's band. With no rail down its left edge,
+            // the rule is the boundary: one line across the frame, then the band.
+            if block[0].kind == RowKind::User {
+                rows.push(Row::rule());
+            }
         }
         rows.extend(block);
     }
@@ -1326,9 +1300,14 @@ mod tests {
 
     use super::*;
 
-    /// A row's text without the rail column: what the eye reads.
+    /// A row's text, trimmed of the fill: what the eye reads.
     fn content(row: &Row) -> &str {
-        row.text.strip_prefix(RAIL_CHAR).unwrap_or(&row.text).trim()
+        row.text.trim()
+    }
+
+    /// The column a row's text starts in, counted in chars.
+    fn indent(row: &Row) -> usize {
+        row.text.chars().count() - row.text.trim_start().chars().count()
     }
 
     fn texts(rows: &[Row]) -> Vec<&str> {
@@ -1366,6 +1345,7 @@ mod tests {
                 RowKind::DiffDel => '-',
                 RowKind::Divider => 'd',
                 RowKind::TurnFooter => 'f',
+                RowKind::Rule => '=',
                 RowKind::Spacer => ' ',
             })
             .collect()
@@ -1385,7 +1365,7 @@ mod tests {
         let groups = blocks(&rows);
         assert_eq!(
             groups.iter().map(|g| shape(g)).collect::<Vec<_>>(),
-            vec!["uuu", "a", "a", "uuu", "a"],
+            vec!["uuu", "a", "a", "=uuu", "a"],
             "a user message is a three-row band; an assistant message is prose"
         );
         assert_eq!(
@@ -1395,9 +1375,10 @@ mod tests {
             4,
             "one blank line between each of the five messages, none before the first"
         );
-        // Each band's middle row carries the text.
+        // Each band's middle row carries the text. A turn opens with the rule that
+        // separates it from the turn above, so the band is one row further down.
         assert_eq!(texts(&groups[0])[1], "first");
-        assert_eq!(texts(&groups[3])[1], "second");
+        assert_eq!(texts(&groups[3]), vec!["", "", "second", ""]);
     }
 
     #[test]
@@ -1411,7 +1392,7 @@ mod tests {
         let rows = build_rows(&messages, 40);
         assert_eq!(
             blocks(&rows).iter().map(|g| shape(g)).collect::<Vec<_>>(),
-            vec!["uuu", "a", "d", "uuu"],
+            vec!["uuu", "a", "d", "=uuu"],
             "each message is its own block, the divider included"
         );
         assert_eq!(texts(&blocks(&rows)[2]), vec![COMPACTION_LABEL]);
@@ -1465,7 +1446,8 @@ mod tests {
         assert_eq!(content(card[5]), "fn main() {}", "the body");
         assert_eq!(content(card[6]), "", "one row of padding at the bottom");
 
-        // No drawn *border*. The left rail is the one vertical rule allowed.
+        // No drawn *border*, and nothing in front of the text but the one-cell
+        // indent. The band's background reaches the frame's edge either side.
         for row in &card {
             for border in ['\u{250c}', '\u{2510}', '\u{2514}', '\u{2518}'] {
                 assert!(
@@ -1474,18 +1456,12 @@ mod tests {
                     row.text
                 );
             }
-            assert_eq!(
-                row.text.matches(RAIL_CHAR).count(),
-                1,
-                "{:?} has more than one rail",
-                row.text
-            );
-            assert!(
-                row.text.starts_with(RAIL_CHAR),
-                "{:?} does not start with the rail",
-                row.text
-            );
         }
+        assert_eq!(
+            card[1].text,
+            format!("{:<40}", " # read_file"),
+            "one cell of indent, then the heading"
+        );
 
         assert!(
             !rows.iter().any(|row| row.text.contains("the file")),
@@ -1654,6 +1630,7 @@ mod tests {
                     RowKind::User => "user",
                     RowKind::Assistant => "assistant",
                     RowKind::Divider => "divider",
+                    RowKind::Rule => "rule",
                     RowKind::TurnFooter => "worked",
                 };
                 format!("{kind}:{:?}", content(row))
@@ -1717,7 +1694,7 @@ mod tests {
     }
 
     #[test]
-    fn the_card_pads_one_cell_at_each_edge_and_one_row_above_and_below() {
+    fn the_card_is_indented_one_cell_and_keeps_a_blank_row_above_and_below() {
         let call = call(
             "shell",
             serde_json::json!({ "command": "cat test.txt" }),
@@ -1733,24 +1710,13 @@ mod tests {
         assert_eq!(band.first().map(|row| content(row)), Some(""));
         assert_eq!(band.last().map(|row| content(row)), Some(""));
 
-        // Every row is the rail, one cell of padding, content, then the fill.
+        // Every row is the indent, the content, then the fill. Nothing else is
+        // drawn in front of it: a copied line starts with one space.
         for row in &band {
             assert_eq!(
                 display_width(&row.text),
                 40,
                 "{:?} is not the full width",
-                row.text
-            );
-            assert_eq!(
-                row.text.chars().next(),
-                Some(RAIL_CHAR),
-                "{:?} has no rail",
-                row.text
-            );
-            assert_eq!(
-                row.text.chars().nth(1),
-                Some(' '),
-                "{:?} is not padded by one cell after the rail",
                 row.text
             );
             assert!(
@@ -1759,6 +1725,16 @@ mod tests {
                 row.text
             );
         }
+        let heading = band
+            .iter()
+            .find(|row| row.kind == RowKind::ToolHeading)
+            .expect("a heading");
+        assert_eq!(
+            indent(heading),
+            1,
+            "one cell of indent, then the heading: {:?}",
+            heading.text
+        );
     }
 
     #[test]
@@ -1780,22 +1756,15 @@ mod tests {
             .expect("a heading");
         assert_eq!(content(heading), "# shell", "the `# ` prefix");
 
-        // `#`, `$` and the output all start in the same column, counted past
-        // the rail.
-        let column = |text: &str| {
-            let body = text.strip_prefix(RAIL_CHAR).unwrap_or(text);
-            body.len() - body.trim_start().len()
-        };
+        // `#`, `$` and the output all start in the same column, one indent in.
+        let column = |text: &str| text.chars().count() - text.trim_start().chars().count();
         let heading_column = column(&heading.text);
         let marker_column = band
             .iter()
             .find(|row| !row.spans.is_empty())
             .map(|row| column(&row.text))
             .expect("a subject line");
-        assert_eq!(
-            heading_column, 1,
-            "the rail, then one cell of padding, then the heading"
-        );
+        assert_eq!(heading_column, 1, "the heading starts one indent in");
         assert_eq!(
             marker_column, heading_column,
             "the `$` starts in the heading's column"

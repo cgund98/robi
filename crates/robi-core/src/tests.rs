@@ -13,9 +13,9 @@ use tokio_util::sync::CancellationToken;
 use crate::agent::Agent;
 use crate::compact::{CompactError, CompactOutcome, CompactTrigger, Compactor};
 use crate::config::LoopConfig;
-use crate::error::{AgentError, ModelError, RegistryError, ToolError, TurnOutcome};
+use crate::error::{AgentError, ModelError, RegistryError, StoreError, ToolError, TurnOutcome};
 use crate::event::Event;
-use crate::ids::{SessionId, ToolCallId, WorkspaceId};
+use crate::ids::{MessageId, SessionId, ToolCallId, WorkspaceId};
 use crate::message::{
     unresolved_turn, ApprovalStatus, ExecutionStatus, Message, Role, SubagentMode,
     SubagentSnapshot, SubagentStep, SubagentStepStatus, ToolCall,
@@ -1538,4 +1538,180 @@ async fn resume_does_not_compact() {
         vec![CompactTrigger::Auto],
         "compaction happens on a user turn, not on a resume"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Repairing a settled call with no result message
+// ---------------------------------------------------------------------------
+
+/// A store whose first tool result append fails, the way a busy database or a
+/// failed result file write does between the round's `update` and its appends.
+struct FailFirstToolResult {
+    inner: InMemoryStore,
+    failed: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait]
+impl MessageStore for FailFirstToolResult {
+    fn create_session(&self, workspace: WorkspaceId) -> SessionId {
+        self.inner.create_session(workspace)
+    }
+
+    fn has_session(&self, session: SessionId) -> bool {
+        self.inner.has_session(session)
+    }
+
+    async fn messages(&self, session: SessionId) -> Result<Vec<Message>, StoreError> {
+        self.inner.messages(session).await
+    }
+
+    async fn message(
+        &self,
+        session: SessionId,
+        id: MessageId,
+    ) -> Result<Option<Message>, StoreError> {
+        self.inner.message(session, id).await
+    }
+
+    async fn append(&self, session: SessionId, message: Message) -> Result<(), StoreError> {
+        if message.role == Role::Tool
+            && !self.failed.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(StoreError::Backend("database is locked".to_owned()));
+        }
+        self.inner.append(session, message).await
+    }
+
+    async fn update(&self, session: SessionId, message: Message) -> Result<(), StoreError> {
+        self.inner.update(session, message).await
+    }
+
+    async fn insert_after(
+        &self,
+        session: SessionId,
+        after: MessageId,
+        messages: Vec<Message>,
+    ) -> Result<(), StoreError> {
+        self.inner.insert_after(session, after, messages).await
+    }
+
+    async fn replace_prefix(
+        &self,
+        session: SessionId,
+        delete: &[MessageId],
+        summary: Message,
+    ) -> Result<(), StoreError> {
+        self.inner.replace_prefix(session, delete, summary).await
+    }
+}
+
+/// The roles the model was shown on its last call, with each tool message's call.
+fn shape(transcript: &[Message]) -> Vec<(Role, Option<ToolCallId>)> {
+    transcript
+        .iter()
+        .map(|message| (message.role, message.tool_call_id))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_result_append_that_failed_is_written_before_the_next_message() {
+    let timeline = Arc::new(Timeline::default());
+    let sink = Arc::new(RecordingSink::new(timeline.clone()));
+    let store = Arc::new(FailFirstToolResult {
+        inner: InMemoryStore::new(timeline),
+        failed: std::sync::atomic::AtomicBool::new(false),
+    });
+    let asked = call("lookup");
+    let call_id = asked.id;
+    let model = Arc::new(StubModel::new(vec![
+        Script::Message(Box::new(assistant_asking_for(vec![asked]))),
+        Script::Message(Box::new(Message::assistant("done"))),
+    ]));
+    let registry = Arc::new(ToolRegistry::new());
+    registry
+        .register(
+            FunctionTool::new("lookup")
+                .returns(serde_json::json!("found"))
+                .arc(),
+        )
+        .expect("one tool");
+    let agent = Agent::new(
+        store.clone(),
+        sink,
+        model.clone(),
+        registry,
+        LoopConfig::default(),
+    );
+    let session = agent.new_chat(WorkspaceId::new());
+
+    let first = agent.user_input(session, "go", no_cancel()).await;
+    assert!(matches!(first, TurnOutcome::Failed(AgentError::Store(_))));
+
+    let second = agent.user_input(session, "try again", no_cancel()).await;
+    assert_eq!(second, TurnOutcome::Complete);
+
+    let seen = model.seen();
+    let shown = seen.last().expect("the second turn called the model");
+    assert_eq!(
+        shape(shown),
+        vec![
+            (Role::User, None),
+            (Role::Assistant, None),
+            (Role::Tool, Some(call_id)),
+            (Role::User, None),
+        ],
+        "the result is written before the new message, next to its call"
+    );
+    assert_eq!(shown[2].content, "\"found\"");
+}
+
+#[tokio::test]
+async fn a_result_missing_behind_a_user_message_is_inserted_next_to_its_call() {
+    // A session broken before the repair existed: the user's next message was
+    // appended straight after the call.
+    let h = harness(StubModel::saying("done"), Vec::new(), LoopConfig::default());
+    let mut settled = call("lookup");
+    settled.approval_status = ApprovalStatus::Approved;
+    settled.execution_status = ExecutionStatus::Succeeded;
+    settled.result = Some(serde_json::json!("found"));
+    let call_id = settled.id;
+    for message in [
+        Message::user("go"),
+        assistant_asking_for(vec![settled]),
+        Message::user("try again"),
+    ] {
+        h.store
+            .append(h.session, message)
+            .await
+            .expect("the session exists");
+    }
+
+    let outcome = h
+        .agent
+        .user_input(h.session, "and again", no_cancel())
+        .await;
+    assert_eq!(outcome, TurnOutcome::Complete);
+
+    let seen = h.model.seen();
+    assert_eq!(
+        shape(&seen[0]),
+        vec![
+            (Role::User, None),
+            (Role::Assistant, None),
+            (Role::Tool, Some(call_id)),
+            (Role::User, None),
+            (Role::User, None),
+        ]
+    );
+    assert_eq!(seen[0][2].content, "\"found\"");
+
+    // Settling again finds nothing to repair.
+    let outcome = h.agent.resume(h.session, no_cancel()).await;
+    assert_eq!(outcome, TurnOutcome::Complete);
+    let results = h
+        .transcript()
+        .iter()
+        .filter(|message| message.role == Role::Tool)
+        .count();
+    assert_eq!(results, 1);
 }

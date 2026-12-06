@@ -38,23 +38,59 @@ pub const MIN_WIDTH: u16 = 40;
 /// Below this, one centred sentence instead of a broken layout.
 pub const MIN_HEIGHT: u16 = 12;
 
-/// Cells of canvas kept clear at the left and right of everything.
+/// Cells of canvas kept clear at the left of everything: none.
 ///
-/// One gutter for the whole frame, not padding per region: the header, the
-/// transcript, and the footer all share the same edges, so the screen reads as
-/// one column with a margin rather than three boxes that happen to line up.
-/// The transcript is wrapped to this width, so a card's band ends where the
-/// header's text does.
-pub const GUTTER: u16 = 2;
+/// The frame has no left margin. Text that starts two columns in becomes two
+/// spaces in whatever it is pasted into, and the transcript and the composer are
+/// what people copy from. The bands start at the terminal's first column; their
+/// backgrounds and the rules between them are what mark the edges.
+pub const GUTTER_LEFT: u16 = 0;
 
-/// The columns the content occupies, after the gutter.
-pub fn content_width(width: u16) -> u16 {
-    width.saturating_sub(GUTTER * 2)
+/// One column kept clear at the right while the scrollbar is drawn.
+///
+/// The bar is chrome beside the text, not a column of it, so the wrapped rows
+/// stop one cell short of the terminal's edge and the bar never covers a
+/// character. `Ctrl-B` hides the bar, and the column goes with it: a held-back
+/// column with nothing in it is a margin, and the frame does not have one.
+pub const GUTTER_RIGHT: u16 = 1;
+
+/// The columns the content occupies: the frame, less the scrollbar's column
+/// while the bar is drawn.
+pub fn content_width(width: u16, scrollbar: bool) -> u16 {
+    let right = if scrollbar { GUTTER_RIGHT } else { 0 };
+    width.saturating_sub(GUTTER_LEFT + right)
+}
+
+/// `area` moved one cell in from the left and shortened to match.
+///
+/// The chrome rows — the header, the status strip, a prompt, the footer hint —
+/// are text without a band, so they carry the same one-cell indent the transcript's
+/// rows do and never come within a cell of the terminal's edge. A rule is not
+/// text and keeps the whole width.
+fn inset(area: Rect) -> Rect {
+    Rect {
+        x: area.x.saturating_add(1),
+        width: area.width.saturating_sub(1),
+        ..area
+    }
+}
+
+/// `area` cut down to the columns the content occupies, full height.
+///
+/// The full-screen views — settings, a tool call's detail, help, the missing
+/// workspace page — start at the same left edge and stop at the same right one
+/// as the chat frame.
+pub fn content_rect(area: Rect, scrollbar: bool) -> Rect {
+    Rect {
+        x: area.x.saturating_add(GUTTER_LEFT),
+        width: content_width(area.width, scrollbar),
+        ..area
+    }
 }
 
 /// Rows of canvas kept clear above the header and around the hint row.
 ///
-/// The frame's vertical counterpart to `GUTTER`: one blank row at the top edge,
+/// The frame's vertical counterpart to the gutter: one blank row at the top edge,
 /// one between the composer's underside and the hint, and one at the bottom
 /// edge. The header and the hint are chrome, and chrome that touches the
 /// terminal's edge reads as cut off rather than placed.
@@ -117,12 +153,12 @@ pub fn draw(frame: &mut Frame, app: &App) {
         // workspace would be an empty panel, and the overlays' own keys are the
         // only thing worth offering here.
         if app.workspaces_open() {
-            workspaces::draw(frame, inner(area), app);
+            workspaces::draw(frame, inner(area, app.scrollbar()), app);
         }
         return;
     }
 
-    let content = inner(area);
+    let content = inner(area, app.scrollbar());
     // The landing page: a workspace with no session open. A greeting and the
     // composer as one centred group, and no transcript to lay out — nothing is
     // open yet, and `Ctrl-N` deliberately creates nothing, so this page *is* the
@@ -136,10 +172,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
             Constraint::Length(1),
         ])
         .areas(content);
-        header::draw(frame, top, app);
+        header::draw(frame, inset(top), app);
         header::rule(frame, rule);
         landing::draw(frame, body, app);
-        notice::draw(frame, bottom, app);
+        notice::draw(frame, inset(bottom), app);
         draw_overlays(frame, content, app);
         return;
     }
@@ -168,19 +204,20 @@ pub fn draw(frame: &mut Frame, app: &App) {
     ])
     .areas(content);
 
-    header::draw(frame, top, app);
+    header::draw(frame, inset(top), app);
     header::rule(frame, rule);
     transcript::draw(frame, body, app);
     // The gaps and the pad row are deliberately undrawn: the canvas is already
-    // painted.
+    // painted. The composer's surface is what separates it from the transcript;
+    // a rule here sat directly on top of the activity line and read as part of it.
     if app.status_rows() > 0 {
-        strip::draw(frame, strip, app);
+        strip::draw(frame, inset(strip), app);
     }
     composer::draw(frame, composer, app);
     if app.prompt_rows() > 0 {
-        prompt::draw(frame, prompt_row, app);
+        prompt::draw(frame, inset(prompt_row), app);
     }
-    notice::draw(frame, bottom, app);
+    notice::draw(frame, inset(bottom), app);
     // The completion menu floats over the transcript's last rows, anchored to the
     // band's top edge: it belongs at the caret, and reserving rows for it would
     // move the text being typed on every keystroke.
@@ -210,17 +247,17 @@ fn draw_overlays(frame: &mut Frame, content: Rect, app: &App) {
     }
 }
 
-/// `area` inset by the gutter on both sides and by `FRAME_PAD` top and bottom.
+/// `area` cut to the content columns and inset by `FRAME_PAD` top and bottom.
 ///
 /// One rect for every region, so the header, the transcript, and the hint share
 /// the frame's edges and the blank rows around them answer to one rule.
-fn inner(area: Rect) -> Rect {
+fn inner(area: Rect, scrollbar: bool) -> Rect {
     let top = FRAME_PAD.min(area.height);
     let rest = area.height - top;
     Rect {
-        x: area.x.saturating_add(GUTTER),
+        x: area.x.saturating_add(GUTTER_LEFT),
         y: area.y.saturating_add(top),
-        width: content_width(area.width),
+        width: content_width(area.width, scrollbar),
         height: rest.saturating_sub(FRAME_PAD.min(rest)),
     }
 }

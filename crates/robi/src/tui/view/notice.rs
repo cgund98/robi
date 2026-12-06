@@ -117,8 +117,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         None => (hint(app).to_owned(), theme::faint()),
     };
     let text = clip(&text, usize::from(area.width));
-    // No leading space: the frame's gutter is the inset. A per-region pad here
-    // would leave the footer one column in from the header.
+    // No leading space: the frame insets this row by one cell, the same one the
+    // header and the transcript carry. A second pad here would leave the footer
+    // one column in from the header.
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(text, style))).style(theme::canvas()),
         area,

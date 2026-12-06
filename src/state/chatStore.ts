@@ -80,7 +80,10 @@ export type ChatState = {
   /** True while the first fetch of the selected session's transcript is in flight. */
   transcriptLoading: boolean
   busy: boolean
-  /** Session whose stop request is in flight. Input stays locked until it returns. */
+  /**
+   * Session whose stop request is in flight. Stop is disabled until it returns,
+   * or until a send's reply or a new turn shows work the stop did not cancel.
+   */
   stoppingSessionId: string | null
   /** Session whose compact request is in flight. The Compact button is disabled until it returns. */
   compactingSessionId: string | null
@@ -126,6 +129,8 @@ export type ChatState = {
 }
 
 let hydrateEpoch = 0
+/** Bumped by each stream reconnect. Only the newest one applies its transcript. */
+let streamHydrate = 0
 let stopTick = 0
 let localRevision = 0
 
@@ -141,6 +146,38 @@ const pendingRevision = new Map<string, number>()
 const turnDisplayRevision = new Map<string, number>()
 
 const transcriptFlight = new Map<string, Promise<TranscriptRead | null>>()
+/** The revision each transcript flight started at. A read stamped later starts its own. */
+const transcriptFlightSeenAt = new Map<string, number>()
+/** A send hid the failed-turn banner. A read that started earlier cannot bring it back. */
+const turnErrorClearedAt = new Map<string, number>()
+
+/** The banner for a `failed` row when the frame and its message were missed. */
+export const FAILED_TURN_TEXT = 'The last turn failed.'
+
+/**
+ * The failed-turn banner the session rows imply. A `failed` row shows it,
+ * unless a send since `seenAt` hid it, and keeps a message the frame already
+ * gave. A `pending` row hides it: a newer turn is running. A row is the only
+ * record of a failure that arrived while the stream was down, or before a
+ * reload or restart.
+ */
+function bannersFromRows(
+  banners: Record<string, string>,
+  sessions: ChatSession[],
+  seenAt: number
+): Record<string, string> {
+  let next = banners
+  for (const session of sessions) {
+    if (session.turn_display === 'failed') {
+      if (!(session.id in next) && (turnErrorClearedAt.get(session.id) ?? 0) <= seenAt) {
+        next = { ...next, [session.id]: FAILED_TURN_TEXT }
+      }
+    } else if (session.turn_display === 'pending' && session.id in next) {
+      next = omitRecordKey(next, session.id)
+    }
+  }
+  return next
+}
 
 function bumpHydrate(): number {
   hydrateEpoch += 1
@@ -426,18 +463,28 @@ async function fetchTranscript(sessionId: string): Promise<TranscriptRead | null
   return { messages: currentMessages, session: currentSession, seenAt }
 }
 
-/** One list-and-session read per session while a read is already in flight. */
+/**
+ * One list-and-session read per session while a read is already in flight.
+ *
+ * A caller joins the flight only if nothing was stamped since it started. A
+ * joined read keeps the flight's `seenAt`, so after a local write it would be
+ * judged older than that write and its answer thrown away, even when the server
+ * answered after the write. That caller starts its own read instead.
+ */
 function readTranscript(sessionId: string): Promise<TranscriptRead | null> {
   const existing = transcriptFlight.get(sessionId)
-  if (existing) {
+  if (existing && transcriptFlightSeenAt.get(sessionId) === revisionNow()) {
     return existing
   }
+  const seenAt = revisionNow()
   const flight = fetchTranscript(sessionId).finally(() => {
     if (transcriptFlight.get(sessionId) === flight) {
       transcriptFlight.delete(sessionId)
+      transcriptFlightSeenAt.delete(sessionId)
     }
   })
   transcriptFlight.set(sessionId, flight)
+  transcriptFlightSeenAt.set(sessionId, seenAt)
   return flight
 }
 
@@ -480,8 +527,13 @@ function applyTranscript(
   set((state) => {
     const previous = state.messagesBySession[sessionId] ?? []
     const nextMessages = messages ? mergeMessages(sessionId, messages, previous, seenAt) : null
+    const sessions = session ? replaceSession(state.sessions, session, seenAt) : state.sessions
+    const row = session ? sessions.find((item) => item.id === session.id) : undefined
     return {
-      sessions: session ? replaceSession(state.sessions, session, seenAt) : state.sessions,
+      sessions,
+      turnErrorBySession: row
+        ? bannersFromRows(state.turnErrorBySession, [row], seenAt)
+        : state.turnErrorBySession,
       messagesBySession: nextMessages
         ? { ...state.messagesBySession, [sessionId]: nextMessages }
         : state.messagesBySession,
@@ -546,6 +598,7 @@ export function createChatState(
         })
         return
       }
+      const listSeenAt = revisionNow()
       const listGeneration = startFetch(sessionsListKey(workspaceId))
       try {
         const next = await listSessions(workspaceId)
@@ -557,18 +610,24 @@ export function createChatState(
           return
         }
         if (options?.draft) {
-          set({
+          set((state) => ({
             sessions: next,
+            turnErrorBySession: bannersFromRows(state.turnErrorBySession, next, listSeenAt),
             loading: false,
             busy: false,
             draftSelected: true,
             activeSessionId: null
-          })
+          }))
           return
         }
         const currentId = get().activeSessionId
         const keep = currentId !== null && next.some((session) => session.id === currentId)
-        set({ sessions: next, loading: false, busy: false })
+        set((state) => ({
+          sessions: next,
+          turnErrorBySession: bannersFromRows(state.turnErrorBySession, next, listSeenAt),
+          loading: false,
+          busy: false
+        }))
         if (keep && currentId) {
           const transcript = await readTranscript(currentId)
           if (epoch !== hydrateEpoch || !transcript) {
@@ -719,7 +778,9 @@ export function createChatState(
 
       stopTick += 1
       // The new instruction is the answer to whatever the last one failed with.
+      // The stamp keeps a read that started earlier from showing it again.
       if (activeSessionId) {
+        turnErrorClearedAt.set(activeSessionId, bumpRevision())
         get().clearTurnError(activeSessionId)
       }
       set({ busy: true, error: null })
@@ -783,6 +844,10 @@ export function createChatState(
         dropSentComposerDraft(activeSessionId, instruction)
         set((state) => ({
           busy: false,
+          // Sent while a stop was out: the stop does not cancel this turn, so
+          // Stop has to work again for it. A second stop cancels it.
+          stoppingSessionId:
+            state.stoppingSessionId === activeSessionId ? null : state.stoppingSessionId,
           phaseBySession: { ...state.phaseBySession, [activeSessionId]: 'thinking' },
           sessions: state.sessions.map((item) =>
             item.id === activeSessionId ? { ...item, has_pending_agent: true } : item
@@ -1025,10 +1090,19 @@ export function createChatState(
     },
 
     setPhase: (sessionId, phase) => {
-      if (phase === 'thinking' || phase === 'responding') {
+      const busy = phase === 'thinking' || phase === 'responding'
+      if (busy) {
         stampPending(sessionId)
       }
       set((state) => {
+        // A turn that starts while a stop is out is one the stop did not
+        // cancel, so Stop works again for it.
+        if (busy && state.stoppingSessionId === sessionId) {
+          return {
+            stoppingSessionId: null,
+            phaseBySession: { ...state.phaseBySession, [sessionId]: phase }
+          }
+        }
         if (state.phaseBySession[sessionId] === phase) {
           return state
         }
@@ -1151,9 +1225,16 @@ export function createChatState(
         if (epoch !== hydrateEpoch || !fetchStillCurrent(sessionKey(sessionId), generation)) {
           return
         }
-        set((state) => ({
-          sessions: replaceSession(state.sessions, session, seenAt)
-        }))
+        set((state) => {
+          const sessions = replaceSession(state.sessions, session, seenAt)
+          const row = sessions.find((item) => item.id === session.id)
+          return {
+            sessions,
+            turnErrorBySession: row
+              ? bannersFromRows(state.turnErrorBySession, [row], seenAt)
+              : state.turnErrorBySession
+          }
+        })
       } catch (err) {
         if (epoch !== hydrateEpoch || !fetchStillCurrent(sessionKey(sessionId), generation)) {
           return
@@ -1166,9 +1247,10 @@ export function createChatState(
     },
 
     noteTurnDisplay: (sessionId, turnDisplay) => {
-      turnDisplayRevision.set(sessionId, bumpRevision())
-      set((state) => ({
-        sessions: state.sessions.map((item) =>
+      const seenAt = bumpRevision()
+      turnDisplayRevision.set(sessionId, seenAt)
+      set((state) => {
+        const sessions = state.sessions.map((item) =>
           item.id === sessionId
             ? {
                 ...item,
@@ -1178,7 +1260,14 @@ export function createChatState(
               }
             : item
         )
-      }))
+        const row = sessions.find((item) => item.id === sessionId)
+        return {
+          sessions,
+          turnErrorBySession: row
+            ? bannersFromRows(state.turnErrorBySession, [row], seenAt)
+            : state.turnErrorBySession
+        }
+      })
     },
 
     renameSessionLocal: (sessionId, title) => {
@@ -1190,6 +1279,10 @@ export function createChatState(
 
     hydrateFromStream: async () => {
       const epoch = hydrateEpoch
+      // Two reconnects in a row each read the transcript. The older read can
+      // return last, and its messages would replace the newer ones.
+      streamHydrate += 1
+      const hydrate = streamHydrate
       const { draftSelected, activeSessionId } = get()
       const workspaceId = deps.activeWorkspaceId()
       if (!workspaceId) {
@@ -1205,7 +1298,13 @@ export function createChatState(
         ) {
           return
         }
-        set((state) => ({ sessions: mergeSessionList(state.sessions, next, seenAt) }))
+        set((state) => {
+          const sessions = mergeSessionList(state.sessions, next, seenAt)
+          return {
+            sessions,
+            turnErrorBySession: bannersFromRows(state.turnErrorBySession, sessions, seenAt)
+          }
+        })
         if (draftSelected || !activeSessionId) {
           return
         }
@@ -1217,7 +1316,7 @@ export function createChatState(
           }
           set({ activeSessionId: fallback.id, draftSelected: false })
           const transcript = await readTranscript(fallback.id)
-          if (epoch !== hydrateEpoch || !transcript) {
+          if (epoch !== hydrateEpoch || hydrate !== streamHydrate || !transcript) {
             return
           }
           applyTranscript(
@@ -1231,7 +1330,7 @@ export function createChatState(
           return
         }
         const transcript = await readTranscript(activeSessionId)
-        if (epoch !== hydrateEpoch || !transcript) {
+        if (epoch !== hydrateEpoch || hydrate !== streamHydrate || !transcript) {
           return
         }
         applyTranscript(

@@ -296,6 +296,14 @@ pub trait MessageStore: Send + Sync {
     /// Status changes on an existing message: a tool call going from
     /// `pending` to `approved`, or gaining its result.
     async fn update(&self, session: SessionId, message: Message) -> Result<()>;
+    /// Insert `messages` directly after `after`, atomically. The default
+    /// appends when `after` is the last message and refuses otherwise.
+    async fn insert_after(
+        &self,
+        session: SessionId,
+        after: MessageId,
+        messages: Vec<Message>,
+    ) -> Result<()>;
 }
 ```
 
@@ -304,7 +312,9 @@ snapshot-per-turn store cannot express approving one call while another is still
 pending, and it rewrites the whole transcript on every tool completion. The M0
 implementation is a `Vec<Message>` behind a mutex. M2's SQLite implementation
 is the same trait: `messages` reads the transcript in order, and `message`
-reads one row by primary key.
+reads one row by primary key. `insert_after` is only for the repair in
+[A settled call with no result message](#a-settled-call-with-no-result-message).
+SQLite moves the later rows' positions down in one transaction.
 
 ### EventSink
 
@@ -537,6 +547,26 @@ unanswered tool calls, and a user cannot reason about an ordering where their
 message precedes the answer to a question the model asked. Both failures come from
 appending the user message too early.
 
+### A settled call with no result message
+
+A tool round makes two kinds of write. One `update` stores the assistant
+message with every call settled and its result on the call. Then one append per
+call adds the `Role::Tool` message the providers send. If an append fails, for
+example on a busy database or a failed result file write, or the process exits
+between those writes, a call is settled but has no result message. The turn
+fails. The call no longer looks unresolved, so nothing else would write the
+message. The user's next message would be appended after the call, and every
+request after that would be rejected: Anthropic and OpenAI both require each
+call to be answered in the message after it.
+
+`settle_unresolved` repairs this first, before it looks for an unresolved turn.
+For each assistant message, a settled call with no result message anywhere
+gets one, built from the result stored on the call. It goes in with
+`insert_after`, after the result messages already next to the call, so it lands
+in the right place even when a user message was appended since. A session
+broken before the repair is fixed by its next turn. The repair is idempotent:
+once each call has its message, it writes nothing.
+
 The approval surface is three operations:
 
 | Operation | Effect |
@@ -712,6 +742,7 @@ report, so seeing the core's marker means a tool is missing its own bound.
 | A tool panics | `JoinError` → failed call | Panic isolation above |
 | A tool exceeds its timeout | Cancelled, recorded as a timeout | A hung tool must not hang the turn |
 | The store write fails | Fail the turn | Write-through means continuing would diverge memory from disk |
+| A tool result message is missing after a failed write | The next settle writes it from the call's stored result | See [A settled call with no result message](#a-settled-call-with-no-result-message) |
 | Approval arrives for a call already settled | No-op, idempotent | A double-click must not resume twice |
 | The model returns an empty message with no tool calls | `Complete` | Settled, even if useless; retrying here would need a policy the loop cannot infer |
 | A second `user_input` while paused | Returns `Paused`, input not appended | The invariant above |

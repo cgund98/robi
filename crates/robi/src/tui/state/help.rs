@@ -83,6 +83,11 @@ pub static SECTIONS: &[Section] = &[
             entry("PageUp  PageDown", "a screen", Command::PageUp),
             entry("Ctrl-U  Ctrl-D", "half a screen", Command::HalfPageUp),
             entry("Home  End", "the first row, the last row", Command::Top),
+            entry(
+                "Ctrl-B",
+                "hide or show the scrollbar",
+                Command::ToggleScrollbar,
+            ),
         ],
     },
     Section {
@@ -186,6 +191,7 @@ pub fn section_of(command: Command) -> &'static [&'static str] {
         | Command::CloseDetail
         | Command::PageUp
         | Command::PageDown
+        | Command::ToggleScrollbar
         | Command::HalfPageUp
         | Command::HalfPageDown
         | Command::Top

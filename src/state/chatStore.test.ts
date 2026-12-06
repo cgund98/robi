@@ -36,8 +36,37 @@ vi.mock('../api/sessions', async (importOriginal) => {
   }
 })
 
-import { decideToolCall, getMessage } from '../api/messages'
-import { chat, patchChat } from './chatStore'
+import {
+  decideToolCall,
+  getMessage,
+  listMessages,
+  stopSession,
+  submitInstruction
+} from '../api/messages'
+import { getSession, listSessions } from '../api/sessions'
+import type { ChatSession } from '../api/sessions'
+import { chat, FAILED_TURN_TEXT, patchChat } from './chatStore'
+import { patchWorkspaces } from './workspaceStore'
+
+function row(id: string, turnDisplay: string): ChatSession {
+  return {
+    id,
+    workspace_id: 'w',
+    title: null,
+    path_allow_read: [],
+    path_allow_write: [],
+    path_deny_read: [],
+    path_deny_write: [],
+    allow_hosts: [],
+    mode: 'agent',
+    model_config: {},
+    created_at: '',
+    updated_at: '',
+    last_used_at: '',
+    has_pending_agent: false,
+    turn_display: turnDisplay
+  } as ChatSession
+}
 
 describe('decideCall', () => {
   afterEach(() => {
@@ -186,5 +215,147 @@ describe('turn errors', () => {
     patchChat({ activeSessionId: 's1' })
     expect(await chat.sendInstruction('try again')).toBe(true)
     expect(chat.turnErrorBySession.s1).toBeUndefined()
+  })
+})
+
+describe('failed-turn banner from the session row', () => {
+  afterEach(() => {
+    patchChat({
+      activeSessionId: null,
+      draftSelected: false,
+      sessions: [],
+      turnErrorBySession: {},
+      phaseBySession: {},
+      busy: false
+    })
+    vi.mocked(getSession).mockReset()
+  })
+
+  it('shows the banner for a failed row whose frame was missed', async () => {
+    patchChat({ sessions: [row('s1', 'idle')] })
+    vi.mocked(getSession).mockResolvedValueOnce(row('s1', 'failed'))
+
+    await chat.refreshSession('s1')
+
+    expect(chat.turnErrorBySession.s1).toBe(FAILED_TURN_TEXT)
+  })
+
+  it('keeps the message the frame gave', async () => {
+    patchChat({ sessions: [row('s1', 'idle')], turnErrorBySession: { s1: 'rate limited' } })
+
+    chat.noteTurnDisplay('s1', 'failed')
+
+    expect(chat.turnErrorBySession.s1).toBe('rate limited')
+  })
+
+  it('hides the banner when a newer turn is pending', () => {
+    patchChat({ sessions: [row('s1', 'failed')], turnErrorBySession: { s1: 'rate limited' } })
+
+    chat.noteTurnDisplay('s1', 'pending')
+
+    expect(chat.turnErrorBySession.s1).toBeUndefined()
+  })
+
+  it('does not bring the banner back from a read that started before the send', async () => {
+    patchChat({ activeSessionId: 's1', sessions: [row('s1', 'failed')] })
+    let answer: (session: ChatSession) => void = () => {}
+    vi.mocked(getSession).mockImplementationOnce(
+      () => new Promise<ChatSession>((resolve) => (answer = resolve))
+    )
+    const refresh = chat.refreshSession('s1')
+
+    expect(await chat.sendInstruction('try again')).toBe(true)
+    answer(row('s1', 'failed'))
+    await refresh
+
+    expect(chat.turnErrorBySession.s1).toBeUndefined()
+  })
+})
+
+describe('stop while a send is out', () => {
+  afterEach(() => {
+    patchChat({
+      activeSessionId: null,
+      draftSelected: false,
+      sessions: [],
+      phaseBySession: {},
+      stoppingSessionId: null,
+      busy: false
+    })
+    vi.mocked(stopSession).mockReset()
+    vi.mocked(submitInstruction).mockReset()
+  })
+
+  function holdStop(): () => void {
+    let finish: () => void = () => {}
+    vi.mocked(stopSession).mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finish = resolve))
+    )
+    return () => finish()
+  }
+
+  it('makes Stop usable again when a send made during the stop is accepted', async () => {
+    patchChat({
+      activeSessionId: 's1',
+      sessions: [row('s1', 'pending')],
+      phaseBySession: { s1: 'thinking' }
+    })
+    const finish = holdStop()
+    const stop = chat.stopAgent()
+    expect(chat.stoppingSessionId).toBe('s1')
+
+    expect(await chat.sendInstruction('actually, do this')).toBe(true)
+
+    expect(chat.stoppingSessionId).toBeNull()
+    finish()
+    await stop
+  })
+
+  it('makes Stop usable again when a turn starts during the stop', async () => {
+    patchChat({
+      activeSessionId: 's1',
+      sessions: [row('s1', 'pending')],
+      phaseBySession: { s1: 'thinking' }
+    })
+    const finish = holdStop()
+    const stop = chat.stopAgent()
+
+    chat.setPhase('s1', 'thinking')
+
+    expect(chat.stoppingSessionId).toBeNull()
+    finish()
+    await stop
+  })
+})
+
+describe('stream reconnects', () => {
+  afterEach(() => {
+    patchChat({ activeSessionId: null, draftSelected: false, sessions: [], messagesBySession: {} })
+    patchWorkspaces({ activeWorkspaceId: null })
+    vi.mocked(listMessages).mockReset()
+    vi.mocked(listSessions).mockReset()
+  })
+
+  it('keeps the newer reconnect transcript when the older one returns last', async () => {
+    patchWorkspaces({ activeWorkspaceId: 'w' })
+    patchChat({ activeSessionId: 's1', sessions: [row('s1', 'pending')] })
+    vi.mocked(listSessions).mockResolvedValue([row('s1', 'awaiting_approval')])
+    let answerOlder: (messages: never[]) => void = () => {}
+    vi.mocked(listMessages)
+      .mockImplementationOnce(() => new Promise((resolve) => (answerOlder = resolve)))
+      .mockResolvedValueOnce([{ id: 'newer' }] as never[])
+
+    const older = chat.hydrateFromStream()
+    await vi.waitFor(() => expect(listMessages).toHaveBeenCalledTimes(1))
+    // A frame between the drops stamps the session, so the second reconnect
+    // starts its own read instead of joining the first.
+    chat.noteTurnDisplay('s1', 'awaiting_approval')
+    await chat.hydrateFromStream()
+    expect(chat.messagesBySession.s1?.map((message) => message.id)).toEqual(['newer'])
+
+    answerOlder([])
+    await older
+
+    expect(chat.messagesBySession.s1?.map((message) => message.id)).toEqual(['newer'])
   })
 })

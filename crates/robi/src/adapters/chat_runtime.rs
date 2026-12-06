@@ -283,6 +283,13 @@ struct Slot {
     display_ticket: u64,
     /// Where this session's `turn_display` writes are put in ticket order.
     display: Arc<DisplayOrder>,
+    /// The display the last actor of this slot stored when it went idle.
+    ///
+    /// A new actor starts from it, so an actor that runs no turn, because a
+    /// stop dropped its work, puts the row back as it was instead of storing
+    /// `idle` over an awaiting call or a failure. `None` until an actor of this
+    /// process has gone idle; the row is read instead.
+    last_display: Option<TurnDisplay>,
 }
 
 /// Orders one session's `turn_display` writes.
@@ -381,7 +388,33 @@ impl SerializedChatRuntime {
         Ok(())
     }
 
-    fn spawn_actor(&self, session: SessionId, actor: Actor, max_iterations: u32) {
+    /// The display a new actor starts from: the last one this slot stored, or
+    /// the row's when no actor of this process has gone idle on the session.
+    ///
+    /// The row is read before the slot lock, so the caller picks under the lock.
+    /// `pending` is never a starting point: it describes a turn, and a row left
+    /// on it by an exit is repaired at startup.
+    async fn row_display(&self, session: SessionId) -> TurnDisplay {
+        let Some(sessions) = &self.factory.sessions else {
+            return TurnDisplay::Idle;
+        };
+        match sessions.get_chat_session(session).await {
+            Ok(chat) if chat.turn_display != TurnDisplay::Pending => chat.turn_display,
+            Ok(_) => TurnDisplay::Idle,
+            Err(err) => {
+                tracing::warn!(%session, %err, "failed to read the turn display");
+                TurnDisplay::Idle
+            }
+        }
+    }
+
+    fn spawn_actor(
+        &self,
+        session: SessionId,
+        actor: Actor,
+        max_iterations: u32,
+        initial_display: TurnDisplay,
+    ) {
         let model = actor.model;
         let agent = self.factory.build(
             session,
@@ -395,7 +428,16 @@ impl SerializedChatRuntime {
         let sessions = self.factory.sessions.clone();
         tracing::info!(%session, "session actor started");
         tokio::spawn(async move {
-            run_actor(agent, model, store, sessions, slots, session).await;
+            run_actor(
+                agent,
+                model,
+                store,
+                sessions,
+                slots,
+                session,
+                initial_display,
+            )
+            .await;
         });
     }
 
@@ -410,6 +452,7 @@ impl SerializedChatRuntime {
         // Read before the slot is marked running: an error after that would
         // return with `running` set and no actor to clear it.
         let max_iterations = self.factory.max_iterations().await?;
+        let row_display = self.row_display(session).await;
         let mut slots = self.slots.map.lock().await;
         let slot = slots.entry(session).or_default();
         if slot.running {
@@ -425,8 +468,9 @@ impl SerializedChatRuntime {
             files,
         });
         let ticket = slot.display_ticket();
+        let initial_display = slot.last_display.unwrap_or(row_display);
         drop(slots);
-        self.spawn_actor(session, actor, max_iterations);
+        self.spawn_actor(session, actor, max_iterations, initial_display);
         Ok((SubmitOutcome::Accepted, ticket))
     }
 
@@ -438,6 +482,7 @@ impl SerializedChatRuntime {
         actor: Actor,
     ) -> Result<DisplayTicket, ServiceError> {
         let max_iterations = self.factory.max_iterations().await?;
+        let row_display = self.row_display(session).await;
         let mut slots = self.slots.map.lock().await;
         let slot = slots.entry(session).or_default();
         if slot.running {
@@ -449,13 +494,15 @@ impl SerializedChatRuntime {
         slot.generation += 1;
         slot.pending = Some(Work::Decision { call, reject });
         let ticket = slot.display_ticket();
+        let initial_display = slot.last_display.unwrap_or(row_display);
         drop(slots);
-        self.spawn_actor(session, actor, max_iterations);
+        self.spawn_actor(session, actor, max_iterations, initial_display);
         Ok(ticket)
     }
 
     async fn start_compact(&self, session: SessionId, actor: Actor) -> Result<(), ServiceError> {
         let max_iterations = self.factory.max_iterations().await?;
+        let row_display = self.row_display(session).await;
         let mut slots = self.slots.map.lock().await;
         let slot = slots.entry(session).or_default();
         if slot.running {
@@ -466,8 +513,9 @@ impl SerializedChatRuntime {
         slot.running = true;
         slot.generation += 1;
         slot.pending = Some(Work::Compact);
+        let initial_display = slot.last_display.unwrap_or(row_display);
         drop(slots);
-        self.spawn_actor(session, actor, max_iterations);
+        self.spawn_actor(session, actor, max_iterations, initial_display);
         Ok(())
     }
 
@@ -818,8 +866,10 @@ async fn run_actor(
     sessions: Option<Arc<ChatSessionService>>,
     slots: Arc<Slots>,
     session: SessionId,
+    initial_display: TurnDisplay,
 ) {
-    let mut display = crate::domain::chat_session::model::TurnDisplay::Idle;
+    // Stored as is when the actor runs no turn: a stop dropped its work.
+    let mut display = initial_display;
     loop {
         let (work, cancel) = {
             let mut guard = slots.map.lock().await;
@@ -834,6 +884,7 @@ async fn run_actor(
                 slot.cancel = None;
                 let generation = slot.generation;
                 let ticket = slot.display_ticket();
+                slot.last_display = Some(display);
                 tracing::info!(%session, "session actor idle");
                 drop(guard);
                 slots.idle.notify_waiters();
@@ -2353,6 +2404,63 @@ mod tests {
                 .turn_display,
             TurnDisplay::Failed
         );
+    }
+
+    #[tokio::test]
+    async fn an_actor_whose_work_a_stop_dropped_puts_the_display_back() {
+        let store = Arc::new(MemoryStore::new());
+        let session = store.create_session(WorkspaceId::new());
+        let sessions = display_sessions(session);
+        // The decision's submit stored `pending`, then a stop cleared the work
+        // before the new actor took it.
+        sessions
+            .set_turn_display(session, TurnDisplay::Pending)
+            .await
+            .unwrap();
+        let model: Arc<dyn Model> = Arc::new(TitleModel {
+            calls: AtomicUsize::new(0),
+            prompts: Mutex::new(Vec::new()),
+            fail_user_turns: false,
+        });
+        let store: Arc<dyn MessageStore> = store;
+        let agent = robi_core::agent::Agent::new(
+            Arc::clone(&store),
+            Arc::new(NopSink),
+            Arc::clone(&model),
+            Arc::new(ToolRegistry::new()),
+            LoopConfig::default(),
+        );
+        let slots = slots_with(
+            session,
+            super::Slot {
+                running: true,
+                generation: 1,
+                ..super::Slot::default()
+            },
+        );
+
+        super::run_actor(
+            agent,
+            model,
+            store,
+            Some(Arc::clone(&sessions)),
+            Arc::clone(&slots),
+            session,
+            TurnDisplay::AwaitingApproval,
+        )
+        .await;
+
+        assert_eq!(
+            sessions
+                .get_chat_session(session)
+                .await
+                .unwrap()
+                .turn_display,
+            TurnDisplay::AwaitingApproval
+        );
+        let slot = &slots.map.lock().await[&session];
+        assert!(!slot.running);
+        assert_eq!(slot.last_display, Some(TurnDisplay::AwaitingApproval));
     }
 
     fn slots_with(session: SessionId, slot: super::Slot) -> Arc<super::Slots> {

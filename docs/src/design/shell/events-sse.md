@@ -195,7 +195,15 @@ text. Those two events are the cue to `GET` the row. See [Solid](#solid).
 
 A reconnect does not replay deltas. On `EventSource` `open`, including the
 first connect, the shell refetches the session list and the active transcript.
-A frame published before the socket existed is recovered from the store.
+A frame published before the socket existed is recovered from the store. Only
+the newest reconnect applies its transcript: after two drops in a row, the
+older read can return last.
+
+A `failed` turn is also recovered from the store. When a session read or a
+`turn_display` frame says `failed`, the shell shows the failed-turn banner,
+keeping the frame's message if it has one and otherwise saying the last turn
+failed. A read that started before the user's last send does not bring the
+banner back, and a `pending` display hides it.
 
 ## Bus
 
@@ -233,7 +241,7 @@ behavior is specified in [chat-ui.md](chat-ui.md).
 | `robi.agent.v1.message_delta` | When that session is on screen: `reasoning` keeps **Thinking**, `text` switches to **Responding**. Other kinds are ignored. The `text` field is not stored. A frame for another session does not change the phase and does not fetch |
 | `robi.agent.v1.message_added`, `robi.agent.v1.message_updated`, `robi.agent.v1.tool_call_updated` | When that session is on screen: `GET /chat_sessions/{id}/messages/{message_id}` and upsert that row. One GET is in flight per message; a newer frame schedules one trailing GET. A full transcript reload merges with any row upserted after that reload started. With the review screen off, `tool_call_updated` starts no review fetch. A frame for another session does not fetch |
 | `robi.agent.v1.awaiting_approval` | When the desktop window is not in front, one OS notification for that pause. A click focuses the window and selects the session. See [chat-ui.md](chat-ui.md) |
-| `robi.agent.v1.turn_finished` | When that session is on screen: phase `idle`, then refetch the session and the message list. A `failed` outcome is recorded and drawn under the last row of that transcript until the next instruction is sent. The banner follows the session: it is there when that chat is opened later. When the desktop window is not in front, the same message is one OS notification; a click focuses the window and selects the session. The refetch does not put the phase back on `thinking` when `has_pending_agent` is still set: the actor clears that flag after this event. A `turn_started` that arrives during the refetch, including the next piece of work, sets `thinking` and the refetch leaves it. When another session is on screen: clear that row's running mark. A `failed` outcome is still recorded for that session and drawn under its transcript the next time the chat is opened, and posted as that same notification when the window is not in front. No transcript fetch |
+| `robi.agent.v1.turn_finished` | When that session is on screen: phase `idle`, then refetch the session and the message list. A `failed` outcome is recorded and drawn under the last row of that transcript until the next instruction is sent, or until the next turn's `pending` display arrives. The banner follows the session: it is there when that chat is opened later. When the desktop window is not in front, the same message is one OS notification; a click focuses the window and selects the session. The refetch does not put the phase back on `thinking` when `has_pending_agent` is still set: the actor clears that flag after this event. A `turn_started` that arrives during the refetch, including the next piece of work, sets `thinking` and the refetch leaves it. When another session is on screen: clear that row's running mark. A `failed` outcome is still recorded for that session and drawn under its transcript the next time the chat is opened, and posted as that same notification when the window is not in front. No transcript fetch |
 | `robi.session.v1.created`, `robi.session.v1.updated` | `GET /chat_sessions/{id}` and replace that session in the list. A title carried on the frame is applied immediately. A frame that carries `turn_display` applies that value to the row immediately and still refetches. A fetch that started before the frame does not overwrite `turn_display` or put the running spinner back on an `awaiting_approval` row. A title-only frame does not refetch. A fetch that started before a title, or before a local insert, does not wipe them. The phase is unchanged |
 | `robi.session.v1.deleted` | Drop that session from the list. The phase is unchanged |
 | `robi.app.v1.error` | Record `message` and show it at the top of the shell until it is dismissed |
@@ -245,7 +253,9 @@ Do not open a second `EventSource` per feature.
 
 On every successful `open`, refetch the session list and the transcript for
 the session on screen. Selecting a session and that open share one in-flight
-transcript read. The list merge keeps a row inserted locally after the fetch
+transcript read, as long as nothing was stamped locally since it started: a
+read that joined later would be judged by the older start and thrown away. The
+list merge keeps a row inserted locally after the fetch
 started. The stream stays open across session switches. Changing workspace
 closes it and opens a URL with the new `workspace_id`. A frame for another
 session does not reset the 2-second catch-up wait, and it does not fetch that

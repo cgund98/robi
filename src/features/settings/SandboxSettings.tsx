@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 
-import { getSettings, putSetting, SETTING_KEYS } from '../../api/settings'
+import { deleteSetting, getSettings, putSetting, SETTING_KEYS } from '../../api/settings'
 import styles from './Settings.module.css'
 
 const NETWORKS = [
@@ -22,8 +22,14 @@ export function SandboxSettings() {
   const [memoryMb, setMemoryMb] = createSignal('')
   const [cpus, setCpus] = createSignal('')
   const [pidsLimit, setPidsLimit] = createSignal('')
+  const [readPaths, setReadPaths] = createSignal('')
+  const [writePaths, setWritePaths] = createSignal('')
+  const [pathEntries, setPathEntries] = createSignal('')
   const [error, setError] = createSignal<string | null>(null)
   const saved = {
+    read: '',
+    write: '',
+    entries: '',
     image: '',
     runtime: '',
     memoryMb: '',
@@ -43,7 +49,10 @@ export function SandboxSettings() {
           runtimeSetting,
           memorySetting,
           cpusSetting,
-          pidsSetting
+          pidsSetting,
+          readSetting,
+          writeSetting,
+          entriesSetting
         ] = await getSettings([
           SETTING_KEYS.sandboxMechanism,
           SETTING_KEYS.sandboxProjectFiles,
@@ -52,7 +61,10 @@ export function SandboxSettings() {
           SETTING_KEYS.sandboxRuntime,
           SETTING_KEYS.sandboxMemoryMb,
           SETTING_KEYS.sandboxCpus,
-          SETTING_KEYS.sandboxPidsLimit
+          SETTING_KEYS.sandboxPidsLimit,
+          SETTING_KEYS.pathAllowRead,
+          SETTING_KEYS.pathAllowWrite,
+          SETTING_KEYS.pathEntries
         ])
         if (cancelled) {
           return
@@ -62,11 +74,17 @@ export function SandboxSettings() {
         const nextMemory = memorySetting.value ?? ''
         const nextCpus = cpusSetting.value ?? ''
         const nextPids = pidsSetting.value ?? ''
+        const nextRead = readSetting.value ?? ''
+        const nextWrite = writeSetting.value ?? ''
+        const nextEntries = entriesSetting.value ?? ''
         saved.image = nextImage
         saved.runtime = nextRuntime
         saved.memoryMb = nextMemory
         saved.cpus = nextCpus
         saved.pidsLimit = nextPids
+        saved.read = nextRead
+        saved.write = nextWrite
+        saved.entries = nextEntries
         setMechanism(mechanismSetting.value === 'container' ? 'container' : 'os')
         setProjectFiles(projectFilesSetting.value === 'on')
         setNetwork(networkSetting.value === 'off' ? 'off' : 'on')
@@ -75,6 +93,9 @@ export function SandboxSettings() {
         setMemoryMb(nextMemory)
         setCpus(nextCpus)
         setPidsLimit(nextPids)
+        setReadPaths(nextRead)
+        setWritePaths(nextWrite)
+        setPathEntries(nextEntries)
       } catch (err: unknown) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : 'Failed to load settings')
@@ -111,6 +132,31 @@ export function SandboxSettings() {
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to save setting')
       restore(saved[savedKey])
+    }
+  }
+
+  async function savePaths(
+    key: string,
+    value: string,
+    savedKey: keyof typeof saved,
+    restore: (value: string) => void
+  ) {
+    setError(null)
+    const trimmed = value.trim()
+    if (trimmed === saved[savedKey]) {
+      restore(trimmed)
+      return
+    }
+    try {
+      if (trimmed.length === 0) {
+        await deleteSetting(key)
+      } else {
+        await putSetting(key, trimmed, false)
+      }
+      saved[savedKey] = trimmed
+      restore(trimmed)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to save setting')
     }
   }
 
@@ -168,6 +214,45 @@ export function SandboxSettings() {
             value={mechanism()}
             onSelect={(next) =>
               void saveChoice(SETTING_KEYS.sandboxMechanism, next, mechanism(), setMechanism)
+            }
+          />
+        </div>
+      </section>
+      <section class={styles.section}>
+        <h2 class={styles.sectionTitle}>Paths</h2>
+        <p class={styles.sectionHint}>
+          Extra paths the next turn adds to the sandbox. One path per line. A path starting with ~/
+          is your home directory.
+        </p>
+        <div class={styles.card}>
+          <PathBlock
+            label="Read paths"
+            hint="Added to the read allow list."
+            ariaLabel="Sandbox read paths"
+            value={readPaths()}
+            onInput={setReadPaths}
+            onBlur={() =>
+              void savePaths(SETTING_KEYS.pathAllowRead, readPaths(), 'read', setReadPaths)
+            }
+          />
+          <PathBlock
+            label="Write paths"
+            hint="Added to the write allow list."
+            ariaLabel="Sandbox write paths"
+            value={writePaths()}
+            onInput={setWritePaths}
+            onBlur={() =>
+              void savePaths(SETTING_KEYS.pathAllowWrite, writePaths(), 'write', setWritePaths)
+            }
+          />
+          <PathBlock
+            label="PATH entries"
+            hint="Added to the sandbox PATH and to the read allow list."
+            ariaLabel="PATH entries"
+            value={pathEntries()}
+            onInput={setPathEntries}
+            onBlur={() =>
+              void savePaths(SETTING_KEYS.pathEntries, pathEntries(), 'entries', setPathEntries)
             }
           />
         </div>
@@ -373,6 +458,31 @@ function NumberRow(props: {
         />
         <span class={styles.stepValue}>{props.unit}</span>
       </div>
+    </div>
+  )
+}
+
+function PathBlock(props: {
+  label: string
+  hint: string
+  ariaLabel: string
+  value: string
+  onInput: (value: string) => void
+  onBlur: () => void
+}) {
+  return (
+    <div class={styles.block}>
+      <div class={styles.label}>{props.label}</div>
+      <div class={styles.hint}>{props.hint}</div>
+      <textarea
+        class={styles.area}
+        rows={4}
+        spellcheck={false}
+        aria-label={props.ariaLabel}
+        value={props.value}
+        onInput={(event) => props.onInput(event.currentTarget.value)}
+        onBlur={() => props.onBlur()}
+      />
     </div>
   )
 }

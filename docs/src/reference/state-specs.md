@@ -30,10 +30,13 @@ flags, the commands it runs are:
 ```sh
 quint test specs/chat_runtime.qnt --main=current
 quint test specs/chat_runtime.qnt --main=unfixed
-quint test specs/chat_client.qnt
+quint test specs/chat_client.qnt --main=current
+quint test specs/chat_client.qnt --main=currentLikely
+quint test specs/chat_client.qnt --main=unfixed
+quint test specs/chat_client.qnt --main=unfixedLikely
 quint run specs/chat_runtime.qnt --main=current --invariant=allInvariants
-quint run specs/chat_client.qnt --invariant=runningShown
-quint run specs/chat_client.qnt --step=stepConnected --invariant=approvalShown
+quint run specs/chat_client.qnt --main=current --invariant=worstHolds
+quint run specs/chat_client.qnt --main=currentLikely --invariant=allInvariants
 ```
 
 To check one property and see a counterexample trace:
@@ -163,65 +166,189 @@ and `robi.session.v1.updated`. Frames arrive in order. The stream can drop, and
 frames published while it is down are lost. On reconnect the shell reads the
 session list and the transcript.
 
+`stop` is two steps, as in the code. `serverStopBegins` takes the slot lock,
+cancels the turn's token, and clears `pending`. `serverStopEnds` returns once
+that generation is no longer running. Work queued between the two runs on the
+same actor, so the stop waits for it as well.
+
 The client keeps what the store keeps: the phase, the session row's
 `has_pending_agent` and `turn_display`, whether the transcript shows the
-approval card, the failed-turn banner, and the revision stamps
-(`pendingRevision`, `turnDisplayRevision`, `messageRevision`, `stopTick`, and
-the `startFetch` generation). A read records the revision when it starts, and
-the merge keeps a local value stamped after that. Transcript reads share a
-flight the way `readTranscript` does: a read made while one is out joins it and
-gets its result.
+approval card, the failed-turn banner, `stopping`, and the revision stamps
+(`pendingRevision`, `turnDisplayRevision`, `messageRevision`, `stopTick`, the
+`startFetch` generation, and `streamHydrate`). A read records the revision when
+it starts, and the merge keeps a local value stamped after that. Transcript
+reads share a flight the way `readTranscript` does. The user can send while a
+stop is out, as the Composer allows.
 
 `step` includes stream drops. `stepConnected` leaves them out, so every frame is
 delivered once.
+
+### Switches and modules
+
+The spec takes five fix switches and two environment constants.
+
+| Constant | Meaning |
+|---|---|
+| `FIX_JOIN` | `readTranscript` joins a flight only if nothing was stamped since it started. |
+| `FIX_FAILURE` | The banner follows the row: a read or frame with `failed` shows it, `pending` hides it. |
+| `FIX_STOP_DISPLAY` | An actor that runs no turn puts back the row's display from before its work was queued. |
+| `FIX_STOP_BUTTON` | The reply to a send made while `stopping`, or a `turn_started` frame then, re-enables Stop. |
+| `FIX_HYDRATE` | Only the newest reconnect applies its transcript read. |
+| `PROMPT_REPLIES` | An HTTP reply reaches the shell before the server publishes anything about the turn it accepted, and a request the user made first reaches the slot lock first. |
+| `MAX_DROPS` | How many times the stream may drop. |
+
+`PROMPT_REPLIES` is the realistic case for a local server. A turn's first frame
+waits on a provider round trip, and provider errors retry with backoff, while
+the reply waits on a local write. With it off, the spec also allows replies
+that arrive after the turn they started has ended.
+
+| Module | Fixes | `PROMPT_REPLIES` | `MAX_DROPS` |
+|---|---|---|---|
+| `current` | all | false | 2 |
+| `currentLikely` | all | true | 1 |
+| `unfixed` | none | false | 2 |
+| `unfixedLikely` | none | true | 1 |
+
+`current` and `currentLikely` are the code. `unfixed` and `unfixedLikely` are
+the shell before the fixes, and keep a witness for each defect.
 
 ### Properties
 
 A state is **settled** when the stream is connected, every frame has been
 delivered, no read or request is in flight, and the server is idle.
 
-| Property | Meaning | Holds in simulation |
-|---|---|---|
-| `runningShown` | While a turn runs and everything has been delivered, the sidebar marks the session running. | Yes |
-| `approvalShown` | Settled with a call waiting: the approval card shows, and the sidebar marks it awaiting. | Without stream drops |
-| `failureShown` | Settled after a failed turn the user has not answered: the banner shows. | Without stream drops |
-| `settledAgrees` | Settled with the phase idle: `has_pending_agent`, `turn_display`, and the approval card match the server. | No |
-| `settledIdle` | Settled: the phase is idle. | No, and the watchdog repairs it |
+| Property | Meaning |
+|---|---|
+| `runningShown` | While a turn runs and everything has been delivered, the sidebar marks the session running. |
+| `approvalShown` | Settled with a call waiting: the approval card shows, and the sidebar marks it awaiting. |
+| `failureShown` | Settled, and the last turn that ran failed: the banner shows. |
+| `noStaleBanner` | Settled, and the last turn that ran did not fail: no banner. |
+| `settledAgrees` | Settled with the phase idle: `has_pending_agent`, `turn_display`, and the approval card match the server. |
+| `noLostSend` | A send is never dropped by a stop the user pressed before it. |
+| `stopReachable` | While a turn runs that no stop has cancelled, and every frame is delivered, Stop can be pressed. |
+| `settledIdle` | Settled: the phase is idle. The watchdog repairs a violation about two seconds later. |
+
+`allInvariants` is every property except `settledIdle`. `worstHolds` is
+`allInvariants` without `noLostSend`.
+
+Simulation results, 4 seeds of 25,000 traces per cell. "Witness" means
+simulation missed it, but a witness reaches it.
+
+| Property | `current` | `currentLikely` | `unfixed` | `unfixedLikely` |
+|---|---|---|---|---|
+| `runningShown` | Holds | Holds | Holds | Holds |
+| `approvalShown` | Holds | Holds | Violated | Holds |
+| `failureShown` | Holds | Holds | Violated | Witness |
+| `noStaleBanner` | Holds | Holds | Witness | Violated |
+| `settledAgrees` | Holds | Holds | Witness | Holds |
+| `noLostSend` | Violated | Holds | Violated | Holds |
+| `stopReachable` | Holds | Holds | Violated | Violated |
+| `settledIdle` | Violated | Violated | Violated | Holds |
+
+`currentLikely` keeps every property except `settledIdle`, which the watchdog
+repairs. `current` also gives up `noLostSend`, which has no fix.
 
 ### Defects found
 
+Each defect has a witness in `unfixed` or `unfixedLikely`. Where it is fixed,
+`current` or `currentLikely` has a witness that the same interleaving now
+passes.
+
 #### A failure is not shown when the stream drops during the turn
 
-The banner comes only from the `turn_finished` frame. The reconnect reads the
-session and the transcript, and the row says `failed`, but neither front end
-draws a `failed` row. The user sees an idle chat with no error. Witness:
-`failureLostOnDropTest`. Possible fix: set the banner when a read returns
-`turn_display == failed` for a session whose banner was not cleared by a send.
+The banner came only from the `turn_finished` frame. A failed turn appends
+nothing to the transcript, and the row stores `failed` with no message. The
+reconnect read the row, but nothing drew a `failed` row, so the user saw an
+idle chat with no error. The same happened after a reload or an app restart.
+Witness: `failureLostOnDropTest`.
+
+Fixed (`FIX_FAILURE`): a read or frame that says `turn_display == failed`
+shows the banner, unless a send since the read started hid it, and `pending`
+hides it. The frame's message is kept when there is one; otherwise the banner
+says the last turn failed. Witness: `failureShownAfterDropTest` in
+`currentLikely`. Store test: "shows the banner for a failed row whose frame
+was missed".
+
+#### A failure banner can outlive the next turn
+
+A turn fails, and the user sends again before its `turn_finished` frame
+arrives. The send hid the banner, then the frame showed it again. The next
+turn completed, and nothing hid the banner. Witness:
+`bannerOutlivesNextTurnTest` in `unfixedLikely`.
+
+Fixed by `FIX_FAILURE`: the next turn's `pending` display hides the banner.
+Witness: `bannerOutlivesNextTurnTest` in `currentLikely`.
+
+#### Stop is disabled for a turn sent during a stop
+
+The user presses Stop, then sends again before the stop returns. The send
+reaches the slot after the stop's lock, so it queues on the actor being
+stopped, and that actor runs it. `stop` waits for the actor's generation, so it
+returns only when the new turn ends. Stop stayed disabled until then. Witness:
+`lateSendRunsWithStopDisabledTest` in `unfixedLikely`.
+
+Fixed (`FIX_STOP_BUTTON`): when a send's reply, or a `turn_started` frame,
+arrives while `stopping`, Stop is enabled again, and a second press sends
+another stop. The spec needs the reply as well as the frame, because a dropped
+stream loses the frame. Witness: `lateSendRunsWithStopDisabledTest` in
+`currentLikely`.
+
+#### A stop that drops a decision clears the awaiting mark
+
+A decision on a paused call starts a new actor. If a stop dropped the decision
+before the actor took it, the actor had run no turn and stored its initial
+display, `idle`. The card still showed, but the sidebar lost its awaiting mark.
+A stop that dropped the first send after a failure cleared `failed` the same
+way. Witness: `approvalMarkLostOnStopTest` in `unfixed`. The actor takes its
+work within microseconds, so a person could not hit this.
+
+Fixed (`FIX_STOP_DISPLAY`): a new actor starts from the display its slot last
+stored, or the row's. Witness: `approvalMarkLostOnStopTest` in `current`.
+Runtime test: `an_actor_whose_work_a_stop_dropped_puts_the_display_back`.
 
 #### A late 202 can leave the session marked running
 
-The shell's reply handler for a send stamps `has_pending_agent = true`. If that
-reply arrives after the turn has finished, and the user pressed stop in between,
-the read the stop makes joins a finish read that was already out. That read
-started before the stamp, so the merge keeps the stale `true`. The phase is
-idle, so the watchdog does not run, and the sidebar shows the chat as running
-until something else refetches it. Witness: `lateReplyLeavesRunningMarkTest`.
-With stream drops there are more ways to reach the same stale row, and one of
-them also leaves the approval card's chat marked running (`approvalShown`).
+The shell's reply handler for a send stamps `has_pending_agent = true`. If
+that reply arrives after the turn has finished, and the user pressed stop in
+between, the stop's read joined a finish read that was already out. That read
+started before the stamp, so the merge kept the stale `true`, and the sidebar
+showed the chat as running. Witness: `lateReplyLeavesRunningMarkTest` in
+`unfixed`. It needs a reply that arrives after the turn ended.
 
-The cause is general. A read is judged by when it started, not when the server
-answered it, and a joined read takes on the older start. A read that started
-before a local write but was answered after it is thrown away, even though it is
-newer. The fix is an order the server owns: a counter on the session row, bumped
-by every `turn_display` and running change and carried on each frame and read,
-so the client keeps whichever value has the higher counter.
+Fixed (`FIX_JOIN`): a read joins a flight only if nothing was stamped since
+the flight started. Witness: `lateReplyClearsRunningMarkTest` in `current`.
+The cause is more general: a read is judged by when it started, not when the
+server answered it. A counter on the session row, bumped by every display and
+running change and carried on each frame and read, would order them by the
+server instead.
+
+#### An older reconnect's transcript replaces a newer one
+
+After two drops in a row, each reconnect reads the transcript. The older read
+can return last, and its messages replaced the newer ones, clearing the
+approval card while the server still waited on the call. Simulation of
+`unfixed` finds it under `approvalShown`. It needs two drops close together.
+
+Fixed (`FIX_HYDRATE`): each reconnect bumps `streamHydrate`, and only the
+newest applies its transcript. Store test: "keeps the newer reconnect
+transcript when the older one returns last".
+
+#### A send during a stop can be dropped
+
+If the send takes the slot lock before the stop does, it interrupts the turn
+and queues, and the stop then clears it. The send got a `202` and never runs.
+Witness: `lateSendDroppedTest` in `current` and `unfixed`. With
+`PROMPT_REPLIES` the stop's lock comes first, and the submit path does more
+work before its lock than the stop path, so this is unlikely. It is not fixed.
 
 #### The phase can stay on thinking for about two seconds
 
 The same late 202, without a stop, sets the phase to thinking after the turn
-ended. The watchdog reads the transcript after two quiet seconds and puts it
-back to idle. This is a visible lag, not a stuck screen. Witness:
-`watchdogRepairsLateReplyTest`.
+ended. A stream drop during a turn does the same: the reconnect's read can be
+answered while the turn still runs, and the `turn_finished` frame is lost. The
+watchdog reads the transcript after two quiet seconds and puts it back to
+idle. This is a visible lag, not a stuck screen, and it is not fixed. Witness:
+`watchdogRepairsLateReplyTest` in `current`.
 
 ## What the specs leave out
 
@@ -230,7 +357,9 @@ back to idle. This is a visible lag, not a stuck screen. Witness:
 - The title task, path locks, compaction's feasibility check, and the startup
   repair (`reconcile_turn_displays`).
 - Message content. The client spec tracks only whether the transcript shows a
-  call waiting on approval.
+  call waiting on approval. The order of the loop's own writes, such as a tool
+  call and its result message, is covered by `robi-core` tests instead. See
+  [A settled call with no result message](../design/core/agent-loop.md#a-settled-call-with-no-result-message).
 - The event bus's bounded queue. A full queue drops deltas first, and a dropped
   stream already covers losing a frame.
 - The TUI's own view state.
@@ -244,6 +373,10 @@ in the same change when you edit any of these:
 - The merge rules, revision stamps, or frame handlers in `chatStore.ts` and
   `useAgentEvents.ts`.
 
-When the spec finds a new defect, add a switch for its fix, a witness in
-`unfixed`, and a test in `current`. When the fix lands, turn the switch on in
+When the runtime spec finds a new defect, add a switch for its fix, a witness
+in `unfixed`, and a test in `current`. When the fix lands, turn the switch on in
 `current`.
+
+The client spec follows the same pattern with two environments. A new defect
+gets a switch, a witness in `unfixed` or `unfixedLikely`, and, once the fix
+lands, the switch on in `current` and `currentLikely` with a witness there.

@@ -19,8 +19,8 @@ use ratatui::Frame;
 use crate::tui::app::App;
 use crate::tui::state::settings::Section;
 use crate::tui::theme;
+use crate::tui::view::content_rect;
 use crate::tui::view::rows;
-use crate::tui::view::GUTTER;
 
 /// Below this width the rail is not drawn: at `MIN_WIDTH` (40) a 19-column rail
 /// would leave the pane 19 cells, and every value would clip to nothing. The
@@ -31,11 +31,7 @@ const RAIL_MIN_WIDTH: u16 = 60;
 const RAIL_WIDTH: u16 = 21;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
-    let inner = Rect {
-        x: area.x.saturating_add(GUTTER),
-        width: area.width.saturating_sub(GUTTER * 2),
-        ..area
-    };
+    let inner = content_rect(area, false);
     let band = app.settings().editor_height();
     let [top, body, editor, bottom] = Layout::vertical([
         Constraint::Length(1),

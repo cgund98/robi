@@ -54,6 +54,33 @@ pub trait MessageStore: Send + Sync {
         self.messages(session).await
     }
 
+    /// Insert `messages`, in order, directly after the message `after`, and
+    /// move every later message down. Atomic: an error leaves the transcript as
+    /// it was.
+    ///
+    /// The loop uses this to put back a tool result message that a failed write
+    /// or an exit left out, so the result sits next to its call even when a user
+    /// message was appended after it. The default only handles `after` being
+    /// the last message, which it does by appending; a store that can insert
+    /// mid-transcript overrides it.
+    async fn insert_after(
+        &self,
+        session: SessionId,
+        after: MessageId,
+        messages: Vec<Message>,
+    ) -> Result<(), StoreError> {
+        let transcript = self.messages(session).await?;
+        if transcript.last().map(|message| message.id) != Some(after) {
+            return Err(StoreError::Backend(format!(
+                "this store cannot insert after message {after}, which is not the last"
+            )));
+        }
+        for message in messages {
+            self.append(session, message).await?;
+        }
+        Ok(())
+    }
+
     /// Delete `delete` and insert `summary` before what remains, atomically.
     ///
     /// Compaction rewrites the transcript once, after the summary call has

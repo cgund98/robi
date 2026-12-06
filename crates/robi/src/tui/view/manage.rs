@@ -13,15 +13,11 @@ use ratatui::Frame;
 
 use crate::tui::app::App;
 use crate::tui::theme;
+use crate::tui::view::content_rect;
 use crate::tui::view::rows;
-use crate::tui::view::GUTTER;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
-    let inner = Rect {
-        x: area.x.saturating_add(GUTTER),
-        width: area.width.saturating_sub(GUTTER * 2),
-        ..area
-    };
+    let inner = content_rect(area, false);
     let [top, filter_area, list_area, bottom] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),

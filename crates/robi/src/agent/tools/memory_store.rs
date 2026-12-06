@@ -76,6 +76,22 @@ impl MessageStore for MemoryStore {
         })
     }
 
+    async fn insert_after(
+        &self,
+        session: SessionId,
+        after: MessageId,
+        inserted: Vec<Message>,
+    ) -> Result<(), StoreError> {
+        self.with_session(session, |messages| {
+            let at = messages
+                .iter()
+                .position(|message| message.id == after)
+                .ok_or_else(|| StoreError::Backend(format!("message {after} not found")))?;
+            messages.splice(at + 1..at + 1, inserted);
+            Ok(())
+        })?
+    }
+
     async fn replace_prefix(
         &self,
         session: SessionId,

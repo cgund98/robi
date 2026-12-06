@@ -21,10 +21,10 @@ use ratatui::Frame;
 use crate::tui::app::App;
 use crate::tui::state::transcript::wrap_text;
 use crate::tui::theme;
-use crate::tui::view::GUTTER;
+use crate::tui::view::{content_rect, content_width};
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
-    let width = usize::from(area.width.saturating_sub(GUTTER * 2)).max(1);
+    let width = usize::from(content_width(area.width, false)).max(1);
     let path = app.target_workspace();
     // A panel over this page is the switcher, and it has the keyboard.
     let covered = app.workspaces_open();
@@ -66,11 +66,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         Constraint::Length(height),
         Constraint::Fill(1),
     ])
-    .areas(Rect {
-        x: area.x.saturating_add(GUTTER),
-        width: area.width.saturating_sub(GUTTER * 2),
-        ..area
-    });
+    .areas(content_rect(area, false));
     frame.render_widget(
         Paragraph::new(lines).style(theme::canvas()).centered(),
         middle,

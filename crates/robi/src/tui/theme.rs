@@ -36,9 +36,21 @@ pub const BG_SURFACE_HOVER: Color = rgb(0x282827);
 pub const BG_SURFACE_ACTIVE: Color = rgb(0x333333);
 /// `--bg-row`: file rows inside the edit summary widget.
 pub const BG_ROW: Color = rgb(0x303030);
-/// `--bg-user`: the user bubble, one step above the canvas.
-pub const BG_USER: Color = rgb(0x181817);
-/// `--code-bg`: an inline code chip.
+/// The band under a user message: the faint blue the token had before it went
+/// grey.
+///
+/// `--bg-user` was `#15202c` until the webview swapped it for `#181817`, and the
+/// swap is why a user message and a tool call stopped being telling apart in a
+/// terminal: two near-black bands, one pixel of value apart. This is the older
+/// value, which is `--accent` at about one part in eight over the canvas.
+pub const BG_USER: Color = rgb(0x15202c);
+/// The band under a tool call: the faint orange the card's rail used to wear.
+///
+/// `--mode-plan`'s `#e39a3c` at about one part in eight over the canvas, so the
+/// two bands differ in hue rather than in how bright they are. Warm is the card,
+/// cool is the message; the rest of the frame is near-black and neither.
+pub const BG_CARD: Color = rgb(0x251c11);
+/// `--code-bg`: an inline code chip, and a fenced block inside prose.
 pub const CODE_BG: Color = rgb(0x1a1a19);
 
 // Ink.
@@ -122,27 +134,6 @@ pub fn mode_ink(mode: crate::domain::chat_session::model::AgentMode) -> Color {
     }
 }
 
-/// The rail on a user message's left edge: the mode that submitted it.
-pub fn user_rail(mode: crate::domain::chat_session::model::AgentMode) -> Style {
-    Style::default().bg(BG_USER).fg(mode_ink(mode))
-}
-
-/// The rail beside assistant prose.
-///
-/// `--ink-faint`, the tone a tool card's rail wears, and deliberately **not the
-/// mode's ink**: a mode describes what a person asked for, so it colours the user's
-/// band and the composer and stops there. A reply is the model's, and colouring it
-/// by mode made the transcript claim the assistant was in ask or plan mode.
-pub fn prose_rail() -> Style {
-    Style::default().bg(BG_CANVAS).fg(INK_FAINT)
-}
-
-/// The rail on a tool call's card. Gray, so a card reads as machinery beside
-/// the blue of a user turn.
-pub fn tool_card_rail() -> Style {
-    Style::default().bg(CODE_BG).fg(INK_FAINT)
-}
-
 /// One muted line: a tool call, a hint, a timestamp.
 pub fn muted() -> Style {
     Style::default().bg(BG_CANVAS).fg(INK_MUTED)
@@ -176,27 +167,20 @@ pub fn info() -> Style {
     Style::default().bg(BG_CANVAS).fg(ACCENT)
 }
 
-/// A tool call's card: a lighter band than the canvas, with no drawn border.
+/// A tool call's card: a band of its own, with no drawn border.
 ///
-/// `--code-bg` is the token for a raised code surface, which is exactly what a
-/// call and its output are.
+/// `BG_CARD` rather than `CODE_BG` so the card's surface is one thing from its
+/// padding row to its last line. An inline code chip is `CODE_BG`, which is a
+/// neutral near-black, and a card painted in it read as canvas with faint text on
+/// it.
 pub fn tool_card() -> Style {
-    Style::default().bg(CODE_BG).fg(CODE_INK)
+    Style::default().bg(BG_CARD).fg(CODE_INK)
 }
 
 /// The composer band: the same raised surface a tool card uses, so "this is a
 /// surface" means one thing in the whole frame.
 pub fn composer_surface() -> Style {
     Style::default().bg(BG_SURFACE).fg(INK_BRIGHT)
-}
-
-/// The composer's rail: the mode that the next send will carry, in the same ink
-/// the message it becomes will wear.
-///
-/// The composer is the user's turn before it is sent, so it is state, not
-/// machinery — the tool card's gray rail is the contrast, not the model.
-pub fn composer_rail(mode: crate::domain::chat_session::model::AgentMode) -> Style {
-    Style::default().bg(BG_SURFACE).fg(mode_ink(mode))
 }
 
 /// The composer's metadata row: mode, model, provider, effort, and the meter.
@@ -308,7 +292,7 @@ pub fn markdown_alert() -> Style {
 /// A tool card's heading. Gray rather than the card's bright ink, so the name
 /// of the tool reads as a label and the command below it is what stands out.
 pub fn tool_card_heading() -> Style {
-    Style::default().bg(CODE_BG).fg(INK_MUTED)
+    Style::default().bg(BG_CARD).fg(INK_MUTED)
 }
 
 /// The background of a selected block.
@@ -336,33 +320,34 @@ pub fn selected(base: Style) -> Style {
 /// own: a card, never a turn.
 pub const ATTENTION: Color = rgb(0x4ec9d6);
 
-/// The rail on a card that is waiting for a decision.
-pub fn attention_rail() -> Style {
-    Style::default().bg(CODE_BG).fg(ATTENTION)
+/// The band under a card that is waiting for a decision: the card's own surface,
+/// its text in cyan.
+pub fn attention_band() -> Style {
+    Style::default().bg(BG_CARD).fg(ATTENTION)
 }
 
 /// The `$` before a card's command, and the `>` before a non-shell subject.
 pub fn tool_card_marker() -> Style {
-    Style::default().bg(CODE_BG).fg(INK_MUTED)
+    Style::default().bg(BG_CARD).fg(INK_MUTED)
 }
 
 /// A line an edit adds: `--diff-add` on the card's own band.
 ///
-/// The ink is the token's; the background stays `CODE_BG` so a diff row is still
+/// The ink is the token's; the background stays `BG_CARD` so a diff row is still
 /// part of the card rather than a stripe across it.
 pub fn diff_add() -> Style {
-    Style::default().bg(CODE_BG).fg(DIFF_ADD)
+    Style::default().bg(BG_CARD).fg(DIFF_ADD)
 }
 
 /// A line an edit removes: `--diff-del`.
 pub fn diff_del() -> Style {
-    Style::default().bg(CODE_BG).fg(DIFF_DEL)
+    Style::default().bg(BG_CARD).fg(DIFF_DEL)
 }
 
 /// The cursor marker on a selected tool card's heading: `--accent` on the
 /// card's band, the same tone a focused control wears elsewhere.
 pub fn cursor_marker() -> Style {
-    Style::default().bg(CODE_BG).fg(ACCENT)
+    Style::default().bg(BG_CARD).fg(ACCENT)
 }
 
 /// Inline code and fenced blocks.
@@ -383,37 +368,29 @@ mod tests {
         // Three inks, three values: a plan turn must not read as an ask turn.
         assert_ne!(mode_ink(AgentMode::Plan), mode_ink(AgentMode::Ask));
 
-        // Each rail keeps its surface's background, so the band or canvas behind
-        // it is unbroken and only the one column changes.
-        assert_eq!(user_rail(AgentMode::Plan).bg, Some(BG_USER));
-        assert_eq!(composer_rail(AgentMode::Plan).bg, Some(BG_SURFACE));
+        // The facts row names the mode in the mode's ink, on the band's surface.
         assert_eq!(facts_mode(AgentMode::Plan).bg, Some(BG_SURFACE));
-        for style in [
-            user_rail(AgentMode::Ask),
-            composer_rail(AgentMode::Ask),
-            facts_mode(AgentMode::Ask),
-        ] {
-            assert_eq!(style.fg, Some(MODE_ASK));
-        }
+        assert_eq!(facts_mode(AgentMode::Plan).fg, Some(MODE_PLAN));
+        assert_eq!(facts_mode(AgentMode::Ask).fg, Some(MODE_ASK));
     }
 
     #[test]
-    fn a_replys_rail_is_quiet_whatever_mode_asked_for_it() {
-        // The mode is what a person asked for, so it colours the user's band and the
-        // composer. A reply is the model's; colouring it by mode made the transcript
-        // claim the assistant was in ask or plan mode.
-        assert_eq!(prose_rail().fg, Some(INK_FAINT));
-        assert_eq!(prose_rail().bg, Some(BG_CANVAS), "the canvas is unbroken");
+    fn a_reply_carries_no_mode_ink() {
+        // The mode is what a person asked for, so it colours the rule that opens the
+        // turn and the composer's facts row. A reply is the model's; colouring it by
+        // mode made the transcript claim the assistant was in ask or plan mode.
+        assert_eq!(prose().fg, Some(INK_BRIGHT));
+        assert_eq!(prose().bg, Some(BG_CANVAS), "the canvas is unbroken");
         for ink in [MODE_ASK, MODE_PLAN, ACCENT] {
-            assert_ne!(prose_rail().fg, Some(ink), "never a mode's ink");
+            assert_ne!(prose().fg, Some(ink), "never a mode's ink");
         }
     }
 
     #[test]
     fn attention_is_cyan_and_is_not_a_modes_colour() {
-        // It was `--mode-plan`'s orange under its own name. Now that a message's
-        // rail is its mode's ink, a plan-mode turn is orange throughout, so the
-        // rail that asks a question has to be its own value.
+        // It was `--mode-plan`'s orange under its own name. Now that a turn's rule
+        // is its mode's ink, a plan-mode turn is orange, so the words that ask a
+        // question have to be their own value.
         assert_eq!(ATTENTION, rgb(0x4ec9d6));
         for ink in [MODE_ASK, MODE_PLAN, ACCENT] {
             assert_ne!(ATTENTION, ink, "cyan must not be a mode's ink");
@@ -422,8 +399,8 @@ mod tests {
             ATTENTION, FIND_HIT_CURRENT,
             "a search hit keeps its own orange"
         );
-        assert_eq!(attention_rail().fg, Some(ATTENTION));
-        assert_eq!(attention_rail().bg, Some(CODE_BG), "the card is unbroken");
+        assert_eq!(attention_band().fg, Some(ATTENTION));
+        assert_eq!(attention_band().bg, Some(BG_CARD), "the card is unbroken");
     }
 
     #[test]
@@ -432,6 +409,53 @@ mod tests {
             panic!("the tokens are RGB");
         };
         assert!(ur > cr, "the bubble must step above the canvas");
+    }
+
+    #[test]
+    fn the_two_bands_differ_in_hue_not_only_in_brightness() {
+        // With no rail down the left edge, the band is the only thing that says
+        // whether a block is a message or a tool call. Two near-blacks a pixel
+        // apart in value said nothing, so the message is the faint blue and the
+        // card the faint orange the rail used to wear.
+        let (Color::Rgb(ur, _, ub), Color::Rgb(_, _, cb), Color::Rgb(ar, _, _)) =
+            (BG_USER, BG_CARD, BG_CANVAS)
+        else {
+            panic!("the tokens are RGB");
+        };
+        // Blue is the message's strongest channel, and the card barely has any,
+        // so the two read as different colours rather than different brightnesses.
+        assert!(ub > ur, "the message is blue");
+        assert!(cb < ub, "the card is not blue");
+        // Both are bands, and both stay close to the canvas so text stays legible.
+        for band in [BG_USER, BG_CARD] {
+            let Color::Rgb(r, g, b) = band else {
+                panic!("the tokens are RGB")
+            };
+            assert!(
+                u16::from(r) + u16::from(g) + u16::from(b) > u16::from(ar) * 3,
+                "a band must be lighter than the canvas"
+            );
+            assert!(r < 0x60 && g < 0x60 && b < 0x60, "a band stays dark");
+        }
+        // And the ink still reads on both.
+        assert_eq!(user_bubble().fg, Some(INK_BRIGHT));
+        assert_eq!(tool_card().fg, Some(CODE_INK));
+        assert_eq!(user_bubble().bg, Some(BG_USER));
+        assert_eq!(tool_card().bg, Some(BG_CARD));
+        // The card's own parts never punch a hole in its band.
+        for style in [
+            tool_card_heading(),
+            tool_card_marker(),
+            attention_band(),
+            diff_add(),
+            diff_del(),
+            cursor_marker(),
+        ] {
+            assert_eq!(style.bg, Some(BG_CARD), "the band is unbroken");
+        }
+        // An inline code chip is still the neutral code tone, not the card's.
+        assert_eq!(code().bg, Some(CODE_BG));
+        assert_ne!(BG_CARD, CODE_BG);
     }
 
     #[test]
@@ -474,6 +498,7 @@ mod tests {
             ATTENTION,
             BG_ROW,
             BG_USER,
+            BG_CARD,
             CODE_BG,
             INK,
             INK_STRONG,

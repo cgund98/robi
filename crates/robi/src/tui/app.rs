@@ -412,6 +412,14 @@ impl App {
         &self.transcript
     }
 
+    /// Whether the transcript draws its scrollbar.
+    ///
+    /// Off widens the rows by the column the bar was holding, so the frame is
+    /// used rather than left with an empty strip down its right edge.
+    pub fn scrollbar(&self) -> bool {
+        self.view.scrollbar
+    }
+
     pub fn activity(&self) -> &Activity {
         &self.activity
     }
@@ -749,12 +757,13 @@ impl App {
         self.height = height;
         // The transcript wraps to the content width, not the terminal's: the
         // frame keeps a gutter, and a band must end where the header does.
-        self.transcript.set_width(view::content_width(width));
+        self.transcript
+            .set_width(view::content_width(width, self.view.scrollbar));
         // The detail view's body is the same width, so it re-wraps with it: a
         // command that fitted on one row may not, and rows the reader never saw
         // as two would otherwise be cut at the frame's edge.
         if let Some(detail) = self.detail.as_mut() {
-            detail.set_width(usize::from(view::content_width(width)));
+            detail.set_width(usize::from(view::content_width(width, false)));
         }
         self.sync_viewport();
     }
@@ -918,6 +927,7 @@ impl App {
             Some(Command::CycleMode) => self.cycle_mode(),
             Some(Command::OpenModels) => self.open_models(),
             Some(Command::Compact) => self.open_compact(),
+            Some(Command::ToggleScrollbar) => self.toggle_scrollbar(),
             Some(Command::OpenSettings) => self.open_settings(),
             Some(Command::CloseSettings) => self.close_settings(),
             Some(Command::SettingsApply) => self.settings_apply(),
@@ -1162,6 +1172,7 @@ impl App {
             BuiltIn::Help => self.open_help(),
             BuiltIn::Settings => self.open_settings(),
             BuiltIn::Compact => self.open_compact(),
+            BuiltIn::Scrollbar => self.toggle_scrollbar(),
             BuiltIn::Rename => match run.argument {
                 Some(title) => self.rename_to(title),
                 // With no argument it is the prompt, which is what `Ctrl-R` opens.
@@ -1343,6 +1354,24 @@ impl App {
     /// A write to the session row, or to the draft when there is no row yet. The
     /// running actor keeps the model it was given; the next one reads the row, so
     /// there is nothing to restart and no reason to refuse mid-turn.
+    /// `Ctrl-B` and `/scrollbar`: hide the bar, or bring it back.
+    ///
+    /// The setting is the frame's, so it is persisted with the rest of
+    /// `tui.json`; the rows are re-wrapped because the column the bar held is
+    /// given back to them.
+    fn toggle_scrollbar(&mut self) {
+        self.view.scrollbar = !self.view.scrollbar;
+        self.notice = Some(if self.view.scrollbar {
+            Notice::info("scrollbar shown")
+        } else {
+            Notice::info("scrollbar hidden")
+        });
+        self.resize(self.width, self.height);
+        self.actions.push(Action::SaveView {
+            view: self.snapshot(),
+        });
+    }
+
     fn cycle_mode(&mut self) {
         let next = match self.agent_mode() {
             AgentMode::Agent => AgentMode::Ask,
@@ -2234,7 +2263,7 @@ impl App {
             &call,
             phase,
             original.as_deref(),
-            usize::from(view::content_width(self.width)),
+            usize::from(view::content_width(self.width, false)),
         ));
         self.enter(Mode::Detail);
         // A compressed result keeps the uncapped body elsewhere; opening the view

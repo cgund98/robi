@@ -5,6 +5,7 @@
 //! keeps asking. Every state it acts on is derived from the stored transcript,
 //! so a restart needs nothing else reconstructed.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -18,7 +19,7 @@ use crate::error::{AgentError, ModelError, StoreError, ToolError, TurnOutcome};
 use crate::event::{Event, EventSink};
 use crate::ids::{MessageId, SessionId, ToolCallId, WorkspaceId};
 use crate::message::{
-    unresolved_turn, ApprovalStatus, ExecutionStatus, Message, SubagentSnapshot, ToolCall,
+    unresolved_turn, ApprovalStatus, ExecutionStatus, Message, Role, SubagentSnapshot, ToolCall,
     Truncation, Truncator,
 };
 use crate::model::{Delta, Model};
@@ -446,7 +447,10 @@ impl Agent {
         session: &SessionId,
         cancel: &CancellationToken,
     ) -> Result<Settle, AgentError> {
-        let messages = self.store.messages(*session).await?;
+        let mut messages = self.store.messages(*session).await?;
+        if self.repair_missing_results(session, &messages).await? {
+            messages = self.store.messages(*session).await?;
+        }
         let Some(index) = unresolved_turn(&messages) else {
             return Ok(Settle::NothingOutstanding);
         };
@@ -462,6 +466,65 @@ impl Agent {
             Err(TurnError::Cancelled) => Ok(Settle::Paused),
             Err(TurnError::Failed(error)) => Err(error),
         }
+    }
+
+    /// Put back the result message of every settled call that has none.
+    ///
+    /// A tool round marks its calls settled with one `update`, then appends one
+    /// result message per call. A failed append, or an exit between those
+    /// writes, leaves a settled call with no result message. Nothing would ever
+    /// write it: the call no longer looks unresolved. A provider then rejects
+    /// every later request, because each call has to be answered in the message
+    /// after it. The result is still on the call, so it is written again here,
+    /// after the results already next to the call. That holds even when a user
+    /// message has been appended since. Returns whether anything was written.
+    async fn repair_missing_results(
+        &self,
+        session: &SessionId,
+        messages: &[Message],
+    ) -> Result<bool, AgentError> {
+        let answered: HashSet<ToolCallId> = messages
+            .iter()
+            .filter(|message| message.role == Role::Tool)
+            .filter_map(|message| message.tool_call_id)
+            .collect();
+
+        let mut repaired = false;
+        for (index, message) in messages.iter().enumerate() {
+            if message.role != Role::Assistant {
+                continue;
+            }
+            let missing: Vec<Message> = message
+                .tool_calls
+                .iter()
+                .filter(|call| call.execution_status.is_terminal() && !answered.contains(&call.id))
+                .map(|call| Message::tool_result(call.id, tool_result_content(call)))
+                .collect();
+            if missing.is_empty() {
+                continue;
+            }
+
+            let mut anchor = index;
+            while messages
+                .get(anchor + 1)
+                .is_some_and(|next| next.role == Role::Tool)
+            {
+                anchor += 1;
+            }
+            let ids: Vec<MessageId> = missing.iter().map(|result| result.id).collect();
+            self.store
+                .insert_after(*session, messages[anchor].id, missing)
+                .await?;
+            for id in ids {
+                self.emit(Event::MessageAdded {
+                    session: *session,
+                    message: id,
+                })
+                .await;
+            }
+            repaired = true;
+        }
+        Ok(repaired)
     }
 
     /// One model turn: drain the stream to the sink, append the message.

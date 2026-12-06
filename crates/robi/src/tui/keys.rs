@@ -129,6 +129,11 @@ pub enum Command {
     OpenModels,
     /// `Ctrl-L`: summarize older messages, behind a confirmation.
     Compact,
+    /// `Ctrl-B`: hide the transcript's scrollbar, or bring it back.
+    ///
+    /// A display preference, so it is allowed from either focus and in every
+    /// chat surface: it changes what the frame shows, not what a key acts on.
+    ToggleScrollbar,
     /// `Ctrl-,`: the settings surface.
     OpenSettings,
     /// `Esc` or `Ctrl-,` on the settings surface: leave, or close the editor
@@ -472,6 +477,9 @@ fn chat(focus: Focus, key: &KeyEvent) -> Option<Command> {
             KeyCode::Char('t') => return Some(Command::CycleMode),
             KeyCode::Char('m') => return Some(Command::OpenModels),
             KeyCode::Char('l') => return Some(Command::Compact),
+            // `b` for the bar. A display toggle, so it does not depend on which
+            // region has the keyboard.
+            KeyCode::Char('b') => return Some(Command::ToggleScrollbar),
             KeyCode::Char(',') => return Some(Command::OpenSettings),
             _ => {}
         }

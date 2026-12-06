@@ -11,17 +11,13 @@ use ratatui::Frame;
 
 use crate::tui::app::App;
 use crate::tui::theme;
-use crate::tui::view::GUTTER;
+use crate::tui::view::content_rect;
 
 /// Rows a section title takes: the title and a blank line under it.
 const TITLE_ROWS: usize = 2;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
-    let inner = Rect {
-        x: area.x.saturating_add(GUTTER),
-        width: area.width.saturating_sub(GUTTER * 2),
-        ..area
-    };
+    let inner = content_rect(area, false);
     let [top, body, bottom] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),

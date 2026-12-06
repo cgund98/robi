@@ -87,7 +87,10 @@ SPEC_SAMPLES := 20000
 specs:
 	quint test specs/chat_runtime.qnt --main=current
 	quint test specs/chat_runtime.qnt --main=unfixed
-	quint test specs/chat_client.qnt
+	quint test specs/chat_client.qnt --main=current
+	quint test specs/chat_client.qnt --main=currentLikely
+	quint test specs/chat_client.qnt --main=unfixed
+	quint test specs/chat_client.qnt --main=unfixedLikely
 	quint run specs/chat_runtime.qnt --main=current --invariant=allInvariants --max-samples=$(SPEC_SAMPLES) --max-steps=40 --verbosity=1
-	quint run specs/chat_client.qnt --invariant=runningShown --max-samples=$(SPEC_SAMPLES) --max-steps=40 --verbosity=1
-	quint run specs/chat_client.qnt --step=stepConnected --invariant=approvalShown --max-samples=$(SPEC_SAMPLES) --max-steps=40 --verbosity=1
+	quint run specs/chat_client.qnt --main=current --invariant=worstHolds --max-samples=$(SPEC_SAMPLES) --max-steps=40 --verbosity=1
+	quint run specs/chat_client.qnt --main=currentLikely --invariant=allInvariants --max-samples=$(SPEC_SAMPLES) --max-steps=40 --verbosity=1

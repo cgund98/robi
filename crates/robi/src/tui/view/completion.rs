@@ -50,7 +50,7 @@ pub fn draw(frame: &mut Frame, band_top: u16, app: &App) {
     let Some(completion) = app.completion() else {
         return;
     };
-    let width = crate::tui::view::content_width(frame.area().width);
+    let width = crate::tui::view::content_width(frame.area().width, true);
     let Some(area) = area(band_top, width, completion.rows.len()) else {
         return;
     };

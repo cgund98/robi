@@ -32,9 +32,9 @@ pub const MAX_COMPOSER_ROWS: u16 = 6;
 
 /// What the empty field says.
 ///
-/// Kept short: the widget does not clip its placeholder to the field, so a long
-/// one would paint past the frame on a narrow terminal. The newline binding is
-/// in the footer instead.
+/// Kept short, because the view does not clip it to the field and a long one
+/// would paint past the frame on a narrow terminal. The newline binding is in
+/// the footer instead.
 pub const PLACEHOLDER: &str = "Message robi\u{2026}";
 
 /// The draft key for a chat with no session row yet.
@@ -173,7 +173,9 @@ impl Composer {
         // emphasis this design does not use. The band and the cursor are the
         // affordance.
         textarea.set_cursor_line_style(Style::default());
-        textarea.set_placeholder_text(PLACEHOLDER);
+        // The placeholder is drawn by the view, not the widget: the widget
+        // starts it one cell in, and the first character of the field has to sit
+        // in the frame's first column.
         Self {
             textarea,
             drafts: BTreeMap::new(),

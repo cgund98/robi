@@ -80,7 +80,7 @@ The transcript is HTTP, not the event stream.
 
 | Trigger | Request |
 |---|---|
-| Select a session, or the event stream opens | `GET /chat_sessions` and `GET /chat_sessions/{id}/messages`. The two transcript reads share one request while one is in flight |
+| Select a session, or the event stream opens | `GET /chat_sessions` and `GET /chat_sessions/{id}/messages`. The two transcript reads share one request while one is in flight, unless something was stamped locally since it started |
 | `message_added`, `message_updated`, `tool_call_updated` | `GET /chat_sessions/{id}/messages/{message_id}`, then upsert that row. One GET is in flight per message, and a newer frame schedules one more. A list reload keeps a row upserted after the list started |
 | `turn_finished` | The session and the message list again |
 | `robi.session.v1.created`, `robi.session.v1.updated` | That session again, unless the frame already carried the new title. A fetch that started earlier keeps a local title and a session inserted after it started. The message list is left as it is |

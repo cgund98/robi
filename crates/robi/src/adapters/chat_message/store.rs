@@ -276,6 +276,105 @@ impl MessageStore for SqliteMessageStore {
         Ok(())
     }
 
+    async fn insert_after(
+        &self,
+        session: SessionId,
+        after: MessageId,
+        mut messages: Vec<Message>,
+    ) -> Result<(), StoreError> {
+        if !session_exists(Arc::clone(&self.pool), session)
+            .await
+            .map_err(backend)?
+        {
+            return Err(StoreError::SessionNotFound(session));
+        }
+
+        let mut bodies = Vec::with_capacity(messages.len());
+        for message in &mut messages {
+            self.persist_results(session, message).await?;
+            let body = serde_json::to_string(&*message).map_err(|error| {
+                StoreError::Backend(format!(
+                    "chat message {} did not serialize: {error}",
+                    message.id
+                ))
+            })?;
+            bodies.push((message.id, body));
+        }
+        let count = i64::try_from(bodies.len())
+            .map_err(|_| StoreError::Backend("too many messages to insert".to_owned()))?;
+
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        let anchor: Option<i64> = sqlx::query_scalar(
+            r#"
+            SELECT position
+            FROM chat_messages
+            WHERE id = ?1 AND chat_session_id = ?2
+            "#,
+        )
+        .bind(after.to_string())
+        .bind(session.to_string())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(backend)?;
+        let Some(anchor) = anchor else {
+            return Err(StoreError::Backend(format!(
+                "chat message {after} not found"
+            )));
+        };
+
+        // `(chat_session_id, position)` is unique and SQLite checks it row by
+        // row, so a plain `position + count` can collide with the next row. Move
+        // the later rows far out of range first, then back down to their gap.
+        sqlx::query(
+            r#"
+            UPDATE chat_messages
+            SET position = position + ?1
+            WHERE chat_session_id = ?2 AND position > ?3
+            "#,
+        )
+        .bind(SHIFT_OUT_OF_RANGE + count)
+        .bind(session.to_string())
+        .bind(anchor)
+        .execute(&mut *tx)
+        .await
+        .map_err(backend)?;
+        // Moved rows are now above `anchor + count + SHIFT_OUT_OF_RANGE`, and
+        // the others are at or below `anchor`, so the midpoint separates them
+        // even when compaction has left negative positions.
+        sqlx::query(
+            r#"
+            UPDATE chat_messages
+            SET position = position - ?1
+            WHERE chat_session_id = ?2 AND position > ?3
+            "#,
+        )
+        .bind(SHIFT_OUT_OF_RANGE)
+        .bind(session.to_string())
+        .bind(anchor + count + SHIFT_OUT_OF_RANGE / 2)
+        .execute(&mut *tx)
+        .await
+        .map_err(backend)?;
+
+        for (offset, (id, body)) in (1_i64..).zip(bodies) {
+            sqlx::query(
+                r#"
+                INSERT INTO chat_messages (id, chat_session_id, position, body)
+                VALUES (?1, ?2, ?3, ?4)
+                "#,
+            )
+            .bind(id.to_string())
+            .bind(session.to_string())
+            .bind(anchor + offset)
+            .bind(&body)
+            .execute(&mut *tx)
+            .await
+            .map_err(backend)?;
+        }
+
+        tx.commit().await.map_err(backend)?;
+        Ok(())
+    }
+
     async fn replace_prefix(
         &self,
         session: SessionId,
@@ -352,6 +451,9 @@ impl MessageStore for SqliteMessageStore {
         Ok(())
     }
 }
+
+/// Far above any real position, so rows moved by it cannot collide.
+const SHIFT_OUT_OF_RANGE: i64 = 1 << 40;
 
 fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(future))
@@ -478,6 +580,55 @@ mod tests {
             None
         );
         assert_ne!(last_used_at(&pool, session).await, before);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn insert_after_puts_messages_next_to_the_anchor_and_keeps_the_rest_in_order() {
+        let (store, pool) = store().await;
+        let workspace = WorkspaceId::new();
+        insert_workspace(&pool, workspace).await;
+        let session = store.create_session(workspace);
+
+        let user = Message::user("go");
+        let call = Message::assistant("calls");
+        let next = Message::user("try again");
+        let last = Message::assistant("answer");
+        for message in [&user, &call, &next, &last] {
+            store.append(session, message.clone()).await.unwrap();
+        }
+
+        let first = Message::tool_result(robi_core::ids::ToolCallId::new(), "one");
+        let second = Message::tool_result(robi_core::ids::ToolCallId::new(), "two");
+        store
+            .insert_after(session, call.id, vec![first.clone(), second.clone()])
+            .await
+            .unwrap();
+
+        let messages = store.messages(session).await.unwrap();
+        assert_eq!(
+            messages,
+            vec![user, call, first, second, next, last.clone()]
+        );
+
+        // Inserting after the last message is an append.
+        let tail = Message::user("after");
+        store
+            .insert_after(session, last.id, vec![tail.clone()])
+            .await
+            .unwrap();
+        assert_eq!(store.messages(session).await.unwrap().last(), Some(&tail));
+
+        // An unknown anchor writes nothing.
+        let before = store.messages(session).await.unwrap();
+        assert!(store
+            .insert_after(
+                session,
+                robi_core::ids::MessageId::new(),
+                vec![Message::user("lost")]
+            )
+            .await
+            .is_err());
+        assert_eq!(store.messages(session).await.unwrap(), before);
     }
 
     #[tokio::test(flavor = "multi_thread")]

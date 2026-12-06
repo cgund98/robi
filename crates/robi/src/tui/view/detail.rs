@@ -13,17 +13,13 @@ use ratatui::Frame;
 use crate::tui::app::App;
 use crate::tui::state::tool_card::CardLineKind;
 use crate::tui::theme;
-use crate::tui::view::GUTTER;
+use crate::tui::view::content_rect;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let Some(detail) = app.detail() else {
         return;
     };
-    let content = Rect {
-        x: area.x.saturating_add(GUTTER),
-        width: area.width.saturating_sub(GUTTER * 2),
-        ..area
-    };
+    let content = content_rect(area, false);
     // A title row and a footer row, exactly like the chat frame, so the reader
     // knows where they are and how to get back.
     let [top, body, bottom] = Layout::vertical([
@@ -154,13 +150,15 @@ mod tests {
         );
 
         // Narrowing the terminal re-wraps an open view rather than cutting it.
+        // The tail, not the whole token: a hard-split token lands wherever the
+        // wrap puts it, and the last rows are what a cut would take away.
         app.update(Msg::Resize {
             width: 48,
             height: 24,
         });
         let narrow = testing::screen(&app, 48, 24);
         assert!(
-            narrow.contains("END-OF-COMMAND"),
+            narrow.contains("OF-COMMAND"),
             "the command was cut after the resize: {narrow}"
         );
     }

@@ -20,10 +20,10 @@ pub const FILE: &str = "tui.json";
 
 /// The schema version this build writes.
 ///
-/// 2 added `expanded`; 3 added `recent_workspace_ids`. An older file still
-/// loads: every field is `serde(default)`, so a missing set or list starts
-/// empty.
-pub const VERSION: u32 = 3;
+/// 2 added `expanded`; 3 added `recent_workspace_ids`; 4 added `scrollbar`. An
+/// older file still loads: every field is `serde(default)`, so a missing set or
+/// list starts empty and a missing toggle starts on.
+pub const VERSION: u32 = 4;
 
 /// What the terminal remembers between runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +54,18 @@ pub struct ViewState {
     /// ignored by the ordering and dropped the next time the file is written.
     #[serde(default)]
     pub recent_workspace_ids: Vec<WorkspaceId>,
+    /// Whether the transcript draws its scrollbar.
+    ///
+    /// A preference rather than product configuration, so it lives here with the
+    /// rest of what the reader changed about their own terminal. `true` for a file
+    /// written before the toggle existed: the bar is what says there is more to
+    /// read.
+    #[serde(default = "on")]
+    pub scrollbar: bool,
+}
+
+fn on() -> bool {
+    true
 }
 
 fn version() -> u32 {
@@ -68,6 +80,7 @@ impl Default for ViewState {
             open_session_id: None,
             expanded: BTreeSet::new(),
             recent_workspace_ids: Vec::new(),
+            scrollbar: true,
         }
     }
 }
@@ -133,6 +146,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             recent_workspace_ids: vec![WorkspaceId::new(), WorkspaceId::new()],
+            scrollbar: false,
         };
         save(&dir, &view).expect("a write");
         assert_eq!(load(&dir), view);
@@ -179,6 +193,16 @@ mod tests {
         assert_eq!(view.open_session_id, Some(session));
         assert!(view.expanded.is_empty(), "T1 opened no cards");
         assert!(view.recent_workspace_ids.is_empty(), "T1 had no recents");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_older_file_leaves_the_scrollbar_on() {
+        // The toggle arrived with version 4. A file written before it says
+        // nothing about the bar, and the bar is what says there is more below.
+        let dir = state_dir();
+        std::fs::write(path(&dir), "{ \"version\": 3, \"expanded\": [\"a\"] }").expect("a write");
+        assert!(load(&dir).scrollbar);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -187,7 +187,7 @@ started. It does not queue a replacement.
 2. Cancel the stored token when there is one, and clear `pending`.
 3. Wait until that actor has cleared `running`. The wait is for the
    generation that was running when `stop` was called. A later actor does
-   not hold this call.
+   not hold this call, but work queued on this actor after step 2 does.
 
 The HTTP handler returns after that wait. `POST /chat_sessions/{id}/stop`
 is `202` `{ "status": "stopped" }`. A missing session is `404`. Stopping an
@@ -195,7 +195,17 @@ idle session is the same `202`.
 
 A user message already appended stays. A partial assistant message is not
 appended. An instruction still in `pending` is discarded and is never
-appended. The composer stays locked until this call returns.
+appended.
+
+The composer is not locked during a stop. A submit that reaches the slot after
+the stop's lock queues on the same actor and runs, and the stop waits for it,
+because the wait is for the generation, not the turn. The web shell disables
+Stop while its stop request is out, and turns it back on when a send's reply,
+or a `turn_started` frame, arrives in that time, since that turn is one the
+stop did not cancel. A second stop cancels it. A submit that takes the slot
+lock before the stop does is dropped with the rest of `pending`. A client
+sends the stop first, and the stop path does less before its lock, so this
+needs the submit to overtake it.
 
 ### Session title
 
@@ -249,6 +259,14 @@ publishes `robi.session.v1.updated` with that value. When the actor goes idle,
 and `Failed` stores `failed`. That write happens after the actor clears its
 running slot, and it publishes the same event. The
 loop does not read the column.
+
+An actor that runs no turn, because a stop dropped its work before the actor
+took it, stores the display it started from. A new actor starts from the
+display the slot's last actor stored, or the row's when no actor of this
+process has gone idle on the session, read before the slot lock. `pending` is
+never a starting point. So a stop that drops a decision leaves the row on
+`awaiting_approval`, and one that drops the first send after a failure leaves
+it on `failed`, instead of storing `idle` over them.
 
 These writes happen after the slot lock is dropped, so two of them could land
 in either order: a submit's `pending` after the actor stored the outcome of
@@ -368,6 +386,8 @@ to the factory.
   slot stays idle, so the next submit tries again and `stop` returns at once.
 - A `turn_display` write older than the one already stored is dropped and
   logged at debug.
+- A stop that drops all of a new actor's work leaves the row on the display it
+  had before that work was queued.
 
 ## Testing
 
@@ -391,6 +411,8 @@ to the factory.
   listed as running, a second submit fails the same way, and `stop` returns.
 - Display tickets: a write with an older ticket than the stored one is
   dropped, and a newer one is stored. A turn that fails leaves `failed`.
+- An actor whose work a stop cleared, started from `awaiting_approval`, stores
+  `awaiting_approval` and records it on the slot.
 - `settle_lease` called for an older generation than the slot's keeps the
   lease; called for the slot's own generation, it releases it.
 - A completed turn on an unnamed session stores the model's title and publishes

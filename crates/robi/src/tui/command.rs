@@ -25,6 +25,7 @@ pub enum BuiltIn {
     Rename,
     Mode,
     Compact,
+    Scrollbar,
     Help,
     Settings,
     Attach,
@@ -111,6 +112,13 @@ pub const BUILT_INS: &[CommandSpec] = &[
         key: "Ctrl-L",
         about: "summarize older messages",
         built_in: BuiltIn::Compact,
+    },
+    CommandSpec {
+        name: "scrollbar",
+        arg: Arg::None,
+        key: "Ctrl-B",
+        about: "hide the transcript's scrollbar, or show it",
+        built_in: BuiltIn::Scrollbar,
     },
     CommandSpec {
         name: "help",

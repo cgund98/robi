@@ -30,7 +30,6 @@ use crate::tui::action::{Action, ActionOutcome};
 use crate::tui::app::{App, Msg};
 use crate::tui::persist::ViewState;
 use crate::tui::state::approval::Decision;
-use crate::tui::state::transcript::RAIL_CHAR;
 use crate::tui::state::{Focus, Mode, Phase};
 
 /// Locks that grant everything: a test runs as one process.
@@ -464,8 +463,8 @@ fn a_retrieve_keeps_its_page_for_the_detail_view() {
 
 #[test]
 fn a_rule_closes_the_header_and_stops_where_its_text_does() {
-    let gutter = usize::from(crate::tui::view::GUTTER);
-    let width = usize::from(crate::tui::view::content_width(60));
+    let gutter = usize::from(crate::tui::view::GUTTER_LEFT);
+    let width = usize::from(crate::tui::view::content_width(60, true));
     let frame = rows(&with_messages(60, 20, two_message_transcript()), 60, 20);
     let header = y_of(&frame, "robi");
     assert_eq!(
@@ -632,7 +631,7 @@ fn a_tool_call_renders_as_a_card_in_a_frame() {
 }
 
 #[test]
-fn a_user_message_and_a_tool_call_have_rails_of_different_colours() {
+fn a_user_message_and_a_tool_call_are_bands_of_different_colours() {
     use robi_core::message::{ApprovalStatus, ExecutionStatus, ToolCall};
     let mut call = ToolCall::new(
         "shell",
@@ -652,7 +651,7 @@ fn a_user_message_and_a_tool_call_have_rails_of_different_colours() {
     );
     let frame = rows(&app, 60, 24);
 
-    // Find each band by its text, then read the colour of its rail cell.
+    // Find each band by its text, then read the colour of its first cell.
     let row_of = |needle: &str| {
         frame
             .iter()
@@ -661,44 +660,46 @@ fn a_user_message_and_a_tool_call_have_rails_of_different_colours() {
     };
     let user_row = row_of("add a new field");
     let card_row = row_of("cat test.txt");
-    // The rail sits one gutter in from the frame's edge.
-    let rail = crate::tui::view::GUTTER;
-    for (row, what) in [(user_row, "user band"), (card_row, "card")] {
+    let left = crate::tui::view::GUTTER_LEFT;
+
+    // One cell of indent, then the text: the band's first cell is a space, and
+    // the character after it is what a person typed or what the tool printed.
+    for (row, first) in [(user_row, 'a'), (card_row, '$')] {
+        let mut cells = frame[usize::from(row)].chars();
+        assert_eq!(cells.next(), Some(' '), "one cell of indent on row {row}");
         assert_eq!(
-            frame[usize::from(row)].chars().nth(usize::from(rail)),
-            Some(RAIL_CHAR),
-            "the {what} has a rail"
-        );
-    }
-    assert_eq!(
-        foreground(&app, 60, 24, rail, user_row),
-        crate::tui::theme::ACCENT,
-        "the user rail is blue"
-    );
-    assert_eq!(
-        foreground(&app, 60, 24, rail, card_row),
-        crate::tui::theme::INK_FAINT,
-        "the tool card rail is gray"
-    );
-    // Everything is inset: nothing is drawn in the first or last column.
-    for (index, row) in frame.iter().enumerate() {
-        assert!(
-            !row.starts_with(RAIL_CHAR),
-            "row {index} is not inset by the gutter: {row:?}"
+            cells.next(),
+            Some(first),
+            "the text starts one cell in on row {row}"
         );
     }
 
-    // Both bands are raised surfaces: the cell just inside the rail carries
-    // the band's background, not the canvas's.
+    // The two bands are different colours, not two shades of the same near-black:
+    // the message is the faint blue, the card the faint orange. This is the bug
+    // that made them indistinguishable once the left rail went.
+    let (user_bg, card_bg) = (
+        background(&app, 60, 24, left, user_row),
+        background(&app, 60, 24, left, card_row),
+    );
+    assert_ne!(user_bg, card_bg, "a message and a card look the same");
+    assert_ne!(
+        user_bg,
+        crate::tui::theme::BG_CANVAS,
+        "the message is a band"
+    );
+    assert_ne!(card_bg, crate::tui::theme::BG_CANVAS, "the card is a band");
+
+    // Both bands are raised surfaces that reach the frame's edge: the indent cell
+    // carries the band's background, not the canvas's.
     for (y, band) in [
         (user_row, crate::tui::theme::BG_USER),
-        (card_row, crate::tui::theme::CODE_BG),
+        (card_row, crate::tui::theme::BG_CARD),
     ] {
         let backend = TestBackend::new(60, 24);
         let mut terminal = Terminal::new(backend).expect("a test terminal");
         terminal.draw(|frame| app.view(frame)).expect("a frame");
         assert_eq!(
-            terminal.backend().buffer()[(rail + 1, y)].bg,
+            terminal.backend().buffer()[(left, y)].bg,
             band,
             "row {y} is not on the band colour"
         );
@@ -707,10 +708,7 @@ fn a_user_message_and_a_tool_call_have_rails_of_different_colours() {
 }
 
 #[test]
-fn everything_on_screen_is_inset_by_the_gutter() {
-    let gutter = usize::from(crate::tui::view::GUTTER);
-    assert!(gutter > 0, "a zero gutter is not a gutter");
-
+fn text_is_indented_one_cell_and_the_bands_fill_reaches_the_edge() {
     let app = with_messages(60, 20, two_message_transcript());
     let frame = rows(&app, 60, 20);
 
@@ -721,30 +719,32 @@ fn everything_on_screen_is_inset_by_the_gutter() {
         "a header, two rows, and a footer: {frame:#?}"
     );
     for row in &drawn {
-        let indent = row.len() - row.trim_start().len();
-        // At least the gutter, never less. A region may pad inside its own
-        // band — the composer's field pads one cell, like a card's body sits
-        // one cell in from its rail — but nothing may touch the frame's edge.
-        assert!(
-            indent >= gutter,
-            "{row:?} starts at column {indent}, inside the {gutter}-column gutter"
-        );
+        // A rule is not text: it spans the frame, so the bands and the rules reach
+        // the same edge.
+        if row.trim_end().chars().all(|cell| cell == '\u{2500}') {
+            assert!(
+                row.starts_with('\u{2500}'),
+                "a rule starts at the frame's edge: {row:?}"
+            );
+            continue;
+        }
+        let indent = row.chars().count() - row.trim_start().chars().count();
+        // Exactly one cell. One space is not an indent people have to strip; a
+        // rail or a margin was.
+        assert_eq!(indent, 1, "{row:?} is indented by {indent} cells, not one");
     }
-    // Nothing is painted in the frame's last column. Cells, not bytes: `·`
-    // and `…` are multi-byte, and a byte count would be a false positive.
+    // Nothing is painted in the frame's last column, which is the scrollbar's.
     let widest = drawn
         .iter()
         .map(|row| row.chars().count())
         .max()
         .unwrap_or(0);
     assert!(
-        widest <= 60,
+        widest <= usize::from(crate::tui::view::content_width(60, true)),
         "widest row is {widest} cells in a 60-column frame: {drawn:#?}"
     );
 
-    // At a normal width the whole footer hint fits inside the gutter. The
-    // footer is the last row: the status strip is above the composer, not below
-    // it.
+    // At a normal width the whole footer hint fits inside the frame.
     let wide = rows(&with_messages(100, 20, two_message_transcript()), 100, 20);
     let footer = wide
         .iter()
@@ -761,8 +761,8 @@ fn everything_on_screen_is_inset_by_the_gutter() {
         "the hint is not clipped at 100 columns: {footer:?}"
     );
     assert!(
-        footer.chars().count() + gutter <= 100,
-        "the footer ends inside the gutter: {footer:?}"
+        footer.chars().count() <= usize::from(crate::tui::view::content_width(100, true)),
+        "the footer ends inside the content columns: {footer:?}"
     );
 }
 
@@ -986,9 +986,9 @@ async fn the_pump_follows_a_turn_from_the_bus() {
     assert_eq!(reloads, 1, "and one full reread when the turn ended");
 }
 
-/// Snapshot one: the composer band, empty, with its placeholder and its rail.
+/// Snapshot one: the composer band, empty, with its placeholder on a surface.
 #[test]
-fn the_empty_composer_shows_its_placeholder_behind_an_accent_rail() {
+fn the_empty_composer_shows_its_placeholder_on_a_raised_surface() {
     let (app, _, _) = booted(70, 20);
     let first = rows(&app, 70, 20);
     let frame = first.join("\n");
@@ -997,22 +997,31 @@ fn the_empty_composer_shows_its_placeholder_behind_an_accent_rail() {
         "the empty field says what it is for: {frame}"
     );
 
-    // The composer's rail is the transcript's: the accent column, one gutter in
-    // from the frame's edge.
-    let gutter = usize::from(crate::tui::view::GUTTER);
-    let rail_row = first
+    // The placeholder starts one cell in. The surface behind it is what marks the
+    // band, and it reaches the frame's edge.
+    let placeholder_row = first
         .iter()
         .position(|row| row.contains(crate::tui::view::composer::placeholder()))
         .expect("the composer's text") as u16;
     assert_eq!(
-        foreground(&app, 70, 20, gutter as u16, rail_row),
-        crate::tui::theme::ACCENT,
-        "the composer's rail is blue, like a user message's"
+        first[usize::from(placeholder_row)]
+            .chars()
+            .take(2)
+            .collect::<String>(),
+        " M",
+        "one cell of indent, then the field: {:?}",
+        first[usize::from(placeholder_row)]
+    );
+    let backend = TestBackend::new(70, 20);
+    let mut terminal = Terminal::new(backend).expect("a test terminal");
+    terminal.draw(|frame| app.view(frame)).expect("a frame");
+    assert_eq!(
+        terminal.backend().buffer()[(crate::tui::view::GUTTER_LEFT, placeholder_row)].bg,
+        crate::tui::theme::BG_SURFACE,
+        "the field sits on the raised surface"
     );
 
-    // The field's text is inset from the rail: rail, then two cells of padding.
-    // Measured on typed text, in cells not bytes: the placeholder path adds the
-    // widget's own one-cell cursor span, so the empty state sits one cell over.
+    // One cell of indent in front of what is typed, and no more.
     let mut app = app;
     type_text(&mut app, "x");
     let typed = rows(&app, 70, 20);
@@ -1021,24 +1030,20 @@ fn the_empty_composer_shows_its_placeholder_behind_an_accent_rail() {
         .find(|row| row.contains('x'))
         .expect("the typed buffer");
     let byte = line.find('x').expect("the character's column");
-    let column = line[..byte].chars().count();
     assert_eq!(
-        column,
-        gutter + 3,
-        "the text starts two cells right of the rail, not against it: {line:?}"
+        line[..byte].chars().count(),
+        1,
+        "one cell of indent, then the text: {line:?}"
     );
 
-    // And one blank row separates the band from the transcript above it. The
-    // band's first row is the rail on its top padding row.
-    let band_start = typed
-        .iter()
-        .position(|row| row.chars().nth(gutter) == Some(RAIL_CHAR))
-        .expect("the band's first row");
-    assert!(band_start > 0, "the band is not the first region");
+    // And a blank row of canvas separates the band from the transcript above it.
+    // The band's surface is the divider; a rule here sat on top of the activity
+    // line whenever one was showing.
+    let gap = usize::from(placeholder_row) - 2;
     assert!(
-        typed[band_start - 1].trim().is_empty(),
-        "one blank row separates the transcript from the band: {:?}",
-        typed[band_start - 1]
+        typed[gap].trim().is_empty(),
+        "one blank row above the band: {:?}",
+        typed[gap]
     );
 }
 
@@ -1131,19 +1136,24 @@ fn an_assistant_heading_and_table_render_as_a_document() {
         .iter()
         .position(|row| row.contains("Migrations"))
         .expect("the heading's row") as u16;
-    // Prose is railed now, so the text starts one rail and one pad cell in. The
-    // rail column itself carries the mode's ink, which is what makes a turn one
-    // colour from the user band down through the reply.
-    let heading_tone = foreground(&app, 60, 24, 4, heading_row);
+    // One cell of indent, then the heading.
+    let heading_tone = foreground(
+        &app,
+        60,
+        24,
+        crate::tui::view::GUTTER_LEFT + crate::tui::state::transcript::INDENT as u16,
+        heading_row,
+    );
     assert_eq!(
         heading_tone,
         crate::tui::theme::INK_STRONG,
         "a heading is titled, not body text"
     );
+    // The reply is prose on the canvas, with no band under it.
     assert_eq!(
-        foreground(&app, 60, 24, 2, heading_row),
-        crate::tui::theme::INK_FAINT,
-        "a reply's rail is quiet, whatever mode asked for it"
+        background(&app, 60, 24, crate::tui::view::GUTTER_LEFT, heading_row),
+        crate::tui::theme::BG_CANVAS,
+        "a reply is prose, not a surface"
     );
 }
 
@@ -1801,7 +1811,7 @@ fn a_selected_card_lifts_its_whole_band_and_keeps_its_ink() {
     press(&mut app, key(KeyCode::Esc));
     assert_eq!(
         background(&app, 80, 24, 4, top),
-        crate::tui::theme::CODE_BG,
+        crate::tui::theme::BG_CARD,
         "an unselected card is the card band again"
     );
 }
@@ -1884,12 +1894,7 @@ fn a_pause_does_not_interrupt_an_open_detail_view() {
 }
 
 #[test]
-fn a_waiting_card_has_an_attention_rail() {
-    /// The left edge of a single-card transcript's heading row.
-    fn rail(app: &App) -> ratatui::style::Color {
-        foreground(app, 80, 24, 2, body_top() + 1)
-    }
-
+fn a_waiting_card_asks_in_the_attention_tone() {
     fn with_call(call: ToolCall) -> App {
         let (mut app, _, session) = booted(80, 24);
         land(
@@ -1900,24 +1905,29 @@ fn a_waiting_card_has_an_attention_rail() {
         app
     }
 
+    // The row that asks for an answer is the one written in cyan. It is the only
+    // row of the card that changes tone, so the card still reads as machinery.
     let waiting = with_call(pending_call(
         "shell",
         serde_json::json!({ "command": "rm -rf x" }),
     ));
+    let frame = rows(&waiting, 80, 24);
+    let y = y_of(&frame, crate::tui::state::tool_card::WAITING_LABEL);
     assert_eq!(
-        rail(&waiting),
+        foreground(&waiting, 80, 24, crate::tui::view::GUTTER_LEFT, y),
         crate::tui::theme::ATTENTION,
-        "a pending call's rail is the attention tone"
+        "a pending call asks in the attention tone"
     );
 
-    // The same call, settled: the rail goes quiet again.
+    // The same call, settled: the phrase and its tone are gone.
     let mut ran = pending_call("shell", serde_json::json!({ "command": "rm -rf x" }));
     ran.approval_status = ApprovalStatus::Approved;
     let done = with_call(ran);
-    assert_eq!(
-        rail(&done),
-        crate::tui::theme::INK_FAINT,
-        "a settled card is back to its quiet rail"
+    assert!(
+        !rows(&done, 80, 24)
+            .iter()
+            .any(|row| row.contains(crate::tui::state::tool_card::WAITING_LABEL)),
+        "a settled card asks nothing"
     );
 }
 
@@ -2432,8 +2442,9 @@ fn a_failure_reaches_the_strip_and_a_reload_clears_it() {
     }));
     let frame = screen(&app, 80, 24);
     assert!(frame.contains("! the store is locked"), "{frame}");
-    // The strip is above the composer, and the `!` starts its first item.
-    let gutter = crate::tui::view::GUTTER;
+    // The strip is above the composer, one cell of indent in, and the `!` starts
+    // its first item.
+    let gutter = crate::tui::view::GUTTER_LEFT + 1;
     let y = rows(&app, 80, 24)
         .iter()
         .position(|row| row.contains("! the store is locked"))
@@ -2543,10 +2554,12 @@ fn the_strip_sits_above_the_composer_and_the_prompt_above_the_footer() {
     );
     let frame = screen(&app, 80, 24);
     assert!(frame.contains("Thinking"), "{frame}");
-    let band = frame
+    let field = frame
         .lines()
-        .position(|row| row.contains(RAIL_CHAR))
-        .expect("the composer's rail");
+        .position(|row| row.contains(crate::tui::view::composer::placeholder()))
+        .expect("the composer's field");
+    // The band opens with a blank padding row above the field.
+    let band = field - 1;
     let activity = frame
         .lines()
         .position(|row| row.contains("Thinking"))
@@ -2559,7 +2572,7 @@ fn the_strip_sits_above_the_composer_and_the_prompt_above_the_footer() {
     assert!(
         frame
             .lines()
-            .nth(band - 1)
+            .nth(activity + 1)
             .is_some_and(|row| row.trim().is_empty()),
         "the padding below the activity line: {frame}"
     );
@@ -2568,7 +2581,7 @@ fn the_strip_sits_above_the_composer_and_the_prompt_above_the_footer() {
             .lines()
             .nth(activity - 1)
             .is_some_and(|row| row.trim().is_empty()),
-        "one blank row between the last message and the progress line: {frame}"
+        "one blank row between the transcript and the progress line: {frame}"
     );
 
     // A prompt takes a row too, between the composer and the footer.
@@ -2865,7 +2878,7 @@ fn the_header_summarises_the_mcp_servers_in_one_word() {
     let bar = usize::from(crate::tui::view::FRAME_PAD);
     let header = frame.lines().nth(bar).expect("a header");
     assert!(header.trim_end().ends_with("MCP Online"), "{header:?}");
-    let column = 80 - crate::tui::view::GUTTER - "MCP Online".len() as u16;
+    let column = 80 - crate::tui::view::GUTTER_RIGHT - "MCP Online".len() as u16;
     assert_eq!(
         foreground(&app, 80, 24, column, bar as u16),
         crate::tui::theme::SUCCESS,
@@ -2882,7 +2895,7 @@ fn the_header_summarises_the_mcp_servers_in_one_word() {
     let bar = usize::from(crate::tui::view::FRAME_PAD);
     let header = frame.lines().nth(bar).expect("a header");
     assert!(header.trim_end().ends_with("MCP Failed"), "{header:?}");
-    let column = 80 - crate::tui::view::GUTTER - "MCP Failed".len() as u16;
+    let column = 80 - crate::tui::view::GUTTER_RIGHT - "MCP Failed".len() as u16;
     assert_eq!(
         foreground(&app, 80, 24, column, bar as u16),
         crate::tui::theme::DANGER,
@@ -2905,7 +2918,7 @@ fn a_finished_turn_ends_with_its_worked_for_line() {
         .position(|row| row.contains("Worked for"))
         .expect("the footer's row") as u16;
     assert_eq!(
-        foreground(&app, 80, 24, crate::tui::view::GUTTER, y),
+        foreground(&app, 80, 24, crate::tui::view::GUTTER_LEFT, y),
         crate::tui::theme::INK_MUTED
     );
 }
@@ -3469,8 +3482,8 @@ fn the_landing_page_draws_a_green_greeting_over_the_composer() {
         .expect("the greeting");
     let band = frame_rows
         .iter()
-        .position(|row| row.contains(RAIL_CHAR))
-        .expect("the composer's rail");
+        .position(|row| row.contains(crate::tui::view::composer::placeholder()))
+        .expect("the composer's field");
     assert!(
         greeting < band,
         "the composer sits under the greeting: {frame_rows:#?}"
@@ -3739,7 +3752,7 @@ fn ctrl_t_cycles_the_mode_and_writes_it_to_the_session() {
 }
 
 #[test]
-fn a_mode_write_lands_on_the_row_and_the_rail_follows_it() {
+fn a_mode_write_lands_on_the_row_and_the_facts_row_follows_it() {
     let mut app = with_messages(60, 20, vec![Message::user("hi")]);
     // The stored row comes back changed; the app replaces its copy.
     let mut updated = app.open_session().expect("a session").clone();
@@ -3748,9 +3761,9 @@ fn a_mode_write_lands_on_the_row_and_the_rail_follows_it() {
 
     assert_eq!(app.agent_mode(), AgentMode::Plan);
     assert_eq!(
-        crate::tui::view::composer::rail_style(app.agent_mode()).fg,
+        crate::tui::theme::facts_mode(app.agent_mode()).fg,
         Some(crate::tui::theme::MODE_PLAN),
-        "the composer's rail is the mode's ink"
+        "the facts row names the mode in the mode's ink"
     );
 }
 
@@ -4065,49 +4078,64 @@ fn the_facts_row_names_the_mode_and_sits_in_the_band() {
 }
 
 #[test]
-fn the_rail_carries_the_mode_the_turn_was_submitted_under() {
+fn the_meter_keeps_one_cell_of_the_band_at_the_right_edge() {
+    // The meter is the rightmost thing in the frame. Flush against the terminal it
+    // read as clipped, so the band keeps one cell clear past it.
+    let mut reported = Message::user("hi");
+    reported.usage = Some(robi_core::message::Usage {
+        input: 120_000,
+        output: 400,
+        cached: 0,
+    });
+    let mut app = with_messages(80, 24, vec![reported]);
+    land_models(&mut app);
+    let frame = rows(&app, 80, 24);
+    let facts_y = y_of(&frame, "Agent");
+    let facts = &frame[facts_y as usize];
+    assert!(facts.contains('%'), "the meter is on the row: {facts:?}");
+
+    let content = crate::tui::view::content_width(80, true);
+    assert_eq!(
+        facts.trim_end().chars().count(),
+        usize::from(content) - 1,
+        "the facts row ends one cell inside the band: {facts:?}"
+    );
+    // The cell it gave up is still the band's surface, not the canvas: the padding
+    // is inside the fill, which is what keeps the band a rectangle.
+    assert_eq!(
+        background(&app, 80, 24, content - 1, facts_y),
+        crate::tui::theme::BG_SURFACE,
+        "the cell past the meter is the band"
+    );
+}
+
+#[test]
+fn a_user_band_is_a_surface_and_a_reply_is_prose_on_the_canvas() {
     let mut plan = Message::user("plan this");
     plan.mode = Some("plan".to_owned());
     let app = with_messages(60, 20, vec![plan, Message::assistant("ok")]);
 
-    // The user's band wears the mode the turn was submitted under, even though the
-    // session is in agent mode: the stamp is what decides.
+    // The user's turn is a raised band: its first cell carries the band's
+    // background, not the canvas's. It starts where the terminal does.
     let screen = rows(&app, 60, 20);
     let user_y = y_of(&screen, "plan this");
     assert_eq!(
-        foreground(&app, 60, 20, 2, user_y),
-        crate::tui::theme::MODE_PLAN,
-        "the user's band wears the mode that produced the turn"
+        background(&app, 60, 20, crate::tui::view::GUTTER_LEFT, user_y),
+        crate::tui::theme::BG_USER,
+        "the user's message sits on a band"
     );
 
-    // The reply does not. A mode is what a person asked for, so it stops at the
-    // user's band; a reply wears the quiet rail in every mode.
+    // The reply is prose on the canvas, with no surface under it.
     let reply_y = y_of(&screen, "ok");
     assert_eq!(
-        foreground(&app, 60, 20, 2, reply_y),
-        crate::tui::theme::INK_FAINT,
-        "the reply's rail is not the mode's ink"
+        background(&app, 60, 20, crate::tui::view::GUTTER_LEFT, reply_y),
+        crate::tui::theme::BG_CANVAS,
+        "a reply is prose, not a band"
     );
 }
 
 #[test]
-fn an_unstamped_row_follows_the_session_mode() {
-    let app = with_messages(
-        60,
-        20,
-        vec![Message::user("no stamp"), Message::assistant("ok")],
-    );
-    let screen = rows(&app, 60, 20);
-    let y = y_of(&screen, "no stamp");
-    assert_eq!(
-        foreground(&app, 60, 20, 2, y),
-        crate::tui::theme::ACCENT,
-        "an old row follows the session, in agent mode's blue"
-    );
-}
-
-#[test]
-fn a_waiting_card_keeps_its_gray_rail_until_it_is_asked_about() {
+fn a_waiting_card_asks_in_cyan_not_the_turns_mode() {
     let mut user = Message::user("run it");
     user.mode = Some("plan".to_owned());
     let mut assistant = Message::assistant_with_tool_calls(
@@ -4119,11 +4147,11 @@ fn a_waiting_card_keeps_its_gray_rail_until_it_is_asked_about() {
 
     let screen = rows(&app, 70, 24);
     let card_y = y_of(&screen, "waiting for approval");
-    let ink = foreground(&app, 70, 24, 2, card_y);
+    let ink = foreground(&app, 70, 24, crate::tui::view::GUTTER_LEFT, card_y);
     assert_eq!(
         ink,
         crate::tui::theme::ATTENTION,
-        "the waiting card is cyan, not the plan-mode orange beside it"
+        "the waiting card is cyan"
     );
     assert_ne!(ink, crate::tui::theme::MODE_PLAN);
 }
@@ -4160,14 +4188,8 @@ fn the_band_keeps_a_blank_row_between_the_text_and_the_facts() {
     }
     let frame = rows(&app, 80, 24);
     let facts_y = y_of(&frame, "Agent");
-    // Both blank rows keep the band's rail — they are canvas with a rail, not empty
-    // rows — so the rail glyph comes out before the emptiness is judged.
-    let gap_row = |y: usize| {
-        frame[y]
-            .trim_matches(crate::tui::state::transcript::RAIL_CHAR)
-            .trim()
-            .to_owned()
-    };
+    // Both blank rows are the band's own padding: the surface runs through them.
+    let gap_row = |y: usize| frame[y].trim().to_owned();
     assert!(
         gap_row(facts_y as usize - 1).is_empty(),
         "one blank row above the facts row: {frame:#?}"
@@ -4527,10 +4549,17 @@ fn a_choice_advances_and_a_refused_write_says_why_and_reverts() {
     for _ in 0..3 {
         app.update(typing(KeyCode::Char('l'))); // Sandbox
     }
-    for _ in 0..6 {
-        app.update(typing(KeyCode::Char('j'))); // Network, after six fields
+    // Walked to by label, not by counting: the section's rows have been
+    // reshuffled once already, and an index would fail on the next one.
+    let network = app
+        .settings_rows()
+        .iter()
+        .position(|row| row.label == "Network")
+        .expect("the network row");
+    for _ in 0..network {
+        app.update(typing(KeyCode::Char('j')));
     }
-    assert_eq!(app.settings().selected, 6, "the network row");
+    assert_eq!(app.settings().selected, network, "the network row");
     app.update(typing(KeyCode::Enter));
     let sent = actions_matching(&mut app, |action| {
         matches!(action, Action::SaveSetting { .. })
@@ -4623,6 +4652,41 @@ fn slash_settings_opens_the_same_surface_ctrl_comma_does() {
     app.update(typing(KeyCode::Enter));
     assert_eq!(app.mode(), Surface::Settings);
     assert!(app.composer().is_blank(), "a command clears the field");
+}
+
+#[test]
+fn slash_scrollbar_and_ctrl_b_toggle_the_same_setting() {
+    let mut app = with_messages(80, 24, vec![Message::user("hi")]);
+    assert!(app.scrollbar(), "the bar is on to begin with");
+
+    for ch in "/scrollbar".chars() {
+        app.update(typing(KeyCode::Char(ch)));
+    }
+    // The first `Enter` takes the menu's highlighted row, the second submits it.
+    app.update(typing(KeyCode::Enter));
+    app.update(typing(KeyCode::Enter));
+    assert!(!app.scrollbar(), "the command turned it off");
+    assert!(app.composer().is_blank(), "a command clears the field");
+    assert_eq!(
+        app.notice().map(|notice| notice.text.as_str()),
+        Some("scrollbar hidden"),
+        "the frame says what changed"
+    );
+
+    // The key is the command's twin, and it writes the same view state.
+    let saves = actions_matching(&mut app, |action| matches!(action, Action::SaveView { .. }));
+    assert_eq!(saves.len(), 1, "the toggle is persisted: {saves:?}");
+    match &saves[0] {
+        Action::SaveView { view } => assert!(!view.scrollbar),
+        other => panic!("{other:?}"),
+    }
+
+    app.update(typing_ctrl('b'));
+    assert!(app.scrollbar(), "the key turned it back on");
+    assert_eq!(
+        app.notice().map(|notice| notice.text.as_str()),
+        Some("scrollbar shown")
+    );
 }
 
 #[test]

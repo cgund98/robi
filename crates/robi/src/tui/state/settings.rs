@@ -510,8 +510,8 @@ pub fn toggled(current: Option<&str>) -> &'static str {
     }
 }
 
-/// General: the GUI's `GeneralSettings` — the workspace, the model defaults, the
-/// four limits, and the three path lists.
+/// General: the GUI's `GeneralSettings` — the workspace, the model defaults, and
+/// the four limits.
 static GENERAL: &[Field] = &[
     field(keys::MODEL, "Model", Kind::Text),
     field(
@@ -549,9 +549,6 @@ static GENERAL: &[Field] = &[
         Kind::Text,
     ),
     field(keys::TOOL_TIMEOUT_SECONDS, "Tool timeout", Kind::Text),
-    field(keys::PATH_ALLOW_READ, "Read paths", Kind::Text),
-    field(keys::PATH_ALLOW_WRITE, "Write paths", Kind::Text),
-    field(keys::PATH_ENTRIES, "PATH entries", Kind::Text),
     // `/open` needs a program to hand the file to, and a terminal-only install has
     // no other way to set one. `file_open_patterns` stays out: the terminal has no
     // viewer to route to, so there is nothing to match a pattern against.
@@ -577,7 +574,7 @@ static PERMISSIONS: &[Field] = &[
     field(keys::WEB_FETCH_APPROVAL, "Web fetch asks", Kind::Toggle),
 ];
 
-/// Sandbox: `SandboxSettings`, its four headings flattened into one section.
+/// Sandbox: `SandboxSettings`, its headings flattened into one section.
 static SANDBOX: &[Field] = &[
     field(
         keys::SANDBOX_MECHANISM,
@@ -589,6 +586,9 @@ static SANDBOX: &[Field] = &[
     field(keys::SANDBOX_MEMORY_MB, "Memory (MiB)", Kind::Text),
     field(keys::SANDBOX_CPUS, "CPUs", Kind::Text),
     field(keys::SANDBOX_PIDS_LIMIT, "Process limit", Kind::Text),
+    field(keys::PATH_ALLOW_READ, "Read paths", Kind::Text),
+    field(keys::PATH_ALLOW_WRITE, "Write paths", Kind::Text),
+    field(keys::PATH_ENTRIES, "PATH entries", Kind::Text),
     field(keys::SANDBOX_NETWORK, "Network", Kind::Choice(NETWORK)),
     field(keys::SANDBOX_PROJECT_FILES, "Project files", Kind::Toggle),
 ];
@@ -680,7 +680,7 @@ mod tests {
         // The two appended pages read from app state and write nothing.
         assert!(Section::Mcp.fields().is_empty());
         assert!(Section::Audit.fields().is_empty());
-        assert_eq!(Section::Sandbox.fields().len(), 8);
+        assert_eq!(Section::Sandbox.fields().len(), 11);
     }
 
     #[test]
@@ -771,7 +771,7 @@ mod tests {
         values.insert(keys::OPENCODE_GO_API_KEY, Loaded::credential(true));
         view.set_values(values);
 
-        let read = Section::General
+        let read = Section::Sandbox
             .fields()
             .iter()
             .find(|field| field.key == keys::PATH_ALLOW_READ)
