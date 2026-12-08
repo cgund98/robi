@@ -155,6 +155,10 @@ pub struct ToolCall {
     /// The originals-table id when compression replaced this result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original_id: Option<String>,
+    /// What the approval card says beyond the arguments, from
+    /// `Tool::approval_reason`. Set when the call starts waiting on a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_reason: Option<String>,
 }
 
 impl ToolCall {
@@ -173,6 +177,7 @@ impl ToolCall {
             provider_call_id: None,
             subagent: None,
             original_id: None,
+            approval_reason: None,
         }
     }
 

@@ -188,6 +188,7 @@ mod tests {
             provider_call_id: None,
             subagent: None,
             original_id: None,
+            approval_reason: None,
         }
     }
 

@@ -466,6 +466,11 @@ export interface components {
             target: string;
         };
         ChatToolCall: {
+            /**
+             * @description What the approval card says beyond the arguments. Set while the call
+             *     waits on a person, and kept after the decision.
+             */
+            approval_reason?: string | null;
             approval_status: string;
             args: unknown;
             error?: string | null;

@@ -308,22 +308,23 @@ pub fn selected(base: Style) -> Style {
     base.bg(BG_SELECTED)
 }
 
-/// A card waiting on the user: the left rail of a tool call whose approval is
-/// still `pending`.
+/// A card waiting on the user: a tool call whose approval is still `pending`.
 ///
-/// Cyan, and deliberately not a mode's colour. It was `--mode-plan`'s orange
-/// under its own name — held there so the two could diverge — and they do now: a
-/// message's rail is its mode's ink, so a plan-mode turn is orange from the user
-/// band to the composer, and a card asking a question in that turn has to be
-/// something else or the question is the least visible thing in the frame. So the
-/// palette gains its first cyan, and "this needs you" reads as a channel of its
-/// own: a card, never a turn.
+/// Cyan, and deliberately not a mode's colour: it was `--mode-plan`'s orange under
+/// its own name, and the palette gained its first cyan so that "this needs you"
+/// read as a channel of its own. The card's **words** are `--accent` blue; this is
+/// the tone a session that is waiting wears in the list, where a colour is all
+/// there is room for.
 pub const ATTENTION: Color = rgb(0x4ec9d6);
 
-/// The band under a card that is waiting for a decision: the card's own surface,
-/// its text in cyan.
-pub fn attention_band() -> Style {
-    Style::default().bg(BG_CARD).fg(ATTENTION)
+/// The words on a card that is waiting for a decision: `--accent` blue on the
+/// card's own surface.
+///
+/// Blue rather than the quieter grey of a status word, because this is not a
+/// status: it is the one thing in the frame that is waiting on the person reading
+/// it. It reads as a call to action beside a heading that is otherwise muted.
+pub fn requires_approval() -> Style {
+    Style::default().bg(BG_CARD).fg(ACCENT)
 }
 
 /// The `$` before a card's command, and the `>` before a non-shell subject.
@@ -388,9 +389,10 @@ mod tests {
 
     #[test]
     fn attention_is_cyan_and_is_not_a_modes_colour() {
-        // It was `--mode-plan`'s orange under its own name. Now that a turn's rule
-        // is its mode's ink, a plan-mode turn is orange, so the words that ask a
-        // question have to be their own value.
+        // It was `--mode-plan`'s orange under its own name, held there so the two
+        // could diverge. The session list is where it is read now: the card itself
+        // says its phrase in `--accent`, which is the one tone a terminal uses for
+        // "act on this", and the cyan stays out of the mode set.
         assert_eq!(ATTENTION, rgb(0x4ec9d6));
         for ink in [MODE_ASK, MODE_PLAN, ACCENT] {
             assert_ne!(ATTENTION, ink, "cyan must not be a mode's ink");
@@ -399,8 +401,14 @@ mod tests {
             ATTENTION, FIND_HIT_CURRENT,
             "a search hit keeps its own orange"
         );
-        assert_eq!(attention_band().fg, Some(ATTENTION));
-        assert_eq!(attention_band().bg, Some(BG_CARD), "the card is unbroken");
+        // The card's words are blue, not the cyan: the phrase has to read as
+        // something to act on, and it has to stand out from a muted heading.
+        assert_eq!(requires_approval().fg, Some(ACCENT));
+        assert_eq!(
+            requires_approval().bg,
+            Some(BG_CARD),
+            "the card is unbroken"
+        );
     }
 
     #[test]
@@ -446,7 +454,7 @@ mod tests {
         for style in [
             tool_card_heading(),
             tool_card_marker(),
-            attention_band(),
+            requires_approval(),
             diff_add(),
             diff_del(),
             cursor_marker(),

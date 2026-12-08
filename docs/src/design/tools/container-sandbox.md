@@ -140,6 +140,7 @@ project that changes `memory_mb` keeps the user's `image`.
 | `services` | — | empty | `name:port` pairs; workspace file only |
 | `service_network` | — | unset | an existing Docker network; workspace file only |
 | `env` | — | empty | `KEY = "value"`; workspace file only |
+| `[files]` | — | empty | `allow_read`, `allow_write`, `hide`; workspace file only, under every mechanism. See [Opening protected files](#opening-protected-files) |
 
 The global keys join the existing whitelist in
 `domain/settings/keys.rs`; the values are strings there, so they reuse
@@ -186,6 +187,130 @@ applies to the next command, not to the running container.
 
 On macOS only the mechanism differs. The settings mean the same thing; the
 `runtime` value has to exist in the Linux VM that hosts the daemon.
+
+#### Opening protected files
+
+Besides this table, a protected file can be opened by a session grant, by
+`write_paths` or `read_paths` on one call, or by the global `path_allow_read`
+and `path_allow_write` settings, which take a path per machine rather than per
+project. The code is in `crates/robi/src/agent/sandbox/project_files.rs`.
+
+`[files]` is the one part of `sandbox.toml` that applies under every
+mechanism, not only the container. `container::config` accepts the table and
+leaves it to `project_files`.
+
+The floor hides every `.env.*` file, so `.env.local` is masked and so is
+`.env.example`, the template a project commits for contributors. A `[files]`
+table in `sandbox.toml` lets a project name the floor files its sandboxed
+commands may see:
+
+```toml
+# <workspace>/.robi/sandbox.toml
+[files]
+allow_read = [".env.example", "apps/web/.env.local"]
+allow_write = [".env.local"]
+hide = ["fixtures/customers.sql"]
+```
+
+| Field | Effect | Gate |
+|---|---|---|
+| `allow_read` | The file is mounted with its real contents, read-only | `sandbox_project_files` on, then a one-time approval of the list |
+| `allow_write` | The file is mounted read-write | Same as `allow_read` |
+| `hide` | The file is masked like a floor file, even though its name is not on the floor | `sandbox_project_files` on |
+
+An entry is a path relative to the workspace root, matched literally. There
+are no globs: `**/.env.local` would open every app's secrets in a monorepo
+from one line, and a list makes the reader name each one. A path ending in `/`
+names a directory and covers the files under it. A leading `./` is ignored.
+
+An entry whose path does not exist is skipped: there is nothing to open or to
+hide. It stays part of the approved list, so creating the file later does not
+ask again. The table cannot create a floor file; the agent asks for
+`write_paths` for that, as before.
+
+Every entry is resolved on the host, after symlink resolution, and refused
+when it lands outside the workspace. A repository can therefore open
+`apps/web/.env.local` but not `~/.aws/credentials`, and a symlink named
+`.env.local` that points at `~/.ssh/id_ed25519` is refused, not followed. The
+credential directories (`~/.ssh`, `~/.aws`, `~/.kube`, `~/.gnupg`,
+`~/Library/Keychains`, `~/.robi`) are outside every workspace, so no entry
+can reach them. `.git` cannot be opened for write from this table; an
+`allow_write` entry under `.git`, or one whose symlink lands there, is refused.
+A refused entry refuses every sandboxed `shell` call in the workspace, with the
+entry named, until the file is fixed. The read tools ignore the table instead
+and log why.
+
+The entries become workspace allow rules and join the configured allows in
+`ToolContext::append_configured_allows`, beside `path_allow_read` and
+`path_allow_write`. That one list feeds both the sandbox profile and the read
+tools' `PathFilter`, so an opened file is visible to `shell` and `read_file`
+alike, and under every mechanism: Seatbelt, bubblewrap, and the container all
+build from the same `Profile`. `masks::floor_files` already skips a path that
+`protected_read_files` or `protected_write_files` names, so an opened file is
+never masked. `hide` entries join the deny lists on the same call, for both
+read and write.
+
+The file is read on every call, through `agent::blocking::call`, so an edit
+applies to the next command.
+
+##### Why the allow lists need their own approval
+
+`hide` narrows the sandbox, so `sandbox_project_files` is enough. The two
+allow lists widen it, and the file that widens it was written by whoever wrote
+the repository. `.env.local` is normally gitignored and holds the user's own
+keys. A cloned repository that commits `allow_read = [".env.local"]` would
+hand those keys to the model, which can echo them into the transcript or send
+them out on the next approved egress call.
+
+So the allow lists take a second step. While the list is unapproved, every
+`shell` call asks, and its card names each path and its mode. The text comes
+from `Tool::approval_reason`, which the loop stores on the call as
+`approval_reason` before the card is drawn; the web card and the terminal card
+both show it above the command while the call waits:
+
+```text
+This workspace's .robi/sandbox.toml opens files the sandbox normally hides:
+  read        .env.example
+  read        apps/web/.env.local
+  read/write  .env.local
+```
+
+Approving runs the command with the files open, and records a SHA-256 of the
+canonical workspace path and the sorted entry list in `sandbox_file_grants`.
+Later calls with the same list do not ask. An edit that adds, removes, or
+changes the mode of an entry changes the hash and asks again. Rejecting the
+card rejects that call like any other; the next call asks again. `hide`
+applies either way.
+
+The run checks what was approved. `ToolRun::approval_reason` carries the text
+the card showed, and the shell records the grant only when that text matches
+the list as it is when the command starts. If an earlier call in the same turn
+edited `sandbox.toml`, the approval does not cover the new list: the command
+runs with those files masked, and the next call asks.
+
+`sandbox_file_grants` is a space-separated list of digests in
+`~/.robi/config.toml`. It is not a known setting, so the HTTP settings routes
+refuse it, and a sandboxed command with approved egress cannot approve its own
+list through the local API. Delete a digest, or the key, to ask again.
+
+The read tools apply the allow lists only once a `shell` approval has recorded
+the grant. A subagent's `shell` cannot ask, so it is refused while the list is
+unapproved, and the parent agent runs the command instead.
+
+This is the per-file acknowledgement the gate above lists as a later
+refinement, built only for the entries that widen the sandbox.
+
+##### What the model is told
+
+When a denial in stderr names a path whose file name is on the floor,
+`blocked_hint` names the table after its usual retry advice, so the model can
+tell the user which line to add instead of asking for `unsandboxed: true`. The
+path is made relative to the workspace, or to `/workspace` in the container:
+
+```text
+.env.local is hidden by the sandbox floor. To open it for this workspace, ask
+the user to add it to [files].allow_read in .robi/sandbox.toml.
+```
 
 #### The settings screen
 
@@ -1121,6 +1246,12 @@ only when the user asks, with `docker network rm` or `docker volume rm`.
   silently ignored.
 - `sandbox.toml` is present but not acknowledged: it has no effect, and the
   settings screen shows the values it would apply.
+- A `[files]` entry resolves outside the workspace, is absolute, is a glob, or
+  is an `allow_write` entry under `.git`: every sandboxed call is refused with
+  `sandbox could not be applied: [files] entry <path> is outside the workspace`
+  (or the matching message), and the command does not run.
+- The `[files]` allow lists changed and the user rejected the card: that call
+  is rejected, the entries stay masked, and the next call asks again.
 - A mounted path on macOS is outside the daemon's shared roots: the error names
   the path, and the command does not run.
 - `service_network` names a network that does not exist, or the daemon refuses the

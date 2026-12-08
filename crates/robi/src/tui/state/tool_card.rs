@@ -25,11 +25,23 @@ pub const EDIT_PREVIEW_LINES: usize = 24;
 /// Output lines a collapsed card shows.
 pub const MAX_TOOL_OUTPUT_LINES: usize = 6;
 
-/// What a body says while the call is waiting on the user.
+/// What a card says when the loop is holding the call for a decision.
 ///
-/// A constant because the view animates the dots that follow it, and both sides
-/// have to agree on the phrase.
-pub const WAITING_LABEL: &str = "waiting for approval";
+/// A constant because the heading, the body, and the view's animation all have to
+/// agree on the phrase, and the heading is what tints it. It names the state the
+/// call is in — `not started` named the store's enum, which told a reader nothing
+/// about why the card was sitting there.
+pub const REQUIRES_APPROVAL: &str = "requires approval";
+
+/// The longest `description` argument, in cells, that a heading shows in place of
+/// the tool's name.
+///
+/// `shell` and `delegate` take a `description` that is a short title for the
+/// card. Other tools use the same name for content: an MCP tracker's
+/// `description` is an issue body, pages of markdown. Drawn as a heading, that
+/// pushed the tool's name and its `requires approval` off the card. A one-line
+/// title fits under this; a body does not, and the card falls back to the name.
+pub const HEADING_LABEL_MAX: usize = 60;
 
 /// What a body says while the turn is working and the call has not started, or
 /// is running. The peer of `statusOf` in `ToolCallCard.tsx`.
@@ -255,7 +267,26 @@ pub fn card(call: &ToolCall, phase: Phase, expanded: bool, result_holder: Option
         &mut card.hidden,
         result_holder,
     );
+    prepend_approval_reason(call, phase, &mut card.lines);
     card
+}
+
+/// A held call's reason for asking, ahead of its body.
+///
+/// The heading says the call waits; the reason says what approving it does
+/// beyond the arguments, such as the files a workspace's `[files]` table opens.
+/// It is shown only while the call waits, because after the decision it
+/// describes a question that has been answered.
+fn prepend_approval_reason(call: &ToolCall, phase: Phase, lines: &mut Vec<CardLine>) {
+    let Some(reason) = &call.approval_reason else {
+        return;
+    };
+    if call.result.is_some() || !needs_decision(call, phase) {
+        return;
+    }
+    let mut reason_lines: Vec<CardLine> = reason.lines().map(CardLine::hint).collect();
+    reason_lines.append(lines);
+    *lines = reason_lines;
 }
 
 /// Every line of a call's body, with no cap.
@@ -264,7 +295,9 @@ pub fn card(call: &ToolCall, phase: Phase, expanded: bool, result_holder: Option
 /// stay scrollable; a view of its own does not.
 pub fn full_body(call: &ToolCall, phase: Phase) -> Vec<CardLine> {
     let mut hidden = 0;
-    body(call, Form::uncapped(true, phase), &mut hidden, None)
+    let mut lines = body(call, Form::uncapped(true, phase), &mut hidden, None);
+    prepend_approval_reason(call, phase, &mut lines);
+    lines
 }
 
 /// Which form a body is cut for. The one thing that decides a body's length.
@@ -330,21 +363,46 @@ pub fn original_text(body: &Value) -> String {
     join_non_empty(&[stdout, stderr])
 }
 
-fn heading(call: &ToolCall, phase: Phase) -> String {
+/// The `description` argument when it reads as a title: one line, short.
+/// `None` for an empty one, or for content that happens to share the name.
+fn title_from_description(call: &ToolCall) -> Option<String> {
     let description = string_field(record(Some(&call.args)), "description");
-    let heading = if !description.is_empty() {
-        description
+    let title = description.trim();
+    if title.is_empty()
+        || title.contains('\n')
+        || crate::tui::state::transcript::display_width(title) > HEADING_LABEL_MAX
+    {
+        return None;
+    }
+    Some(title.to_owned())
+}
+
+fn heading(call: &ToolCall, phase: Phase) -> String {
+    // A call held for a decision says so, and says it in place of the status word.
+    // `not started` was the store's enum read aloud: true of every call the model
+    // has just asked for, and the reason a card waiting on a person looked the same
+    // as one that had not been reached yet.
+    let held = call.result.is_none() && needs_decision(call, phase);
+    let heading = if let Some(title) = title_from_description(call) {
+        // A title replaces the name, but never the question: a held call says
+        // so whatever its label is.
+        if held {
+            format!("{title} \u{b7} {REQUIRES_APPROVAL}")
+        } else {
+            title
+        }
     } else if call.execution_status == ExecutionStatus::Succeeded {
         call.name.clone()
     } else {
         // A call that has not started while the turn is busy is next in line, not
         // stalled: the heading says what the reader is watching, which is the turn.
-        let status =
-            if is_running(call, phase) && call.execution_status == ExecutionStatus::NotStarted {
-                "running"
-            } else {
-                status_label(call.execution_status)
-            };
+        let status = if held {
+            REQUIRES_APPROVAL
+        } else if is_running(call, phase) && call.execution_status == ExecutionStatus::NotStarted {
+            "running"
+        } else {
+            status_label(call.execution_status)
+        };
         format!("{} \u{b7} {}", call.name, status)
     };
     // Leaving the sandbox is the one thing about a shell call that changes what
@@ -437,9 +495,6 @@ fn body(
     }
     if is_running(call, form.phase) {
         return vec![CardLine::body(RUNNING_LABEL)];
-    }
-    if call.result.is_none() && needs_decision(call, form.phase) {
-        return vec![CardLine::body(WAITING_LABEL)];
     }
 
     // A retrieve's page is another call's log, not this call's own output, and it
@@ -879,6 +934,7 @@ mod tests {
             provider_call_id: None,
             subagent: None,
             original_id: None,
+            approval_reason: None,
         }
     }
 
@@ -933,6 +989,46 @@ mod tests {
         assert_eq!(
             card(&call, Phase::Thinking, false, None).heading_line(),
             "# Install jq \u{b7} unsandboxed"
+        );
+    }
+
+    #[test]
+    fn a_description_that_is_content_never_replaces_the_name_or_the_question() {
+        // An MCP tracker's `description` is an issue body, not a card title.
+        let mut call = call(
+            "mcp_linear_save_issue",
+            serde_json::json!({
+                "description": "## Before\n\nVitest runs every test in `node`.\n\n## After\n\nIt does not.",
+                "title": "Mount components in tests",
+            }),
+            serde_json::Value::Null,
+        );
+        call.result = None;
+        call.execution_status = ExecutionStatus::NotStarted;
+        call.approval_status = ApprovalStatus::Pending;
+        assert_eq!(
+            card(&call, Phase::Idle, false, None).heading,
+            format!("mcp_linear_save_issue \u{b7} {REQUIRES_APPROVAL}")
+        );
+
+        // One line, but longer than a title.
+        call.args = serde_json::json!({ "description": "word ".repeat(20) });
+        assert_eq!(
+            card(&call, Phase::Idle, false, None).heading,
+            format!("mcp_linear_save_issue \u{b7} {REQUIRES_APPROVAL}")
+        );
+
+        // A short title still names the card, and a held call still says so.
+        call.args = serde_json::json!({ "description": "File the vitest issue" });
+        assert_eq!(
+            card(&call, Phase::Idle, false, None).heading,
+            format!("File the vitest issue \u{b7} {REQUIRES_APPROVAL}")
+        );
+        call.approval_status = ApprovalStatus::Approved;
+        call.execution_status = ExecutionStatus::Succeeded;
+        assert_eq!(
+            card(&call, Phase::Idle, false, None).heading,
+            "File the vitest issue"
         );
     }
 
@@ -1073,7 +1169,7 @@ mod tests {
     }
 
     #[test]
-    fn a_paused_call_says_what_it_is_waiting_for() {
+    fn a_paused_call_says_in_its_heading_that_it_needs_an_answer() {
         let mut call = call(
             "shell",
             serde_json::json!({ "command": "rm -rf x" }),
@@ -1082,9 +1178,46 @@ mod tests {
         call.result = None;
         call.approval_status = ApprovalStatus::Pending;
         call.execution_status = ExecutionStatus::NotStarted;
-        call.execution_status = ExecutionStatus::NotStarted;
         let card = card(&call, Phase::Idle, false, None);
-        assert_eq!(texts(&card.lines), vec![WAITING_LABEL]);
+        // The heading is where the card says it, and the body stays empty: the
+        // phrase belongs in one place, and the heading is the line a reader meets
+        // first. `not started` named the store's enum and explained nothing.
+        assert_eq!(card.heading, format!("shell \u{b7} {REQUIRES_APPROVAL}"));
+        assert!(card.lines.is_empty(), "{:?}", texts(&card.lines));
+        assert!(!card.heading.contains("not started"));
+    }
+
+    #[test]
+    fn a_held_call_shows_its_approval_reason_until_it_is_decided() {
+        let mut call = call(
+            "shell",
+            serde_json::json!({ "command": "pnpm test" }),
+            Value::Null,
+        );
+        call.result = None;
+        call.approval_status = ApprovalStatus::Pending;
+        call.execution_status = ExecutionStatus::NotStarted;
+        call.approval_reason = Some(
+            "This workspace's .robi/sandbox.toml opens files the sandbox normally hides:\n  read        .env.local"
+                .to_owned(),
+        );
+        let held = card(&call, Phase::Idle, false, None);
+        assert_eq!(held.lines.len(), 2, "{:?}", texts(&held.lines));
+        assert!(held
+            .lines
+            .iter()
+            .all(|line| line.kind == CardLineKind::Hint));
+        assert!(held.lines[1].text.contains(".env.local"));
+
+        call.approval_status = ApprovalStatus::Approved;
+        call.execution_status = ExecutionStatus::Succeeded;
+        call.result = Some(serde_json::json!({ "stdout": "ok" }));
+        let ran = card(&call, Phase::Idle, false, None);
+        assert!(
+            !texts(&ran.lines).join("\n").contains(".env.local"),
+            "{:?}",
+            texts(&ran.lines)
+        );
     }
 
     #[test]
@@ -1249,8 +1382,8 @@ mod decision_tests {
     fn the_idle_card_says_waiting_and_the_busy_one_says_running() {
         let call = pending();
         let waiting = card(&call, Phase::Idle, false, None);
-        assert_eq!(texts(&waiting.lines), vec![WAITING_LABEL]);
-        assert_eq!(waiting.heading, "shell \u{b7} not started");
+        assert_eq!(waiting.heading, format!("shell \u{b7} {REQUIRES_APPROVAL}"));
+        assert!(waiting.lines.is_empty(), "{:?}", texts(&waiting.lines));
 
         let running = card(&call, Phase::Thinking, false, None);
         assert_eq!(texts(&running.lines), vec![RUNNING_LABEL]);

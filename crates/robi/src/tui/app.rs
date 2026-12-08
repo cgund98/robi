@@ -2853,6 +2853,8 @@ impl App {
                 self.activity.start(Phase::Thinking);
                 // The overlay's mark must not wait for a list read.
                 self.running.insert(open);
+                // The failure belonged to the turn before this one.
+                self.transcript.set_turn_error(None);
             }
             MESSAGE_DELTA => {
                 let kind = envelope
@@ -2884,9 +2886,11 @@ impl App {
                     self.sync_reason_label();
                 } else {
                     self.close_approval();
-                    if let Some(message) = failed_turn(&envelope) {
-                        self.status.set_error(message);
-                    }
+                    // On the transcript, not the strip: the reload below is a
+                    // read that succeeds, and a successful read clears the
+                    // strip, so a failure put there was gone in the same frame.
+                    // The reason belongs under the turn it ended anyway.
+                    self.transcript.set_turn_error(failed_turn(&envelope));
                     self.reload(open);
                 }
             }
@@ -3092,6 +3096,7 @@ impl App {
                         self.activity.start(Phase::Thinking);
                         self.running.insert(session);
                         self.notice = None;
+                        self.transcript.set_turn_error(None);
                         // The loop rejects a paused turn's waiting calls when a
                         // new instruction arrives, so the pause is over here too.
                         self.close_approval();

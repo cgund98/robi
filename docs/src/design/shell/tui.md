@@ -465,7 +465,7 @@ Global bindings, checked before the mode's own map:
 | `Ctrl-,` | Settings |
 | `Ctrl-L` | Compact |
 | `Tab` / `Shift-Tab` | Move focus between the transcript and the composer |
-| `↑` / `↓`, `j` / `k` | Move the selection block to block. The selected block is painted on `--surface-hover`, every row of it; a card waiting on a decision — idle turn, `pending`, `not_started` — writes **waiting for approval** in `--attention`, with animated dots after it |
+| `↑` / `↓`, `j` / `k` | Move the selection block to block. The selected block is painted on `--surface-hover`, every row of it; a card waiting on a decision — idle turn, `pending`, `not_started` — says **requires approval** in `--accent` blue on its heading, with animated dots after the phrase |
 | Mouse wheel | Scroll the transcript (three rows a notch) |
 | `PageUp` / `PageDown` | Scroll by a screen, and release the follow lock |
 | `Ctrl-U` / `Ctrl-D` | Half a screen |
@@ -717,11 +717,25 @@ and never reads back) is still stored and still travels with the message. Nothin
 paints it now. If per-turn mode colour comes back, it needs a surface that does not
 sit in front of the text.
 
-**A waiting card is cyan** (`#4ec9d6`) on its `waiting for approval` row. The palette
-documented `--attention` as a second name for `--mode-plan`'s orange "so 'this needs
-you' can diverge", and T4 is when it did. A card is machinery inside the turn, not the
-turn's voice, so the question is a colour of its own rather than the turn's. The
-animated dots stay `--ink-muted`: the cyan covers the words and the dots only move.
+**A waiting card says `requires approval` on its heading, in `--accent` blue.** The
+heading is the card's first line and the one the eye lands on, so the phrase lives
+there and nowhere else: the body used to repeat it as `waiting for approval` on a row
+of its own, and `not started` in the heading named the store's enum — true of every
+call the model has just asked for, and no explanation of why the card was sitting
+there. The rest of the heading stays `--ink-muted`, so the blue is the one thing on
+the card that reads as something to act on. Animated dots follow the phrase in a
+fixed three-cell field, so a dot arriving never moves the ones already lit.
+
+**A `description` argument is a heading only when it is a title.** `shell` and
+`delegate` take a `description` that names the card, and it replaces the tool's
+name. Other tools use the same key for content: an MCP tracker's `description` is
+an issue body, and drawn as a heading it pushed the tool's name and `requires
+approval` off the card. So the heading takes the description only when it is one
+line of at most `tool_card::HEADING_LABEL_MAX` (60) cells; anything else shows the
+tool's name, and the full argument is still in the card's body. A held call says
+`requires approval` after a description too. A collapsed card draws its heading on
+one row, and when it has to cut, it cuts the label and keeps `· requires approval`
+whole.
 
 ### One overlay style
 
@@ -819,9 +833,18 @@ error is what stays on the row.
 answer to the last keystroke — `nothing to send`, `a title is required`,
 `stopped`, `one call decided — the next one is waiting` — because those answer
 something the reader just did and belong next to what they did it in. A failure
-the app *observed* — a failed read, a refused decision, a turn that ended
-`Failed`, a rename the service refused — is not an answer to a keystroke: it goes
-on this strip and stays there until a read succeeds.
+the app *observed* — a failed read, a refused decision, a rename the service
+refused — is not an answer to a keystroke: it goes on this strip and stays there
+until a read succeeds.
+
+**A failed turn is a row in the transcript, not the strip.** A `turn_finished`
+frame with outcome `failed` (a provider's `400`, a stream that closed, the
+iteration cap) puts `! <message>` in `--danger` under the last turn, wrapped and
+never cut, because the provider's reason is what tells the reader what to change.
+The strip was the wrong place for it: the frame also reloads the transcript, and
+that successful read cleared the strip in the same frame, so the reader saw
+nothing. The row is not stored. It stays through reloads of the session and goes
+when the next turn starts or the reader opens another session.
 
 ### The progress widget
 
@@ -1369,8 +1392,9 @@ collapsed directories, docs-tray width, UI scale.
   detail view on a card and does nothing on a paragraph. Frames assert the
   *background* of a cell, not a glyph: a selected band, paragraph, and card are all
   `BG_SELECTED`, the fill reaches the end of the row, and the unselected rows keep
-  their own tone. A waiting card's `waiting for approval` row is `ATTENTION`, and a
-  settled card has no such row. The dots cycle `1, 2, 3` over six ticks, and the row count
+  their own tone. A waiting card's heading says `requires approval` in `ACCENT` while
+  the rest of it stays `INK_MUTED`, a settled card says neither, and `not started`
+  appears on no card at all. The dots cycle `1, 2, 3` over six ticks, and the row count
   and scroll offset are asserted unchanged across them — the marker must not move
   the layout. Clearing a selection with `Esc` returns focus to the composer: the
   keys that acted on the block mean nothing once it is gone, and typing is what a
@@ -1389,8 +1413,8 @@ collapsed directories, docs-tray width, UI scale.
 - A send while a turn runs, and a send while a turn is paused, are both taken and
   recorded as one `Submit`: the runtime decides what they mean.
 - A tool call's two states: a `pending` + `not_started` call in a **running** turn
-  is `running…` with no attention tone, no approval list and no overlay; the same
-  call in an **idle** turn is `waiting for approval` in cyan, and the two are
+  is `running…` with no blue phrase, no approval list and no overlay; the same
+  call in an **idle** turn says `requires approval` in blue, and the two are
   asserted on the same fixture so a predicate that loses the phase fails both.
 - The detail view renders the whole body — a two-hundred-line shell result is 203
   lines, past the band's forty-line cap — and `Esc` returns with the selection
@@ -1454,7 +1478,7 @@ collapsed directories, docs-tray width, UI scale.
   are asserted to differ in hue, not only in brightness** — that is the regression
   that made a message and a tool call indistinguishable — and every part of a card is
   asserted to share `BG_CARD`, so none of them can punch a hole in its band. A
-  **waiting card in a plan-mode turn is cyan and not `MODE_PLAN`** — the case the old
+  **waiting card in a plan-mode turn is blue and not `MODE_PLAN`** — the case the old
   shared value made invisible.
 - the keys: `Ctrl-T` cycles and issues one `SetSessionMode`, and on the landing
   page changes the draft and issues nothing; `Ctrl-M` opens the picker on the row in

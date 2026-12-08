@@ -106,10 +106,16 @@ files and later reads always agree.
 | `sandbox_cpus` | no | `2` | Container CPU limit in whole CPUs, from 1 to the machine's CPU count. |
 | `sandbox_pids_limit` | no | `512` | Most processes the container may run at once, a whole number from 64 to 8192. |
 | `sandbox_network` | no | `on` | `on` keeps the container's network sandboxed: no interface unless a single command is approved for egress, or the workspace joins a service network. `off` gives every sandboxed command full outbound networking through the daemon's NAT, and no approval card appears for egress because there is nothing left to grant. Global only: a workspace file cannot change it. |
-| `sandbox_project_files` | no | `off` | `on` lets a workspace's `.robi/sandbox.toml` narrow the sandbox values above, and name services and `[env]` entries that have no global key. `off` ignores the file. A project file can never choose `sandbox_mechanism`. |
+| `sandbox_project_files` | no | `off` | `on` lets a workspace's `.robi/sandbox.toml` narrow the sandbox values above, and name services and `[env]` entries that have no global key. `off` ignores the file. A project file can never choose `sandbox_mechanism`. With `on`, the file's `[files]` table can also open named floor files such as `.env.local` under every mechanism, once the user approves that list on a `shell` card, and hide others. |
 
 The container keys are read only when `sandbox_mechanism` is `container`; they are
 otherwise stored and unused. The **Settings → Sandbox** screen writes all eight.
+
+`config.toml` may also hold `sandbox_file_grants`: the `[files]` allow lists the
+user approved, as space-separated SHA-256 digests of the workspace path and its
+entries. The `shell` tool writes it. It is not on the list above, so the HTTP
+routes cannot read or write it. Remove a digest, or the key, to be asked again.
+See [Opening protected files](../design/tools/container-sandbox.md#opening-protected-files).
 
 Any key not on this list is refused. `lsp` is gone with the language-server
 tools (S4): writing it returns `unknown setting: lsp`. MCP reads

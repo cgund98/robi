@@ -35,6 +35,12 @@ pub enum ApprovalDecision {
 /// What the loop hands a tool for one call.
 pub struct ToolRun {
     pub cancel: CancellationToken,
+    /// The reason the approval card showed, when the call waited on a person.
+    ///
+    /// `None` for a call that ran without asking. A tool that widens access on
+    /// approval compares this with the reason it would give now, so a call
+    /// approved under one reason cannot run under another.
+    pub approval_reason: Option<String>,
     /// Writes the child snapshot onto this call while `execute` is still running.
     pub report: Arc<dyn ToolReporter>,
 }
@@ -45,6 +51,7 @@ impl ToolRun {
     pub fn new(cancel: CancellationToken) -> Self {
         Self {
             cancel,
+            approval_reason: None,
             report: Arc::new(NopReporter),
         }
     }
@@ -96,6 +103,15 @@ pub trait Tool: Send + Sync {
     /// is what lets the loop settle a whole turn's approvals before running any
     /// of it.
     async fn requires_approval(&self, args: &serde_json::Value) -> ApprovalDecision;
+
+    /// Why this call needs approval, beyond its arguments, when that is not obvious.
+    ///
+    /// Asked only for a call that [`Tool::requires_approval`] sent to a person.
+    /// The text is stored on the call and shown on the approval card. Side-effect
+    /// free, like `requires_approval`.
+    async fn approval_reason(&self, _args: &serde_json::Value) -> Option<String> {
+        None
+    }
 
     /// Run the call.
     ///

@@ -274,6 +274,10 @@ impl Tool for Reporting {
         self.inner.requires_approval(args).await
     }
 
+    async fn approval_reason(&self, args: &Value) -> Option<String> {
+        self.inner.approval_reason(args).await
+    }
+
     async fn execute(&self, args: Value, run: ToolRun) -> Result<Value, ToolError> {
         let name = self.inner.name().to_owned();
         let target = step_target(&name, &args);

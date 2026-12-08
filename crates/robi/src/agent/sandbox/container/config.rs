@@ -172,6 +172,11 @@ struct ProjectFile {
     service_network: Option<String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
+    /// `[files]` belongs to every mechanism, so `sandbox::project_files` reads
+    /// and checks it. Named here only so `deny_unknown_fields` accepts it.
+    #[serde(default)]
+    #[allow(dead_code)]
+    files: Option<toml::Value>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]

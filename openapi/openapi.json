@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.1.11"
+    "version": "0.1.13"
   },
   "paths": {
     "/api/v1/chat_sessions": {
@@ -1423,6 +1423,13 @@
           "execution_status"
         ],
         "properties": {
+          "approval_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the approval card says beyond the arguments. Set while the call\nwaits on a person, and kept after the decision."
+          },
           "approval_status": {
             "type": "string"
           },

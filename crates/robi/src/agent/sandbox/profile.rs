@@ -153,7 +153,9 @@ fn credential_dir(path: &Path, home: &Path) -> bool {
     .any(|dir| path == dir)
 }
 
-fn floor_file_name(path: &Path) -> bool {
+/// Whether the file name is on the floor: `.env`, `.env.*`, keys, and the rest.
+/// Name only, so it needs no `stat`.
+pub fn floor_file_name(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };

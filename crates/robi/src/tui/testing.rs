@@ -553,6 +553,52 @@ fn a_turn_finished_frame_reloads_and_goes_idle() {
 }
 
 #[test]
+fn a_failed_turn_shows_its_reason_after_the_reload_lands() {
+    let (mut app, _, session_id) = booted(80, 24);
+    app.take_actions();
+    app.update(Msg::Agent(turn_started(session_id)));
+
+    // A provider that answered 400 before anything was written.
+    let reason = "provider error: 400 Bad Request: messages.1: tool_use ids must be unique";
+    app.update(Msg::Agent(EventEnvelope::from_core_event(
+        Event::TurnFinished {
+            session: session_id,
+            outcome: TurnOutcome::Failed(robi_core::error::AgentError::Model(
+                robi_core::error::ModelError::Provider(
+                    "400 Bad Request: messages.1: tool_use ids must be unique".to_owned(),
+                ),
+            )),
+        },
+    )));
+    let reload = generations(&mut app);
+    assert_eq!(reload.len(), 1, "the transcript is reread");
+
+    // The reload is a read that succeeds. It used to clear the failure in the
+    // same frame it was set, so the reader saw nothing at all.
+    app.update(Msg::Done(ActionOutcome::Transcript {
+        session: session_id,
+        generation: reload[0],
+        messages: vec![Message::user("hello")],
+    }));
+    assert_eq!(app.transcript().turn_error(), Some(reason));
+    let frame = screen(&app, 80, 24);
+    assert!(
+        frame.contains("! provider error: 400 Bad Request"),
+        "{frame}"
+    );
+    assert!(
+        frame.contains("must be unique"),
+        "the whole reason, wrapped: {frame}"
+    );
+
+    // The next turn owns the transcript's end, so the old reason goes.
+    app.update(Msg::Agent(turn_started(session_id)));
+    assert_eq!(app.transcript().turn_error(), None);
+    let frame = screen(&app, 80, 24);
+    assert!(!frame.contains("provider error"), "{frame}");
+}
+
+#[test]
 fn a_stale_transcript_outcome_is_dropped() {
     let (mut app, _, session_id) = booted(80, 24);
     let stale = generations(&mut app);
@@ -1798,7 +1844,10 @@ fn a_selected_card_lifts_its_whole_band_and_keeps_its_ink() {
     while lifted(top + rows_of_card) {
         rows_of_card += 1;
     }
-    assert_eq!(rows_of_card, 7, "the whole seven-row card is lifted");
+    // Padding, heading, gap, subject, gap, and the closing padding row: one row
+    // shorter than it was, because a waiting card no longer repeats its phrase in
+    // the body.
+    assert_eq!(rows_of_card, 5, "the whole five-row card is lifted");
     // ... while the foreground stays the row's own, so a heading keeps its muted
     // tone and a diff keeps its colours. Only the background moved.
     assert_eq!(
@@ -1894,7 +1943,7 @@ fn a_pause_does_not_interrupt_an_open_detail_view() {
 }
 
 #[test]
-fn a_waiting_card_asks_in_the_attention_tone() {
+fn a_waiting_card_says_requires_approval_in_blue() {
     fn with_call(call: ToolCall) -> App {
         let (mut app, _, session) = booted(80, 24);
         land(
@@ -1905,18 +1954,36 @@ fn a_waiting_card_asks_in_the_attention_tone() {
         app
     }
 
-    // The row that asks for an answer is the one written in cyan. It is the only
-    // row of the card that changes tone, so the card still reads as machinery.
+    // The phrase is on the heading, in `--accent` blue, and `not started` is not
+    // said anywhere: the store's enum explained nothing about why the card sat
+    // there.
     let waiting = with_call(pending_call(
         "shell",
         serde_json::json!({ "command": "rm -rf x" }),
     ));
     let frame = rows(&waiting, 80, 24);
-    let y = y_of(&frame, crate::tui::state::tool_card::WAITING_LABEL);
+    let y = y_of(&frame, crate::tui::state::tool_card::REQUIRES_APPROVAL);
+    let row = &frame[y as usize];
+    assert!(!row.contains("not started"), "{row:?}");
+    assert!(
+        row.trim_start().starts_with('#'),
+        "the phrase rides on the heading: {row:?}"
+    );
+    // The first cell of the phrase, past the heading's `# shell · ` prefix.
+    let at = row
+        .find(crate::tui::state::tool_card::REQUIRES_APPROVAL)
+        .expect("the phrase") as u16;
     assert_eq!(
-        foreground(&waiting, 80, 24, crate::tui::view::GUTTER_LEFT, y),
-        crate::tui::theme::ATTENTION,
-        "a pending call asks in the attention tone"
+        foreground(&waiting, 80, 24, at, y),
+        crate::tui::theme::ACCENT,
+        "the phrase is blue"
+    );
+    // And it reads as the loudest thing on the card: the heading's own words stay
+    // muted, so the blue is what the eye lands on.
+    assert_eq!(
+        foreground(&waiting, 80, 24, 2, y),
+        crate::tui::theme::INK_MUTED,
+        "the rest of the heading is still a label"
     );
 
     // The same call, settled: the phrase and its tone are gone.
@@ -1926,7 +1993,7 @@ fn a_waiting_card_asks_in_the_attention_tone() {
     assert!(
         !rows(&done, 80, 24)
             .iter()
-            .any(|row| row.contains(crate::tui::state::tool_card::WAITING_LABEL)),
+            .any(|row| row.contains(crate::tui::state::tool_card::REQUIRES_APPROVAL)),
         "a settled card asks nothing"
     );
 }
@@ -3600,7 +3667,7 @@ fn a_tool_call_next_in_line_is_not_a_waiting_card() {
 
     let frame = screen(&app, 80, 24);
     assert!(
-        !frame.contains(tool_card::WAITING_LABEL),
+        !frame.contains(tool_card::REQUIRES_APPROVAL),
         "a running turn does not ask: {frame}"
     );
     assert!(frame.contains(tool_card::RUNNING_LABEL), "{frame}");
@@ -3660,7 +3727,7 @@ fn a_switch_back_to_a_running_session_does_not_turn_its_call_into_a_question() {
 
     let frame = screen(&app, 80, 24);
     assert!(
-        !frame.contains(tool_card::WAITING_LABEL),
+        !frame.contains(tool_card::REQUIRES_APPROVAL),
         "a running turn does not ask after a switch: {frame}"
     );
     assert!(frame.contains(tool_card::RUNNING_LABEL), "{frame}");
@@ -3671,7 +3738,7 @@ fn a_switch_back_to_a_running_session_does_not_turn_its_call_into_a_question() {
 fn the_same_call_becomes_a_waiting_card_when_the_turn_pauses() {
     let (app, session, id) = paused(80, 24);
     let frame = screen(&app, 80, 24);
-    assert!(frame.contains(tool_card::WAITING_LABEL), "{frame}");
+    assert!(frame.contains(tool_card::REQUIRES_APPROVAL), "{frame}");
     assert!(
         app.transcript().rows().iter().any(|row| row.attention),
         "the paused card wears the attention rail"
@@ -4135,7 +4202,7 @@ fn a_user_band_is_a_surface_and_a_reply_is_prose_on_the_canvas() {
 }
 
 #[test]
-fn a_waiting_card_asks_in_cyan_not_the_turns_mode() {
+fn a_waiting_card_asks_in_blue_not_the_turns_mode() {
     let mut user = Message::user("run it");
     user.mode = Some("plan".to_owned());
     let mut assistant = Message::assistant_with_tool_calls(
@@ -4146,13 +4213,13 @@ fn a_waiting_card_asks_in_cyan_not_the_turns_mode() {
     let app = with_messages(70, 24, vec![user, assistant]);
 
     let screen = rows(&app, 70, 24);
-    let card_y = y_of(&screen, "waiting for approval");
-    let ink = foreground(&app, 70, 24, crate::tui::view::GUTTER_LEFT, card_y);
-    assert_eq!(
-        ink,
-        crate::tui::theme::ATTENTION,
-        "the waiting card is cyan"
-    );
+    let card_y = y_of(&screen, tool_card::REQUIRES_APPROVAL);
+    let row = &screen[card_y as usize];
+    let at = row.find(tool_card::REQUIRES_APPROVAL).expect("the phrase") as u16;
+    let ink = foreground(&app, 70, 24, at, card_y);
+    assert_eq!(ink, crate::tui::theme::ACCENT, "the waiting card is blue");
+    // The turn is plan-mode, and the card is not: the question has to be its own
+    // colour or it is the least visible thing in a plan-mode turn.
     assert_ne!(ink, crate::tui::theme::MODE_PLAN);
 }
 

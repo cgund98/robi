@@ -477,6 +477,19 @@
   overflow-wrap: anywhere;
 }
 
+/* A tool's reason for asking, between the card head and the command. */
+.approvalReason {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .approvalText {
   display: flex;
   flex: 1 1 auto;

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use robi_core::error::ToolError;
 use robi_core::ids::{SessionId, WorkspaceId};
 
+use crate::agent::sandbox::project_files;
 use crate::agent::workspace::{resolve_path, user_home, PathFilter, ResolvedPath};
 use crate::domain::chat_session::service::ChatSessionService;
 use crate::domain::events::EventBus;
@@ -78,6 +79,88 @@ impl ToolContext {
         rules
             .allow_write
             .extend(super::grant::allows_from_setting(&self.root, &home, &write));
+        // The workspace's `[files]` table. `hide` applies once project files are
+        // on; the allow lists also need the user's approval of this exact list.
+        let files = self.workspace_files().await;
+        if let Some(error) = &files.error {
+            tracing::warn!(%error, "ignoring the workspace [files] table");
+        }
+        if let Some(resolved) = &files.resolved {
+            for entry in &resolved.hide {
+                rules.deny_read.push(entry.pattern());
+                rules.deny_write.push(entry.pattern());
+            }
+            if files.granted {
+                rules
+                    .allow_read
+                    .extend(resolved.allow_read.iter().map(|entry| entry.pattern()));
+                rules
+                    .allow_write
+                    .extend(resolved.allow_write.iter().map(|entry| entry.pattern()));
+            }
+        }
+    }
+
+    /// The workspace's `[files]` table and whether its allow lists are approved.
+    ///
+    /// Empty unless `sandbox_project_files` is on. Reads the file on every call,
+    /// so an edit applies to the next command.
+    pub async fn workspace_files(&self) -> WorkspaceFiles {
+        use crate::domain::settings::keys;
+        if self.setting_value(keys::SANDBOX_PROJECT_FILES).await != keys::PROJECT_FILES_ON {
+            return WorkspaceFiles::default();
+        }
+        let root = self.root.clone();
+        let loaded = crate::agent::blocking::call(move || {
+            let canonical = project_files::canonical_root(&root);
+            project_files::load(&root).map(|resolved| (canonical, resolved))
+        })
+        .await;
+        let (canonical, resolved) = match loaded {
+            Ok(Ok((canonical, Some(resolved)))) => (canonical, resolved),
+            Ok(Ok((_, None))) => return WorkspaceFiles::default(),
+            Ok(Err(error)) => {
+                return WorkspaceFiles {
+                    error: Some(error.to_string()),
+                    ..WorkspaceFiles::default()
+                }
+            }
+            Err(error) => {
+                return WorkspaceFiles {
+                    error: Some(error),
+                    ..WorkspaceFiles::default()
+                }
+            }
+        };
+        let digest = resolved.digest(&canonical);
+        let granted = !resolved.opens_files()
+            || project_files::granted(
+                &self.setting_value(keys::SANDBOX_FILE_GRANTS).await,
+                &digest,
+            );
+        WorkspaceFiles {
+            resolved: Some(resolved),
+            digest,
+            granted,
+            error: None,
+        }
+    }
+
+    /// Records the user's approval of one `[files]` allow list.
+    pub async fn grant_workspace_files(&self, digest: &str) -> Result<(), ToolError> {
+        use crate::domain::settings::keys;
+        let Some(settings) = &self.settings else {
+            return Ok(());
+        };
+        let stored = setting_text(settings, keys::SANDBOX_FILE_GRANTS).await;
+        settings
+            .set(
+                keys::SANDBOX_FILE_GRANTS,
+                project_files::with_grant(&stored, digest),
+                false,
+            )
+            .await
+            .map_err(|err| ToolError::Failed(format!("could not record the approval: {err}")))
     }
 
     /// Skills for this workspace, including home and the bundled creator.
@@ -108,6 +191,30 @@ impl ToolContext {
             return String::new();
         };
         setting_text(settings, key).await
+    }
+}
+
+/// A workspace's `[files]` table as one tool call sees it.
+#[derive(Debug, Default, Clone)]
+pub struct WorkspaceFiles {
+    /// The validated table. `None` when project files are off, the file is
+    /// absent, or it did not validate.
+    pub resolved: Option<project_files::Resolved>,
+    /// What an approval records for this list.
+    pub digest: String,
+    /// Whether the allow lists apply. True when there are none to approve.
+    pub granted: bool,
+    /// Why the table did not validate. A sandboxed `shell` call refuses on it.
+    pub error: Option<String>,
+}
+
+impl WorkspaceFiles {
+    /// The approval card text, when the allow lists wait on the user.
+    pub fn pending_reason(&self) -> Option<String> {
+        match &self.resolved {
+            Some(resolved) if !self.granted => Some(resolved.approval_reason()),
+            _ => None,
+        }
     }
 }
 

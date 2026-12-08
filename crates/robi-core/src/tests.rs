@@ -1715,3 +1715,74 @@ async fn a_result_missing_behind_a_user_message_is_inserted_next_to_its_call() {
         .count();
     assert_eq!(results, 1);
 }
+
+/// A tool that asks with a reason and records the reason its run carried.
+struct ReasonTool {
+    seen: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+#[async_trait]
+impl Tool for ReasonTool {
+    fn name(&self) -> &str {
+        "open"
+    }
+
+    fn description(&self) -> &str {
+        "asks with a reason"
+    }
+
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+
+    async fn requires_approval(&self, _args: &serde_json::Value) -> crate::tool::ApprovalDecision {
+        crate::tool::ApprovalDecision::NeedsApproval
+    }
+
+    async fn approval_reason(&self, _args: &serde_json::Value) -> Option<String> {
+        Some("opens .env.local".to_owned())
+    }
+
+    async fn execute(
+        &self,
+        _args: serde_json::Value,
+        run: ToolRun,
+    ) -> Result<serde_json::Value, ToolError> {
+        self.seen
+            .lock()
+            .expect("seen")
+            .push(run.approval_reason.clone());
+        Ok(serde_json::json!({"ok": true}))
+    }
+}
+
+#[tokio::test]
+async fn an_approval_reason_is_stored_on_the_call_and_reaches_the_run() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(ReasonTool {
+        seen: Arc::clone(&seen),
+    })];
+    let model = asking_then(&["open"], "done");
+    let h = harness(model, tools, LoopConfig::default());
+
+    assert_eq!(
+        h.agent.user_input(h.session, "go", no_cancel()).await,
+        TurnOutcome::Paused
+    );
+    // Written before the card is drawn, so the UI reads it from the store.
+    assert_eq!(
+        h.calls()[0].approval_reason.as_deref(),
+        Some("opens .env.local")
+    );
+
+    let call_id = h.last_call_ids()[0];
+    h.agent.approve(h.session, call_id).await.unwrap();
+    assert_eq!(
+        h.agent.resume(h.session, no_cancel()).await,
+        TurnOutcome::Complete
+    );
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![Some("opens .env.local".to_owned())]
+    );
+}

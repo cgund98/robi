@@ -91,6 +91,7 @@ struct RunItem {
     call_id: ToolCallId,
     tool: Arc<dyn Tool>,
     args: serde_json::Value,
+    approval_reason: Option<String>,
 }
 
 /// Writes a child snapshot onto one parent call and tells the UI.
@@ -594,6 +595,7 @@ impl Agent {
         let mut plans = Vec::with_capacity(assistant.tool_calls.len());
         let mut waiting = Vec::new();
         let mut cleared = Vec::new();
+        let mut reasons_changed = false;
 
         for call in &mut assistant.tool_calls {
             // Already resolved. Checked first, so a second settle over the same
@@ -624,6 +626,11 @@ impl Agent {
             };
 
             if self.tools.awaits_user_decision(call).await {
+                let reason = tool.approval_reason(&call.args).await;
+                if reason != call.approval_reason {
+                    call.approval_reason = reason;
+                    reasons_changed = true;
+                }
                 waiting.push(call.id);
             } else if call.is_pending_approval() {
                 // Recorded so a sibling that does need a decision does not leave
@@ -642,7 +649,8 @@ impl Agent {
         if !waiting.is_empty() {
             // Nothing in this turn has run. The calls that need a person stay
             // pending. The others are already marked approved on `assistant`.
-            if !cleared.is_empty() {
+            // A reason the card shows is written before the card is drawn.
+            if !cleared.is_empty() || reasons_changed {
                 let message_id = assistant.id;
                 self.store.update(*session, assistant.clone()).await?;
                 self.emit(Event::MessageUpdated {
@@ -679,6 +687,7 @@ impl Agent {
                     call_id: assistant.tool_calls[position].id,
                     tool: tool.clone(),
                     args: args.clone(),
+                    approval_reason: assistant.tool_calls[position].approval_reason.clone(),
                 }),
                 _ => None,
             })
@@ -829,6 +838,7 @@ impl Agent {
             };
             let tool = item.tool;
             let args = item.args;
+            let approval_reason = item.approval_reason;
             let cancel = cancel.clone();
             let report = Arc::new(CallReporter {
                 session: *session,
@@ -844,7 +854,11 @@ impl Agent {
             // call instead of taking the process with it.
             tokio::spawn(async move {
                 let _permit = permit;
-                let run = ToolRun { cancel, report };
+                let run = ToolRun {
+                    cancel,
+                    approval_reason,
+                    report,
+                };
                 let _ = tx.send(tool.execute(args, run).await);
             });
 

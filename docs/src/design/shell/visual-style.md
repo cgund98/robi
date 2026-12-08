@@ -142,7 +142,7 @@ Do not sprinkle raw hex in components.
 | `--warn` | `#e8c547` | Yellow text for the review **Reject with reason** menu item and its **Reject and send** button |
 | `--mode-ask` | `#6fbf7a` | Ask mode in the composer |
 | `--mode-plan` | `#e39a3c` | Plan mode, and the plan Build and View Plan buttons |
-| `--attention` | `#4ec9d6` | A tool call waiting on a decision: the `waiting for approval` row of its card. Cyan rather than a mode's ink, because the composer's mode word is a mode's colour, so "this needs you" has to be its own value or the question is the least visible thing in the frame |
+| `--attention` | `#4ec9d6` | A session that is waiting on a decision, in the session list. The card itself says `requires approval` in `--accent` blue: the terminal's one call to action, and readable before anything else on the card |
 | `--diff-add` | `#5db27b` | `+N` line counts in edit summaries |
 | `--diff-del` | `#c46b6b` | `-N` line counts in edit summaries |
 | `--find-hit` | `#6b5416` | Find-in-document match background |

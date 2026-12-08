@@ -251,6 +251,12 @@ pub trait Tool: Send + Sync {
     /// Side-effect free. The loop calls this before executing anything.
     async fn requires_approval(&self, args: &serde_json::Value) -> Decision;
 
+    /// What the card should say beyond the arguments. Asked only for a call
+    /// that waits on a person. Side-effect free. `None` by default.
+    async fn approval_reason(&self, args: &serde_json::Value) -> Option<String> {
+        None
+    }
+
     /// Safe to call from several tasks at once when `concurrency()` returns
     /// `Concurrent`. See "Concurrency".
     async fn execute(
@@ -262,6 +268,8 @@ pub trait Tool: Send + Sync {
 
 pub struct ToolRun {
     pub cancel: CancellationToken,
+    /// The reason the card showed, for a call that waited. `None` otherwise.
+    pub approval_reason: Option<String>,
     pub report: Arc<dyn ToolReporter>,
 }
 
@@ -273,6 +281,15 @@ pub enum Concurrency { Concurrent, Exclusive }
 The signature of `requires_approval` is the load-bearing part: it takes only this
 call's arguments, returns without doing anything, and cannot fail. That is what
 lets the loop decide an entire turn before executing any of it.
+
+`approval_reason` is for a tool whose approval widens access beyond what its
+arguments show. The loop asks for it when a call starts waiting, stores it on
+`ToolCall.approval_reason` before it emits `AwaitingApproval`, so the card reads
+it from the transcript, and hands the stored text back on `ToolRun` when the
+approved call runs. A tool compares that text with the reason it would give
+now, so an approval of one thing cannot run another. The `shell` tool uses it
+for a workspace's `[files]` table; see
+[container-sandbox.md](../tools/container-sandbox.md#opening-protected-files).
 
 `ToolRun.report` is how a tool publishes UI state before it returns. The loop's
 reporter writes a `SubagentSnapshot` onto that call and emits `ToolCallUpdated`.

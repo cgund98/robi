@@ -399,6 +399,7 @@ mod tests {
     fn run_with(report: Arc<dyn ToolReporter>) -> ToolRun {
         ToolRun {
             cancel: CancellationToken::new(),
+            approval_reason: None,
             report,
         }
     }

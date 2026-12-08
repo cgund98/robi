@@ -663,6 +663,10 @@ pub struct ChatToolCall {
     /// Set when compression stored the capped streams for this call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub original_id: Option<String>,
+    /// What the approval card says beyond the arguments. Set while the call
+    /// waits on a person, and kept after the decision.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_reason: Option<String>,
 }
 
 /// One child tool call shown inside a delegate card.
@@ -756,6 +760,7 @@ impl From<ToolCall> for ChatToolCall {
             result: call.result,
             error: call.error,
             original_id: call.original_id,
+            approval_reason: call.approval_reason,
             subagent: call.subagent.map(|snapshot| ChatSubagent {
                 mode: match snapshot.mode {
                     SubagentMode::Explore => "explore",

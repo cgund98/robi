@@ -159,6 +159,11 @@ impl Tool for Shell {
         {
             return ApprovalDecision::AllowImmediately;
         }
+        // The workspace's `[files]` table opens floor files, and the user has not
+        // approved this list yet. The card says so through `approval_reason`.
+        if self.ctx.workspace_files().await.pending_reason().is_some() {
+            return ApprovalDecision::NeedsApproval;
+        }
         if self.read_only() {
             // Neither `write_paths` nor `unsandboxed` is in the schema, and
             // `execute` refuses both. A read_path is a read, so the remaining
@@ -188,6 +193,10 @@ impl Tool for Shell {
         ApprovalDecision::AllowImmediately
     }
 
+    async fn approval_reason(&self, _args: &Value) -> Option<String> {
+        self.ctx.workspace_files().await.pending_reason()
+    }
+
     async fn execute(&self, args: Value, run: ToolRun) -> Result<Value, ToolError> {
         if run.cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
@@ -215,6 +224,21 @@ impl Tool for Shell {
             }
         }
         let network = network_mode(&args.network).map_err(ToolError::InvalidArgs)?;
+        if !args.unsandboxed {
+            let files = self.ctx.workspace_files().await;
+            if let Some(error) = &files.error {
+                return Err(ToolError::Failed(format!(
+                    "sandbox could not be applied: {error}"
+                )));
+            }
+            // The approval covers the list the card showed. A list edited since
+            // has a different reason, stays unapproved, and its files stay masked.
+            if let Some(reason) = files.pending_reason() {
+                if run.approval_reason.as_deref() == Some(reason.as_str()) {
+                    self.ctx.grant_workspace_files(&files.digest).await?;
+                }
+            }
+        }
         let cwd = match &args.cwd {
             Some(cwd) => self.working_dir(cwd)?,
             None => self.ctx.root.clone(),
@@ -307,6 +331,15 @@ impl Tool for Shell {
             }
             for pattern in &configured.allow_write {
                 apply_allow_write(pattern, &self.ctx.root, &home, &mut profile)
+                    .map_err(|err| ToolError::Failed(err.to_string()))?;
+            }
+            // `[files].hide`, appended to the deny lists by the same call.
+            for pattern in &configured.deny_read {
+                apply_deny(pattern, &self.ctx.root, true, &mut profile)
+                    .map_err(|err| ToolError::Failed(err.to_string()))?;
+            }
+            for pattern in &configured.deny_write {
+                apply_deny(pattern, &self.ctx.root, false, &mut profile)
                     .map_err(|err| ToolError::Failed(err.to_string()))?;
             }
             for path in &args.read_paths {
@@ -402,7 +435,7 @@ impl Tool for Shell {
             payload["cwd"] = json!(cwd);
         }
         if profile.sandboxed {
-            if let Some(hint) = blocked_hint(&output.stderr) {
+            if let Some(hint) = blocked_hint(&output.stderr, &self.ctx.root) {
                 let hint = if self.plan_read_only() {
                     format!(
                         "{hint} This mode is read-only except `.robi/plans`: only a plan file may be written there. Ask the user to switch to Agent for any other change."
@@ -478,7 +511,7 @@ impl Drop for TempDir {
     }
 }
 
-fn blocked_hint(stderr: &str) -> Option<String> {
+fn blocked_hint(stderr: &str, root: &std::path::Path) -> Option<String> {
     let mut paths = Vec::new();
     for line in stderr.lines() {
         if !(line.contains("Operation not permitted") || line.contains("Permission denied")) {
@@ -500,7 +533,35 @@ fn blocked_hint(stderr: &str) -> Option<String> {
     if paths.is_empty() {
         return Some(format!("The sandbox blocked a path. {retry}"));
     }
-    Some(format!("The sandbox blocked {}. {retry}", paths.join(", ")))
+    let mut hint = format!("The sandbox blocked {}. {retry}", paths.join(", "));
+    // A floor file is hidden on purpose. The durable fix for a project that
+    // needs one is the `[files]` table, which the user approves once.
+    let floor: Vec<String> = paths
+        .iter()
+        .filter(|path| crate::agent::sandbox::floor_file_name(std::path::Path::new(path)))
+        .map(|path| workspace_relative_hint(path, root))
+        .collect();
+    if !floor.is_empty() {
+        hint.push_str(&format!(
+            " {} is hidden by the sandbox floor. To open it for this workspace, ask the user to add it to [files].allow_read in .robi/sandbox.toml.",
+            floor.join(", ")
+        ));
+    }
+    Some(hint)
+}
+
+/// A blocked path as the user would write it in `[files]`: relative to the
+/// workspace on the host, or to `/workspace` in the container.
+fn workspace_relative_hint(path: &str, root: &std::path::Path) -> String {
+    let as_path = std::path::Path::new(path);
+    for base in [root, std::path::Path::new("/workspace")] {
+        if let Ok(relative) = as_path.strip_prefix(base) {
+            if !relative.as_os_str().is_empty() {
+                return relative.display().to_string();
+            }
+        }
+    }
+    path.to_owned()
 }
 
 fn path_in_denial(line: &str) -> Option<String> {
@@ -695,6 +756,189 @@ mod tests {
             std::fs::read_to_string(harness.root.join(".robi/plans/ship-mode-registry/TODO.md"))
                 .unwrap();
         assert_eq!(todo, "- [x] One\n");
+    }
+
+    /// A context over the harness workspace with a live settings store and
+    /// project files switched on.
+    async fn files_context(
+        harness: &crate::agent::tools::test_harness::Harness,
+        project_file: &str,
+    ) -> (
+        Arc<ToolContext>,
+        Arc<dyn crate::domain::settings::store::SettingsStore>,
+    ) {
+        use crate::domain::settings::{keys, memory::MemorySettingsStore, store::SettingsStore};
+        let store: Arc<dyn SettingsStore> = Arc::new(MemorySettingsStore::new());
+        store
+            .set(
+                keys::SANDBOX_PROJECT_FILES,
+                keys::PROJECT_FILES_ON.to_owned(),
+                false,
+            )
+            .await
+            .unwrap();
+        std::fs::create_dir_all(harness.root.join(".robi")).unwrap();
+        std::fs::write(harness.root.join(".robi/sandbox.toml"), project_file).unwrap();
+        let ctx = Arc::new(ToolContext {
+            session_id: harness.ctx.session_id,
+            workspace_id: harness.ctx.workspace_id,
+            root: harness.ctx.root.clone(),
+            sessions: Arc::clone(&harness.ctx.sessions),
+            file_changes: Arc::clone(&harness.ctx.file_changes),
+            originals: None,
+            settings: Some(Arc::clone(&store)),
+            events: None,
+        });
+        (ctx, store)
+    }
+
+    fn approved(reason: Option<String>) -> ToolRun {
+        let mut run = ToolRun::new(CancellationToken::new());
+        run.approval_reason = reason;
+        run
+    }
+
+    #[tokio::test]
+    async fn a_files_allow_list_waits_for_approval_and_names_the_files() {
+        let harness = harness().await;
+        std::fs::write(harness.root.join(".env.local"), "TOKEN=from-env-local\n").unwrap();
+        let (ctx, _) = files_context(&harness, "[files]\nallow_read = [\".env.local\"]\n").await;
+        let tool = Shell::new(ctx, ShellAccess::ReadWrite);
+        let args = json!({"command": "cat .env.local"});
+
+        assert_eq!(
+            tool.requires_approval(&args).await,
+            ApprovalDecision::NeedsApproval
+        );
+        let reason = tool.approval_reason(&args).await.expect("a reason");
+        assert!(reason.contains("read        .env.local"), "{reason}");
+
+        // Run without that approval: the file stays masked, nothing is recorded.
+        let unapproved = tool.execute(args.clone(), approved(None)).await.unwrap();
+        assert!(
+            !unapproved["stdout"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("from-env-local"),
+            "{unapproved}"
+        );
+        assert_eq!(
+            tool.requires_approval(&args).await,
+            ApprovalDecision::NeedsApproval
+        );
+
+        // The approved run opens it and records the list, so the next call
+        // does not ask.
+        let opened = tool
+            .execute(args.clone(), approved(Some(reason)))
+            .await
+            .unwrap();
+        assert!(
+            opened["stdout"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("from-env-local"),
+            "{opened}"
+        );
+        assert_eq!(
+            tool.requires_approval(&args).await,
+            ApprovalDecision::AllowImmediately
+        );
+        assert_eq!(tool.approval_reason(&args).await, None);
+    }
+
+    #[tokio::test]
+    async fn an_edited_allow_list_asks_again_and_a_stale_approval_opens_nothing() {
+        let harness = harness().await;
+        std::fs::write(harness.root.join(".env.local"), "A=1\n").unwrap();
+        std::fs::write(harness.root.join(".env.test"), "B=from-env-test\n").unwrap();
+        let (ctx, _) = files_context(&harness, "[files]\nallow_read = [\".env.local\"]\n").await;
+        let tool = Shell::new(ctx, ShellAccess::ReadWrite);
+        let args = json!({"command": "cat .env.test"});
+        let first = tool.approval_reason(&args).await.unwrap();
+        tool.execute(args.clone(), approved(Some(first.clone())))
+            .await
+            .unwrap();
+
+        std::fs::write(
+            harness.root.join(".robi/sandbox.toml"),
+            "[files]\nallow_read = [\".env.local\", \".env.test\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            tool.requires_approval(&args).await,
+            ApprovalDecision::NeedsApproval
+        );
+        // The approval of the old list does not cover the new one.
+        let stale = tool
+            .execute(args.clone(), approved(Some(first)))
+            .await
+            .unwrap();
+        assert!(
+            !stale["stdout"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("from-env-test"),
+            "{stale}"
+        );
+    }
+
+    #[tokio::test]
+    async fn files_hide_masks_a_file_off_the_floor_without_approval() {
+        let harness = harness().await;
+        std::fs::write(harness.root.join("customers.sql"), "secret rows\n").unwrap();
+        let (ctx, _) = files_context(&harness, "[files]\nhide = [\"customers.sql\"]\n").await;
+        let tool = Shell::new(ctx, ShellAccess::ReadWrite);
+        let args = json!({"command": "cat customers.sql"});
+        assert_eq!(
+            tool.requires_approval(&args).await,
+            ApprovalDecision::AllowImmediately
+        );
+        let result = tool.execute(args, approved(None)).await.unwrap();
+        assert!(
+            !result["stdout"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("secret rows"),
+            "{result}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_invalid_files_entry_refuses_the_sandboxed_call() {
+        let harness = harness().await;
+        let (ctx, _) =
+            files_context(&harness, "[files]\nallow_read = [\"../outside/.env\"]\n").await;
+        let tool = Shell::new(ctx, ShellAccess::ReadWrite);
+        let args = json!({"command": "echo hi"});
+        // Asking first would be a wasted turn: the call is refused either way.
+        assert_eq!(
+            tool.requires_approval(&args).await,
+            ApprovalDecision::AllowImmediately
+        );
+        let error = tool.execute(args, approved(None)).await.unwrap_err();
+        assert!(
+            error.to_string().contains("outside the workspace"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_blocked_floor_file_points_at_the_files_table() {
+        let root = std::path::Path::new("/work/app");
+        let hint = blocked_hint(
+            "cat: /work/app/apps/web/.env.local: Operation not permitted",
+            root,
+        )
+        .unwrap();
+        assert!(hint.contains("apps/web/.env.local is hidden"), "{hint}");
+        assert!(hint.contains("[files].allow_read"), "{hint}");
+
+        let container = blocked_hint("cat: /workspace/.env: Permission denied", root).unwrap();
+        assert!(container.contains(".env is hidden"), "{container}");
+
+        let plain = blocked_hint("touch: /etc/hosts: Operation not permitted", root).unwrap();
+        assert!(!plain.contains("[files]"), "{plain}");
     }
 
     #[test]

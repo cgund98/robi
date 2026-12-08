@@ -215,6 +215,10 @@ impl Tool for LoggingTool {
         self.inner.requires_approval(args).await
     }
 
+    async fn approval_reason(&self, args: &Value) -> Option<String> {
+        self.inner.approval_reason(args).await
+    }
+
     async fn execute(&self, args: Value, run: ToolRun) -> Result<Value, ToolError> {
         let tool = self.inner.name();
         tracing::info!(tool, "tool started");

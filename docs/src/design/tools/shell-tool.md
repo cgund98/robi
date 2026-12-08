@@ -169,6 +169,13 @@ folded. The path is canonical after symlink resolution.
 
 `.gitignore` says what git tracks. It is not copied into the floor.
 
+A workspace can open named floor files, or hide more, with the `[files]` table
+in `.robi/sandbox.toml`, under every mechanism. Opening needs
+`sandbox_project_files` and the user's approval of that exact list; see
+[Opening protected files](container-sandbox.md#opening-protected-files).
+When a denial names a floor file, the tool result's `hint` points at that
+table.
+
 ### Network
 
 `deny` is the default, including DNS. `network: "unrestricted"` keeps the

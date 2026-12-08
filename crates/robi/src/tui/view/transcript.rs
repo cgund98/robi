@@ -194,47 +194,45 @@ const CARET_CHAR: &str = "\u{258d}";
 /// Cells reserved for the animation, so the dots never move as they are added.
 const DOT_CELLS: usize = 3;
 
-/// The label row of a card that is waiting, with `dots` of animation after it.
+/// A waiting card's heading, with `dots` of animation after the phrase and the
+/// phrase itself in the accent tone.
 ///
-/// The dots go inside the row's own padding, so the band is exactly as wide as it
-/// was: `band_line` fills to `width` from the text it is given, and the phrase got
-/// longer by the number of dots the fill got shorter by. That is what keeps the
-/// scroll offset and the wrap unchanged while the marker moves.
+/// The heading is where the card says it needs a decision — `# shell · requires
+/// approval` — because it is the first line of the card and the one a reader's eye
+/// lands on first. The dots go in a fixed three-cell field so the first dot is
+/// always in the same column: adding one never moves the ones already there, and
+/// `band_line` pads the row back to the frame's width, so the scroll offset and the
+/// wrap never move while the marker does.
+///
+/// `None` for every other row: a card that is merely next in line, a card that has
+/// run, and prose.
 fn waiting_row(row: &Row, dots: usize) -> Option<Row> {
-    if !row.attention || !row.text.contains(tool_card::WAITING_LABEL) {
+    if !row.attention || row.kind != RowKind::ToolHeading {
         return None;
     }
-    // A row with spans is one of the card's marked lines; the label never is, and
-    // rewriting its text would shift those byte ranges.
-    if !row.spans.is_empty() {
-        return None;
-    }
-    // Rebuilt from the label, not edited in place. `row.text` is already banded and
-    // padded to the frame's width, so appending a dot would make the row `width + 1`
-    // cells long: `band_line`'s fill saturates at zero and the band loses its right
-    // edge instead of the padding giving up a cell. Building the content and letting
-    // `band_line` pad it keeps the row exactly `width` cells wide whatever `dots` is.
-    //
-    // The dots sit in a fixed three-cell field for the same reason they are even:
-    // the first dot is always in the same column, so adding one never moves the
-    // others.
+    let at = row.text.find(tool_card::REQUIRES_APPROVAL)?;
     let mut animated = row.clone();
     animated.text = format!(
         "{}{}{:<width$}",
-        " ".repeat(INDENT),
-        tool_card::WAITING_LABEL,
+        &row.text[..at],
+        tool_card::REQUIRES_APPROVAL,
         ".".repeat(dots.min(DOT_CELLS)),
         width = DOT_CELLS
     );
+    // The phrase keeps a tone of its own; the rest of the heading stays muted.
+    animated.spans = vec![(
+        at..at + tool_card::REQUIRES_APPROVAL.len(),
+        theme::requires_approval(),
+    )];
     Some(animated)
 }
 
 fn plain_line(row: &Row, width: u16, paint: Paint) -> Line<'static> {
     let selected = paint.selection.is_some() && row.block == paint.selection;
-    // The waiting label is the one row that carries a tone of its own, because it
-    // is the row that asks for an answer.
+    // A waiting card's heading carries a tone of its own, because the phrase in it
+    // is the one thing in the frame that is waiting on the reader.
     if let Some(animated) = waiting_row(row, paint.dots) {
-        return band_line(&animated, width, theme::attention_band());
+        return band_line(&animated, width, theme::tool_card_heading());
     }
     if selected && row.kind == RowKind::ToolHeading {
         // `# heading` becomes `\u{25b8} heading`. Two cells for two cells, so the
@@ -265,6 +263,11 @@ fn plain_line(row: &Row, width: u16, paint: Paint) -> Line<'static> {
         RowKind::TurnFooter => Line::from(Span::styled(
             format!("{}{}", " ".repeat(INDENT), row.text),
             theme::muted(),
+        )),
+        // A failed turn's reason, at the same column as the turn it ended.
+        RowKind::TurnError => Line::from(Span::styled(
+            format!("{}{}", " ".repeat(INDENT), row.text),
+            theme::error(),
         )),
         RowKind::Divider => Line::from(Span::styled(
             format!("\u{2014} {} \u{2014}", row.text),
@@ -405,12 +408,12 @@ mod waiting_tests {
 
     use super::*;
 
-    /// The pending card's label row, as drawn.
+    /// The pending card's heading, which is the row that carries the phrase.
     fn label(app: &App) -> String {
         let frame = testing::rows(app, 80, 24);
         frame
             .into_iter()
-            .find(|row| row.contains(tool_card::WAITING_LABEL))
+            .find(|row| row.contains(tool_card::REQUIRES_APPROVAL))
             .unwrap_or_default()
     }
 
@@ -484,7 +487,7 @@ mod waiting_tests {
         let row_y = |app: &App| -> u16 {
             testing::rows(app, 80, 24)
                 .iter()
-                .position(|row| row.contains(tool_card::WAITING_LABEL))
+                .position(|row| row.contains(tool_card::REQUIRES_APPROVAL))
                 .expect("the label row") as u16
         };
         let rows_before = app.transcript().rows().len();
@@ -560,10 +563,16 @@ mod waiting_tests {
                 app.update(Msg::Tick);
             }
         }
-        // One cell of indent, then the label. The dot field is three cells wide,
-        // so it reads the same however many dots are lit.
-        let label =
-            |dots: &str| format!("{}{}{dots}", " ".repeat(INDENT), tool_card::WAITING_LABEL);
+        // The heading's own prefix — the indent, `#`, and the tool's name — then
+        // the phrase. The dot field is three cells wide, so it reads the same
+        // however many dots are lit.
+        let label = |dots: &str| {
+            format!(
+                "{}# shell \u{b7} {}{dots}",
+                " ".repeat(INDENT),
+                tool_card::REQUIRES_APPROVAL
+            )
+        };
         assert_eq!(
             drawn,
             vec![label("."), label(".."), label("...")],
@@ -586,7 +595,7 @@ mod waiting_tests {
         assert!(
             testing::rows(&app, 80, 24)
                 .iter()
-                .all(|row| !row.contains(tool_card::WAITING_LABEL)),
+                .all(|row| !row.contains(tool_card::REQUIRES_APPROVAL)),
             "{:?}",
             testing::rows(&app, 80, 24)
         );

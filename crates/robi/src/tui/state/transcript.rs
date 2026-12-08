@@ -49,6 +49,9 @@ pub enum RowKind {
     Rule,
     /// The gray `Worked for 2m 5s` line under a closed turn.
     TurnFooter,
+    /// Why the last turn failed, such as a provider's `400`: `! <message>` in the
+    /// danger tone, under the turn it ended.
+    TurnError,
     /// A blank line between turns.
     Spacer,
 }
@@ -374,6 +377,12 @@ pub struct Transcript {
     /// The turn footer depends on it, so a phase change that does not flip it
     /// — Thinking to Responding — must not rebuild the rows.
     open_turn: bool,
+    /// Why the last turn ended `Failed`, drawn as the transcript's last rows.
+    ///
+    /// The store has no row for a failure: the provider refused before anything
+    /// was written. So it is held here until the next turn starts or the reader
+    /// leaves the session, and a reload of the same session keeps it.
+    turn_error: Option<String>,
 }
 
 impl Transcript {
@@ -455,10 +464,25 @@ impl Transcript {
         self.rebuild();
     }
 
+    /// Why the last turn failed, while it is still the last turn.
+    pub fn turn_error(&self) -> Option<&str> {
+        self.turn_error.as_deref()
+    }
+
+    /// Show, or with `None` drop, the failure row under the last turn.
+    pub fn set_turn_error(&mut self, error: Option<String>) {
+        if self.turn_error == error {
+            return;
+        }
+        self.turn_error = error;
+        self.rebuild();
+    }
+
     /// Drop the messages, for a session switch.
     pub fn clear(&mut self) {
         self.messages.clear();
         self.rows.clear();
+        self.turn_error = None;
         self.offset = 0;
         self.pinned = true;
         self.phase = Phase::Idle;
@@ -499,6 +523,10 @@ impl Transcript {
     fn rebuild(&mut self) {
         self.open_turn = self.last_turn_open();
         self.rows = build_rows_with_turns(&self.messages, self.width, &self.render, self.phase);
+        if let Some(error) = &self.turn_error {
+            self.rows
+                .extend(turn_error_rows(error, usize::from(self.width)));
+        }
         // A block that vanished cannot stay selected.
         if let Some(selected) = self.selection {
             if !self.rows.iter().any(|row| row.block == Some(selected)) {
@@ -853,6 +881,20 @@ fn with_turn_footers(rows: Vec<Row>, messages: &[Message], open_last: bool) -> V
     out
 }
 
+/// The failure under the last turn: a blank row, then `! <message>` wrapped to the
+/// frame. Every line of the message is kept: a provider's reason is the one
+/// thing that says what to change, and a cut would drop the end of it.
+fn turn_error_rows(error: &str, width: usize) -> Vec<Row> {
+    let text = format!("! {}", error.trim());
+    let mut rows = vec![Row::spacer()];
+    rows.extend(
+        wrap_text(&text, inner_width(width.max(8)))
+            .into_iter()
+            .map(|line| Row::new(RowKind::TurnError, line)),
+    );
+    rows
+}
+
 /// One turn: the messages from a user message to the row before the next one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Turn {
@@ -1070,8 +1112,16 @@ fn tool_card_rows(
             .attention(attention),
     );
 
-    // The heading: `# what ran`. Muted, so it reads as a label.
-    for line in wrap_text(&fitted(&card.heading_line(), limit), inner) {
+    // The heading: `# what ran`. Muted, so it reads as a label — except for the
+    // words that ask for a decision, which the view tints, because they are the one
+    // thing on the card a person has to act on.
+    let heading = match limit {
+        // Collapsed, the heading is one row, and a cut takes the label's end
+        // rather than the question: `requires approval` is the part to act on.
+        Some(_) => vec![fit_heading(&card.heading_line(), inner)],
+        None => wrap_text(&card.heading_line(), inner),
+    };
+    for line in heading {
         rows.push(
             Row::new(RowKind::ToolHeading, band_line(&line, inner))
                 .in_block(block)
@@ -1191,6 +1241,26 @@ fn body_lines(
 }
 
 /// `text`, cut to the card's limit when it has one.
+/// `heading` cut to `limit` cells, keeping a `· requires approval` tail whole.
+///
+/// Without a tail, or with too little room for one, it is cut from the end
+/// like any other card line.
+fn fit_heading(heading: &str, limit: usize) -> String {
+    if display_width(heading) <= limit {
+        return heading.to_owned();
+    }
+    let marker = format!(" \u{b7} {}", tool_card::REQUIRES_APPROVAL);
+    if let Some(at) = heading.rfind(&marker) {
+        let tail = &heading[at..];
+        let room = limit.saturating_sub(display_width(tail));
+        // `# ` and at least a few cells of label, or the label is noise.
+        if room >= 6 {
+            return format!("{}{tail}", truncate_line(&heading[..at], room));
+        }
+    }
+    truncate_line(heading, limit)
+}
+
 fn fitted(text: &str, limit: Option<usize>) -> String {
     match limit {
         Some(limit) => truncate_line(text, limit),
@@ -1345,6 +1415,7 @@ mod tests {
                 RowKind::DiffDel => '-',
                 RowKind::Divider => 'd',
                 RowKind::TurnFooter => 'f',
+                RowKind::TurnError => '!',
                 RowKind::Rule => '=',
                 RowKind::Spacer => ' ',
             })
@@ -1559,11 +1630,71 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_heading_keeps_requires_approval_on_one_row() {
+        let mut held = call(
+            "shell",
+            serde_json::json!({ "command": "ls", "description": "d".repeat(50) }),
+            serde_json::Value::Null,
+        );
+        held.result = None;
+        held.execution_status = robi_core::message::ExecutionStatus::NotStarted;
+        held.approval_status = robi_core::message::ApprovalStatus::Pending;
+        let rows = build_rows(&[Message::assistant_with_tool_calls("", vec![held])], 40);
+        let headings: Vec<&str> = rows
+            .iter()
+            .filter(|row| row.kind == RowKind::ToolHeading)
+            .map(content)
+            .collect();
+        assert_eq!(headings.len(), 1, "one row: {headings:?}");
+        assert!(
+            headings[0].ends_with(&format!("\u{2026} \u{b7} {}", tool_card::REQUIRES_APPROVAL)),
+            "the label is cut, the question is not: {headings:?}"
+        );
+        assert!(display_width(headings[0]) <= 39, "{headings:?}");
+    }
+
+    #[test]
+    fn a_turn_error_is_the_last_row_until_it_is_cleared() {
+        let mut transcript = Transcript::new();
+        transcript.set_width(30);
+        transcript.set_viewport(20);
+        transcript.set_messages(vec![Message::user("hi")]);
+        transcript.set_turn_error(Some(
+            "provider error: 400 Bad Request: bad tool id".to_owned(),
+        ));
+        let kinds: Vec<RowKind> = transcript.rows().iter().map(|row| row.kind).collect();
+        let errors: Vec<&str> = transcript
+            .rows()
+            .iter()
+            .filter(|row| row.kind == RowKind::TurnError)
+            .map(|row| row.text.as_str())
+            .collect();
+        assert!(errors.len() > 1, "wrapped, not cut: {errors:?}");
+        assert!(errors[0].starts_with("! provider error"), "{errors:?}");
+        assert_eq!(kinds.last(), Some(&RowKind::TurnError));
+
+        // A reload of the same session keeps it.
+        transcript.set_messages(vec![Message::user("hi")]);
+        assert!(transcript.turn_error().is_some());
+
+        transcript.set_turn_error(None);
+        assert!(!transcript
+            .rows()
+            .iter()
+            .any(|row| row.kind == RowKind::TurnError));
+
+        transcript.set_turn_error(Some("x".to_owned()));
+        transcript.clear();
+        assert_eq!(transcript.turn_error(), None, "a session switch drops it");
+    }
+
+    #[test]
     fn a_long_subject_and_heading_are_cut_too() {
         let command = "echo ".to_owned() + &"x".repeat(400);
         let call = call(
             "shell",
-            serde_json::json!({ "command": command, "description": "d".repeat(400) }),
+            // A title, so it is the heading, but wider than the frame.
+            serde_json::json!({ "command": command, "description": "d".repeat(55) }),
             serde_json::json!({ "stdout": "ok" }),
         );
         let rows = build_rows(&[Message::assistant_with_tool_calls("", vec![call])], 40);
@@ -1632,6 +1763,7 @@ mod tests {
                     RowKind::Divider => "divider",
                     RowKind::Rule => "rule",
                     RowKind::TurnFooter => "worked",
+                    RowKind::TurnError => "error",
                 };
                 format!("{kind}:{:?}", content(row))
             })
@@ -1872,10 +2004,23 @@ mod tests {
             Message::assistant_with_tool_calls("", vec![call]),
         ];
         let rows = build_rows(&messages, 50);
-        assert!(
+        // The heading says it, once: the body no longer repeats the phrase.
+        let heading = rows
+            .iter()
+            .find(|row| row.kind == RowKind::ToolHeading)
+            .expect("a heading");
+        assert_eq!(content(heading), "# shell \u{b7} requires approval");
+        assert_eq!(
             rows.iter()
-                .any(|row| row.text.contains("waiting for approval")),
-            "{:?}",
+                .filter(|row| row.text.contains(tool_card::REQUIRES_APPROVAL))
+                .count(),
+            1,
+            "the phrase appears once per card: {:?}",
+            texts(&rows)
+        );
+        assert!(
+            !rows.iter().any(|row| row.text.contains("not started")),
+            "the store's enum is not read aloud: {:?}",
             texts(&rows)
         );
     }

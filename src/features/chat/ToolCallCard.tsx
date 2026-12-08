@@ -216,6 +216,7 @@ function ApprovalBody(props: {
             command={props.detail?.kind === 'shell' ? props.detail.command : ''}
             output={props.detail?.kind === 'shell' ? props.detail.output : ''}
             originalId={props.call.original_id}
+            reason={props.call.approval_reason}
             actions={actions}
             defaultOpen
           />
@@ -575,6 +576,8 @@ function ShellCard(props: {
   command: string
   output: string
   originalId?: string | null
+  /** Why the approval card asks, beyond the command. Shown only while it waits. */
+  reason?: string | null
   actions?: JSX.Element
   status?: JSX.Element
   defaultOpen?: boolean
@@ -629,6 +632,7 @@ function ShellCard(props: {
             </button>
             {props.actions}
           </div>
+          <ApprovalReason text={props.reason} />
           <ShellPreview command={props.command} lines={shellOutputTail(props.output)} />
         </div>
       }
@@ -648,10 +652,16 @@ function ShellCard(props: {
           </button>
           {props.actions}
         </div>
+        <ApprovalReason text={props.reason} />
         <ShellBody command={props.command} output={shown()} />
       </div>
     </Show>
   )
+}
+
+/** The tool's own reason for asking, such as the files a `[files]` table opens. */
+function ApprovalReason(props: { text?: string | null }) {
+  return <Show when={props.text}>{(text) => <p class={styles.approvalReason}>{text()}</p>}</Show>
 }
 
 function McpCard(props: {

@@ -188,6 +188,12 @@ pub const SANDBOX_PROJECT_FILES: &str = "sandbox_project_files";
 /// The stored value that lets a workspace file apply.
 pub const PROJECT_FILES_ON: &str = "on";
 
+/// The `[files]` allow lists the user approved, as space-separated SHA-256
+/// digests of the workspace and its entries. Written by the shell tool when an
+/// approved call runs, never through the HTTP API: it is not a known setting, so
+/// the API refuses it, and a sandboxed command cannot approve its own list.
+pub const SANDBOX_FILE_GRANTS: &str = "sandbox_file_grants";
+
 /// Written on the first read of [`SANDBOX_PROJECT_FILES`]. Off by default: a
 /// cloned repository should not name the image it runs in.
 pub const DEFAULT_SANDBOX_PROJECT_FILES: &str = "off";
