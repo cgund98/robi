@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { filterSessions, RECENTS_CAP, sessionMark, visibleRecents } from './recents'
+import { filterSessions, sessionMark } from './recents'
 
 function session(
   overrides: Partial<{
@@ -64,25 +64,5 @@ describe('filterSessions', () => {
 
   it('returns nothing when no row matches', () => {
     expect(filterSessions(sessions, 'zzz')).toEqual([])
-  })
-})
-
-describe('visibleRecents', () => {
-  it('caps the list and reports what the cap hid', () => {
-    const many = Array.from({ length: RECENTS_CAP + 3 }, (_, index) =>
-      session({ id: `s${index}`, title: `Session ${index}` })
-    )
-    const { rows, hidden } = visibleRecents(many, '')
-    expect(rows).toHaveLength(RECENTS_CAP)
-    expect(hidden).toBe(3)
-  })
-
-  it('filters before it caps, so a narrow query shows every match', () => {
-    const many = Array.from({ length: RECENTS_CAP + 3 }, (_, index) =>
-      session({ id: `s${index}`, title: `Session ${index}` })
-    )
-    const { rows, hidden } = visibleRecents(many, 'Session 2')
-    expect(rows.map((row) => row.id)).toEqual(['s2', 's20', 's21', 's22'])
-    expect(hidden).toBe(0)
   })
 })

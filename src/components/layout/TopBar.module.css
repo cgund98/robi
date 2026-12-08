@@ -9,10 +9,16 @@
   align-items: center;
   column-gap: var(--space-3);
   height: var(--titlebar-height);
-  padding: 0 var(--space-3) 0 var(--space-2);
-  /* macOS draws its window buttons over the app; leave them their corner. */
-  padding-left: var(--traffic-light-inset);
+  padding: 0 var(--space-3);
   user-select: none;
+}
+
+/*
+ * Closed column: the bar starts at the window edge, under the switch and the
+ * history pair that the strip draws there.
+ */
+.barCollapsed {
+  padding-left: calc(var(--traffic-light-inset) + 82px);
 }
 
 .leading {
@@ -29,6 +35,14 @@
   min-width: 0;
   max-width: var(--chat-column-width);
   justify-self: center;
+}
+
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-size: 13px;
 }
 
 .actions {

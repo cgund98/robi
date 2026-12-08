@@ -213,6 +213,14 @@ dropdown, back and forward, the session title (which is also the Recents menu),
 then New chat, Settings, and an overflow holding MCP marks and the API health
 row. `Sidebar`, `ChatHeader`, and the components only they used are deleted.
 
+Part of S6 came back: the session list is a permanent left column again, and the
+Recents dropdown is deleted. The column starts at five rows and grows by ten
+behind **Show more**, with Search covering the rest. A **Search** row opens a dialog that
+lists the recents until you type in its field. The bar keeps history, the title
+as plain text, and the overflow; the workspace, New chat, Workspaces, and
+Settings moved back to the column. `--sidebar-width` returned at 260px. See
+[visual-style.md](design/shell/visual-style.md).
+
 Remove the permanent left sidebar and give the transcript the full window width.
 Everything the sidebar held moves into the top bar:
 

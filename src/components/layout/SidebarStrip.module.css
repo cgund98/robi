@@ -1,0 +1,15 @@
+/*
+ * Absolute against the shell, pulled up over the window strip. The leading
+ * offset clears the macOS window buttons, which are drawn by the OS at the
+ * window corner.
+ */
+.strip {
+  position: absolute;
+  /* 7px is half the strip's slack around the 26px switch. */
+  top: calc(-1 * var(--titlebar-height) + 7px);
+  left: calc(var(--traffic-light-inset) + var(--space-2));
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}

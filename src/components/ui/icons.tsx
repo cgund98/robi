@@ -3,6 +3,8 @@ import type { JSX } from 'solid-js'
 type IconProps = {
   size?: number
   class?: string
+  /** Stroke weight of the drawn geometry. The set's default is 1.5. */
+  strokeWidth?: number
   'aria-hidden'?: boolean | 'true'
 }
 
@@ -12,7 +14,7 @@ function Svg(props: IconProps & { children: JSX.Element }) {
       xmlns="http://www.w3.org/2000/svg"
       fill="none"
       viewBox="0 0 24 24"
-      stroke-width="1.5"
+      stroke-width={props.strokeWidth ?? 1.5}
       stroke="currentColor"
       width={props.size}
       height={props.size}
@@ -132,6 +134,27 @@ export function BarsBottomLeft(props: IconProps) {
         stroke-linejoin="round"
         d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25H12"
       />
+    </Svg>
+  )
+}
+
+/**
+ * Lucide `panel-left`: a window with the leading column marked.
+ *
+ * Drawn at stroke 2, unlike the rest of the set: it sits alone in the window
+ * strip beside the macOS window buttons, and at 1.5 it reads thinner than they
+ * do.
+ */
+export function PanelLeft(props: IconProps) {
+  return (
+    <Svg
+      size={props.size}
+      class={props.class}
+      strokeWidth={props.strokeWidth ?? 2}
+      aria-hidden={props['aria-hidden']}
+    >
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path stroke-linecap="round" stroke-linejoin="round" d="M9 3v18" />
     </Svg>
   )
 }

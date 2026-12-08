@@ -54,38 +54,44 @@ Rejected alternatives:
 
 ## Shell layout
 
-One composition: a single bar, then the transcript across the whole window.
+One composition: a session column, a bar, and the transcript.
 
 ```text
-┌──────────────────────────────────────────────────────────┐
-│  ‹ ›   Workspace ▾       Session title ▾       ＋  ⚙  ⋯   │
-├──────────────────────────────────────────────────────────┤
-│                                                          │
-│  Transcript                                              │
-│    user bubble                                           │
-│    assistant prose + inline code                         │
-│    muted activity lines                                  │
-│    (tool cards — see chat-ui)                            │
-│                                                          │
-├──────────────────────────────────────────────────────────┤
-│  Composer + mode / model / effort row                    │
-└──────────────────────────────────────────────────────────┘
+┌───────────────────┬──────────────────────────────────────┐
+│  Workspace ▾      │              Session title        ⋯  │
+│  ＋ New chat      ├──────────────────────────────────────┤
+│  ⌕ Search         │  Transcript                          │
+│  ▦ Workspaces     │    user bubble                       │
+│                   │    assistant prose + inline code     │
+│  Recents          │    muted activity lines              │
+│  • Fix parser     │    (tool cards — see chat-ui)        │
+│  • Top bar        │                                      │
+│                   │                                      │
+│  ⚙ Settings       ├──────────────────────────────────────┤
+│                   │  Composer + mode / model / effort    │
+└───────────────────┴──────────────────────────────────────┘
 ```
 
-The top row is the window bar. It is the same height on every page, and it is the
-drag region. On the chat shell the whole row is `--bg-canvas`; on Settings the
-split follows the settings rail; on Workspaces the whole row is `--bg-canvas`.
-macOS window buttons sit in that row, inset from the window corner, so the bar's
-leading edge starts after them: `--traffic-light-inset` is `84px` on macOS and
-`0px` elsewhere. The desktop window uses an overlay title bar so those buttons
-draw on the app fill instead of a separate system bar.
+The column holds no text field. Search is a nav row that opens a dialog.
 
-There is no permanent left column (streamlining S6). The legacy two-column
-layout and its `--sidebar-width` token are deleted.
+The top row is the window bar. It is the same height on every page, and it is the
+drag region. On the chat shell the row splits at `--sidebar-width`: charcoal over
+the column, `--bg-canvas` over the transcript, with a 1px `--rule` seam. The seam
+and the charcoal go when the column is collapsed, leaving the row plain canvas.
+On Settings the same split follows `--settings-rail`. On Workspaces the whole row
+is `--bg-canvas`. macOS window buttons sit in that row, inset from the window
+corner, and on the chat shell they draw over the sidebar's charcoal, which is why
+the chat column starts below them rather than beside. The chat shell's window
+buttons share that row with two controls of its own: the sidebar switch, then
+back and forward. `--traffic-light-inset` (84px on macOS, 0 elsewhere) is what
+clears the traffic lights for them. The desktop window uses an
+overlay title bar so the buttons draw on the app fill instead of a separate
+system bar.
 
 | Region | Role | Content |
 |---|---|---|
-| **Window bar** | Drag region and navigation | macOS window controls, inset from the corner. Then the workspace dropdown, back and forward, and the session title — which is also the Recents menu. At the trailing edge: New chat, Settings, and an overflow holding MCP marks and the API health row |
+| **Session sidebar** | Workspace and history | `--bg-sidebar`, `--sidebar-width` (260px) wide. The workspace dropdown, **New chat**, **Workspaces**, then the **Recents** section, and **Settings** in the footer |
+| **Window bar** | Drag region and navigation | macOS window controls over the sidebar's end of the strip. Then back and forward, the session title as plain text, and the overflow holding MCP marks and the API health row |
 | **Transcript** | The work | User bubbles, assistant text, activity lines, tool-call cards |
 | **Composer** | Primary input | Multiline field, send, mode, model, effort; stop when a turn is running |
 
@@ -101,13 +107,14 @@ message, the composer sits under the greeting in the center of the column.
 ### Bar rules
 
 - **One row at the default width.** The title truncates before any control does.
-  The primary actions (workspace, title/Recents, New chat, Settings) stay visible;
-  MCP marks and the API health row fold into one overflow menu, and that button is
-  absent while there is nothing to show.
-- **The workspace name stays visible at every width.** The top bar names the
+  History and the overflow stay visible; MCP marks and the API health row fold
+  into that overflow, and it is absent while there is nothing to show.
+- **The bar carries no navigation of its own.** The workspace, New chat,
+  Workspaces, Settings, and the session list live in the sidebar. The bar keeps
+  history, the title, and the overflow.
+- **The workspace name stays visible at every width.** The sidebar names the
   workspace beside its folder icon, so the user knows which one is open without
-  opening the menu. Below 1040 px the name shortens and truncates rather than
-  disappearing.
+  opening the menu. The name truncates in the column rather than disappearing.
 - **The overflow is the only home for secondary chrome.** It is a Kobalte
   dropdown, styled with these tokens.
 
@@ -120,7 +127,7 @@ Do not sprinkle raw hex in components.
 | Token | Value | Use |
 |---|---|---|
 | `--bg-canvas` | `#0b0b0b` | Main transcript background |
-| `--bg-sidebar` | `#1f1f1e` | The settings rail fill |
+| `--bg-sidebar` | `#1f1f1e` | The session sidebar and the settings rail |
 | `--bg-surface` | `#1f1f1e` | Composer field, elevated chips |
 | `--bg-surface-hover` | `#282827` | Row / control hover |
 | `--bg-surface-active` | `#333333` | Selected session, pressed toggle |
@@ -177,7 +184,7 @@ carried before it went neutral — and the card `#251c11`, the faint orange of
 | Code / paths | `ui-monospace, SFMono-Regular, Menlo, monospace` | Inline chips and fenced blocks |
 | Body size | ~14–15px | Comfortable reading; avoid 12px transcript |
 | Activity line | ~12–13px, `--ink-muted` | Quieter than assistant prose |
-| Sidebar item | ~13–14px | Truncate with ellipsis; full title on hover |
+| Sidebar item | ~13–14px | Nav rows 14px, session rows 13px. Truncate with ellipsis; full title on hover |
 | Empty greeting | ~32px, UI sans, weight 560 | Same type as the workspaces page title |
 
 Line height ~1.5 for assistant prose. The empty-chat greeting uses the same
@@ -250,30 +257,74 @@ Muted one-liners between turns (e.g. “Read 3 files…”). Icon + `--ink-muted
 text. Not cards. Tool **results** that need inspection become tool cards
 (`chat-ui.md`); activity lines are the collapsed summary strip.
 
-### Recents menu
+### Session sidebar
 
-The session title in the window bar is the trigger: a quiet line with a chevron,
-`--ink` at 13px, a `--bg-surface-hover` fill on hover and while open, and
-`--ink-strong` then. Its accessible name is `<title> — recents`.
+The column is `--bg-sidebar`, `--sidebar-width` wide, and runs from under the
+window strip to the bottom of the window. It is on the chat routes only:
+`/workspaces` and `/settings` get the full width, and Settings keeps its rail.
 
-- The panel is `--bg-canvas` on a 1px `--ink-faint` edge, `--radius-md`, and the
-  same shadow the workspace menu uses. It is a menu, not a panel: no header bar,
-  no footer.
-- First row is the **filter field**, `--bg-surface-hover` with a
-  `--bg-surface-active` border, and focus moves that border to `--ink-faint`. It
-  takes focus when the menu opens, and the query clears when the menu closes.
-- Rows are 13px, `--bg-surface-hover` under the pointer or the keyboard, and
+- Top to bottom: the workspace dropdown, **New chat**, **Search**, **Workspaces**,
+  the **Recents** section, and **Settings** in the footer above a `--rule` line.
+- The workspace control is the full-width row: an open folder, the name, and a
+  chevron. Hover and open both add `--bg-surface-hover` and an `--ink-faint`
+  border.
+- Nav rows are 14px, `--ink-strong`, with an 18px leading icon, a `--radius-md`
+  hover fill, and `--bg-surface-active` when the row is the current one. **New
+  chat** is active while the draft is selected.
+- **Recents** is a `--ink-muted` 12px label over the session list.
+- Session rows are 13px, `--bg-surface-hover` under the pointer, and
   `--bg-surface-active` for the open session. The title truncates with an
   ellipsis and carries the full text on hover.
 - Marks sit at the start of a row and match the transcript's: a running agent is
   a 12px spinning ring, `--ink-faint` with an `--ink` leading edge; an approval
   is an 8px `--accent` dot. Reduced motion leaves the ring still.
 - **Rename** (✎) and **Delete** (×) appear at the trailing edge of a row on hover
-  or focus, and open the same dialogs the sidebar used. Their space is reserved
+  or focus, and open the rename and delete dialogs. Their space is reserved
   whether or not they show, so revealing them never changes a row's height or
   shifts the list.
-- The list caps at 20 rows. A line under it says how many are hidden and asks the
-  user to type: `N more sessions — type to narrow the list.`
+- The **window strip row** on the chat shell is `SidebarStrip`: the sidebar
+  switch, then back and forward, at `--traffic-light-inset + --space-2` from the
+  leading edge and centred in the 40px strip. Both states show it, over the
+  column's charcoal when open and over canvas when closed, so neither the
+  switch nor history moves when the column goes.
+- The **sidebar switch** is a 26px icon button, Lucide `panel-left` at 16px and
+  stroke 2. It is `--ink-muted`, `--ink` with `--bg-surface-hover` under the
+  pointer, and `--ink-faint` while the column is closed. Its accessible name is
+  **Hide sidebar** or **Show sidebar**, and it carries `aria-pressed` with the
+  open state.
+- **Back and forward** are 22px, `--ink-muted`, and quiet when that direction
+  has no entry. They walk the same history as the side mouse buttons: each chat
+  and the draft.
+- Collapsing hides the whole column, not just the list: workspace, New chat,
+  Workspaces, Search, Recents, and the Settings row go with it, and the
+  transcript takes the full window. The switch does not move when the column
+  closes, so a second click reopens it. The choice is remembered per device in
+  `localStorage` under `robi.sidebarCollapsed`.
+- The list starts at five rows under a **Show more** button, which adds ten
+  each click and disappears when nothing is left. The open session is always in
+  the window: selecting a row below the fold pulls the window down to it, so the
+  row you clicked never hides itself. The window resets to five on a workspace
+  switch.
+- **Search** is how a long workspace is reached at once. Its dialog lists every
+  session, whatever the column is showing.
+
+### Session search
+
+The **Search** row opens a Kobalte dialog over the shell: a 34rem panel, at most
+70vh tall, near the top of the window. It has a heading, a `type="search"` field
+that takes focus when it opens, and a scrolling list under it. There is no
+overlay blur beyond the dimmed backdrop the other dialogs use.
+
+- The field narrows the list through the same match as the sidebar. An empty
+  field lists every session in recents order, so opening the dialog and pressing
+  Enter is the fast path to the session you just left, and a session the column
+  has not grown to yet is one line away.
+- Rows show the title, share the sidebar's marks, and add a `--ink-muted` 12px
+  label (`Running`, `Needs approval`) at the trailing edge for a session that is
+  not idle.
+- Picking a row selects that session and closes the dialog. `Esc` closes it, and
+  the query clears when it closes.
+- No match shows `No sessions match.`
 
 ### Composer
 
@@ -314,30 +365,41 @@ They are not canvas wells.
 
 ### Header
 
-One bar holds the navigation. From the leading edge: back and forward, then the
-workspace dropdown, then the session title centred over the transcript — and that
-title is the Recents menu's trigger. Back and forward walk the same history as
-the side mouse buttons: each chat and the draft. A button is quiet when that
-direction has no entry. At the trailing edge sit New chat (`SquarePen`) and
-Settings, then the overflow if anything lives in it: one row per MCP
-server, and a row for a failing API health check. The index pill used to sit
-here while the workspace index was not ready; S3 removed it with the index.
-The transcript starts on the next row. Every icon-only control carries an
-accessible name and a title, and tab order runs leading, centre, trailing. The
+The bar spans the transcript column, not the sidebar, and it holds no
+navigation: back and forward are in the strip above it. The session title is
+centred over the transcript as plain 13px `--ink` text, with no chevron and no
+menu behind it. At the trailing edge sits the overflow,
+if anything lives in it: one row per MCP server, and a row for a failing API
+health check. The index pill used to sit here while the workspace index was not
+ready; S3 removed it with the index. The transcript starts on the next row.
+Every icon-only control carries an accessible name and a title, and tab order
+runs strip, centre, trailing. The
 first time a session is opened, the main column shows a spinner and “Loading
 conversation” until that transcript arrives. Opening it again uses the copy
 already in memory and does not show that spinner.
 
-The workspace dropdown sits after the history pair. The workspace menu is a
+The workspace dropdown leads the sidebar column. The workspace menu is a
 Kobalte dropdown, and the rename, delete, and clear-composer
 dialogs are Kobalte dialogs. Both are styled with these tokens. The active
 workspace uses an open folder. The others use a closed folder. The closed control
-is an inline chip — icon, name, chevron — with no border until hover. The open
-list is the darker canvas color, with a stronger edge. The chevron opens the list
-of workspaces, most recently selected first. The menu shows at most
-eight workspaces, and one **Manage workspaces…** item under a rule links to the
-Workspaces page. A workspace with no recorded selection stays in the order the
-API returned it. Adding a workspace happens on that page, not in this menu.
+is the full-width row — icon, name, chevron — with no border until hover. The open
+list is the darker canvas color, with a stronger edge.
+
+The panel opens with a filter field at the top, above a `--rule` separator:
+`type="search"`, `Filter workspaces`, no fill of its own — it takes the panel's
+`--bg-canvas` and a `--bg-surface-active` border, so it never sits brighter than
+the list under it. Focus moves that border to `--ink-faint`. It takes focus when
+the menu opens, and the query clears when it closes. It matches the name or
+the root path, since two workspaces can share a name. Typing stays in the field:
+the menu's typeahead and arrow keys do not move the highlight out of it, and
+`Esc` still closes.
+
+Under the field, the workspaces sit most recently selected first, capped at eight
+after the filter runs, so a narrow query reaches any workspace. No match shows
+`No workspaces match.` Then one **Manage workspaces…** item under a second rule
+links to the Workspaces page. A workspace with no recorded selection stays in the
+order the API returned it. Adding a workspace happens on that page, not in this
+menu.
 
 ### Overflow menu
 
@@ -369,7 +431,7 @@ card is the one in-app diff, and it shows a single file on demand.
 
 ## Icons
 
-Interface icons come from [Lucide](https://lucide.dev) (`lucide-react`). Pick an existing Lucide icon instead of drawing a new SVG. Size and stroke stay with the control: sidebar nav is 18px at stroke 1.75, and smaller chrome is 12–14px. Color is `currentColor`, so the icon inherits the text token. The context meter is a usage ring, and Mermaid output is a diagram. Neither is an icon.
+Interface icons come from [Lucide](https://lucide.dev) (`lucide-react`). Pick an existing Lucide icon instead of drawing a new SVG. Size and stroke stay with the control: sidebar nav is 18px at stroke 1.75, and smaller chrome is 12–14px. The one exception is the sidebar switch, which is Lucide `panel-left` at 16px and stroke 2: it sits beside the macOS window buttons and reads too thin at the set's 1.5. Color is `currentColor`, so the icon inherits the text token. The context meter is a usage ring, and Mermaid output is a diagram. Neither is an icon.
 
 ## CSS architecture (when implementing)
 
@@ -383,10 +445,10 @@ Interface icons come from [Lucide](https://lucide.dev) (`lucide-react`). Pick an
 
 | # | Decision | Notes |
 |---|---|---|
-| V1 | Sidebar flush to the window edge vs. inset floating rail | Moot: there is no sidebar. The bar spans the window |
-| V2 | Sidebar width and whether it is resizable | Moot: there is no sidebar |
+| V1 | Sidebar flush to the window edge vs. inset floating rail | Flush: it runs to the window edge and under the window strip |
+| V2 | Sidebar width and whether it is resizable | Fixed at `--sidebar-width` (260px). No drag handle, no collapse |
 | V3 | Whether assistant ever gets a bubble | Default no; revisit only if contrast testing fails |
-| V4 | Brand mark in the sidebar | There is no sidebar and no mark; the workspace dropdown leads the bar |
+| V4 | Brand mark in the sidebar | No mark. The workspace dropdown leads the column |
 | V5 | File-row chevron: expand inline snippet vs. jump to that file in review | The inline file peek is the destination. No surface lists edited files |
 | V6 | Aggregate counts: lines changed vs. files touched | Reference uses line counts (`+123 -42`); keep that unless editing tools report only file-level stats |
 

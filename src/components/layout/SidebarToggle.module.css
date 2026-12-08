@@ -1,0 +1,29 @@
+/* Sized and styled here; `SidebarStrip` places it in the window strip. */
+.toggle {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.toggle:hover {
+  color: var(--ink);
+  background: var(--bg-surface-hover);
+}
+
+.toggle:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Closed: the column is gone, so the switch shows the panel it will open. */
+.toggle[aria-pressed='false'] {
+  color: var(--ink-faint);
+}

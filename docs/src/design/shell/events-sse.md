@@ -161,7 +161,7 @@ These are not core `Event`s. Build them with `EventEnvelope::from_payload`.
 
 A `session_id` query still delivers these four types, plus `turn_started` and
 `turn_finished` for every session. The four are the session list and
-process-wide failures. The turn pair updates a Recents row that is not on
+process-wide failures. The turn pair updates a sidebar row that is not on
 screen. Message frames for another session stay filtered out.
 
 `outcome` is one of:
@@ -236,7 +236,7 @@ behavior is specified in [chat-ui.md](chat-ui.md).
 
 | `type` | Shell |
 |---|---|
-| `robi.agent.v1.turn_started` | Phase `thinking` when that session is on screen. Otherwise the Recents menu marks that row running, and does not fetch its transcript |
+| `robi.agent.v1.turn_started` | Phase `thinking` when that session is on screen. Otherwise the sidebar marks that row running, and does not fetch its transcript |
 | `robi.agent.v1.message_delta` | When that session is on screen: `reasoning` keeps **Thinking**, `text` switches to **Responding**. Other kinds are ignored. The `text` field is not stored. A frame for another session does not change the phase and does not fetch |
 | `robi.agent.v1.message_added`, `robi.agent.v1.message_updated`, `robi.agent.v1.tool_call_updated` | When that session is on screen: `GET /chat_sessions/{id}/messages/{message_id}` and upsert that row. One GET is in flight per message; a newer frame schedules one trailing GET. A full transcript reload merges with any row upserted after that reload started. With the review screen off, `tool_call_updated` starts no review fetch. A frame for another session does not fetch |
 | `robi.agent.v1.awaiting_approval` | When the desktop window is not in front, one OS notification for that pause. A click focuses the window and selects the session. See [chat-ui.md](chat-ui.md) |

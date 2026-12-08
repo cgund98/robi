@@ -50,37 +50,6 @@
   transform: rotate(180deg);
 }
 
-/* The top-bar form: an inline chip, not a full-width row. */
-.switcherCompact {
-  margin-bottom: 0;
-}
-
-.summaryCompact {
-  width: auto;
-  max-width: 220px;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  font-size: 13px;
-}
-
-/*
- * The top bar keeps the name at every width, so it takes a content basis and
- * truncates. `flex: 1` from the row form would give the chip no basis to size
- * itself from, and the name would vanish inside a shrink-to-fit button.
- */
-.summaryCompact .name {
-  flex: 0 1 auto;
-  max-width: 18ch;
-  font-weight: 500;
-}
-
-/* Narrow windows: the name shortens, so the title and actions keep their room. */
-@media (max-width: 1040px) {
-  .summaryCompact .name {
-    max-width: 10ch;
-  }
-}
-
 .panel {
   z-index: 2;
   /* Kobalte sets no trigger-width variable, so bound it explicitly. */
@@ -91,6 +60,36 @@
   border: 1px solid var(--ink-faint);
   border-radius: var(--radius-md);
   box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+}
+
+/* The filter sits at the top of the panel, under the trigger. */
+.filter {
+  width: 100%;
+  margin-bottom: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--bg-surface-active);
+  border-radius: var(--radius-sm);
+  /* The panel is already `--bg-canvas`. The field takes the same fill and leans
+     on its border, so it never sits brighter than the list under it. */
+  background: var(--bg-canvas);
+  color: var(--ink);
+  font-size: 13px;
+  outline: none;
+}
+
+.filter::placeholder {
+  color: var(--ink-faint);
+}
+
+.filter:focus {
+  border-color: var(--ink-faint);
+}
+
+.empty {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--ink-faint);
+  font-size: 13px;
 }
 
 .item,

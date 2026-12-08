@@ -52,10 +52,12 @@
   --space-5: 24px;
   --space-6: 32px;
 
+  --sidebar-width: 260px;
   --settings-rail: 240px;
   --titlebar-height: 40px;
   --chat-column-width: 48rem;
-  /* Room for the macOS window buttons. Zero elsewhere. */
+  /* Room for the macOS window buttons, which the OS draws at the window corner.
+     Zero elsewhere, so the sidebar switch sits near the edge. */
   --traffic-light-inset: 0px;
   --font-ui: ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

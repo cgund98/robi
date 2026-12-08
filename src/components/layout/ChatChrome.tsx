@@ -7,10 +7,13 @@ import { listModels, type CatalogModel } from '../../api/models'
 import { sessionDisplayTitle, type AgentMode, type ChatSession } from '../../api/sessions'
 import { getSettings, SETTING_KEYS } from '../../api/settings'
 import styles from './AppLayout.module.css'
+import { Sidebar } from './Sidebar'
+import { SidebarStrip } from './SidebarStrip'
 import { sessionMark } from './recents'
 import { sessionMode, type AgentPhase } from '../../state/chatStore'
 import { useAgentEvents } from '../../features/chat/useAgentEvents'
 import { chat } from '../../state/chatStore'
+import { sidebar } from '../../state/sidebarStore'
 import { workspaces } from '../../state/workspaceStore'
 import { ChatPanel } from '../../features/chat/ChatPanel'
 import { Composer } from '../../features/chat/Composer'
@@ -265,9 +268,9 @@ export function ChatChrome() {
 
   return (
     <div class={styles.shell}>
-      <div class={styles.main}>
-        <TopBar
-          sessionTitle={sessionTitle()}
+      <SidebarStrip />
+      <Show when={!sidebar.collapsed}>
+        <Sidebar
           sessions={chat.sessions}
           activeSessionId={chat.draftSelected ? '' : (activeSession()?.id ?? '')}
           draftSelected={chat.draftSelected}
@@ -284,6 +287,9 @@ export function ChatChrome() {
             setDeleteId(id)
           }}
         />
+      </Show>
+      <div class={styles.main}>
+        <TopBar sessionTitle={sessionTitle()} collapsed={sidebar.collapsed} />
         <ErrorNotices />
         <Show when={chat.transcriptLoading && messages().length === 0 && echo() === null}>
           <div class={styles.loadingTranscript} role="status">

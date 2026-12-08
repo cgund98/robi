@@ -1,0 +1,139 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.55);
+}
+
+.panel {
+  position: fixed;
+  top: 12vh;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: min(32rem, 70vh);
+  padding: var(--space-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  color: var(--ink);
+  transform: translateX(-50%);
+}
+
+.panel:focus {
+  outline: none;
+}
+
+.heading {
+  margin: 0 0 var(--space-3);
+  color: var(--ink-strong);
+  font-size: 15px;
+  font-weight: 560;
+}
+
+.input {
+  width: 100%;
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--bg-surface-active);
+  border-radius: var(--radius-md);
+  /* Same rule as the workspace menu: never brighter than the panel behind it. */
+  background: var(--bg-surface);
+  color: var(--ink);
+  font-size: 14px;
+  outline: none;
+}
+
+.input::placeholder {
+  color: var(--ink-faint);
+}
+
+.input:focus {
+  border-color: var(--ink-faint);
+}
+
+.list {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  text-align: left;
+  font-size: 13px;
+}
+
+.row:hover {
+  background: var(--bg-surface-hover);
+}
+
+.rowActive {
+  background: var(--bg-surface-active);
+  color: var(--ink-strong);
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.markLabel {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.empty {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--ink-faint);
+  font-size: 13px;
+}
+
+.approvalDot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  background: var(--accent);
+  border-radius: 999px;
+}
+
+.spinner {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--ink-faint);
+  border-top-color: var(--ink);
+  animation: searchSpin 0.8s linear infinite;
+}
+
+@keyframes searchSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}

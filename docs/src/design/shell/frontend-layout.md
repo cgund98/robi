@@ -15,7 +15,7 @@ src/
   features/                # Vertical slices (chat, docs, review, settings, workspaces)
   components/
     ui/                    # Shared primitives (icons)
-    layout/                # Window frame, top bar, recents menu, chat chrome
+    layout/                # Window frame, sidebar, top bar, chat chrome
   state/                   # Stores read by more than one feature
   infra/                   # Tauri invoke boundary
   styles/                  # Global CSS and tokens

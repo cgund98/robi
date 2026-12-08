@@ -16,6 +16,27 @@
   background: var(--bg-canvas);
 }
 
+/* The chat shell's sidebar runs under the window bar, so the strip follows it. */
+.barChat {
+  position: relative;
+  background: linear-gradient(
+    to right,
+    var(--bg-sidebar) var(--sidebar-width),
+    var(--bg-canvas) var(--sidebar-width)
+  );
+}
+
+.barChat::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--sidebar-width) - 1px);
+  width: 1px;
+  background: var(--rule);
+  pointer-events: none;
+}
+
 .barSettings {
   position: relative;
   background: linear-gradient(
