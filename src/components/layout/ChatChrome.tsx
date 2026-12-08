@@ -6,21 +6,18 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from
 import { listModels, type CatalogModel } from '../../api/models'
 import { sessionDisplayTitle, type AgentMode, type ChatSession } from '../../api/sessions'
 import { getSettings, SETTING_KEYS } from '../../api/settings'
-import { showSurface } from '../../app/surfaces'
 import styles from './AppLayout.module.css'
 import { sessionMark } from './recents'
 import { sessionMode, type AgentPhase } from '../../state/chatStore'
 import { useAgentEvents } from '../../features/chat/useAgentEvents'
 import { chat } from '../../state/chatStore'
 import { workspaces } from '../../state/workspaceStore'
-import { ChatHeader } from '../../features/chat/ChatHeader'
 import { ChatPanel } from '../../features/chat/ChatPanel'
 import { Composer } from '../../features/chat/Composer'
 import { DeleteSessionDialog } from '../../features/chat/DeleteSessionDialog'
 import { EmptyGreeting } from '../../features/chat/EmptyGreeting'
 import { RenameSessionDialog } from '../../features/chat/RenameSessionDialog'
 import { ErrorNotices } from './ErrorNotices'
-import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
 
 type ModeDefault = { model: string | null; effort: string | null }
@@ -158,11 +155,6 @@ export function ChatChrome() {
       .filter((session) => sessionMark(session, chat.phaseBySession[session.id]) === 'running')
       .map((session) => session.id)
   )
-  const awaitingIds = createMemo(() =>
-    chat.sessions
-      .filter((session) => sessionMark(session, chat.phaseBySession[session.id]) === 'awaiting')
-      .map((session) => session.id)
-  )
   const phase = createMemo((): AgentPhase => {
     if (chat.draftSelected || !chat.activeSessionId) {
       return 'idle'
@@ -273,15 +265,14 @@ export function ChatChrome() {
 
   return (
     <div class={styles.shell}>
-      <Show when={!showSurface('topBarShell')}>
-        <Sidebar
+      <div class={styles.main}>
+        <TopBar
+          sessionTitle={sessionTitle()}
           sessions={chat.sessions}
           activeSessionId={chat.draftSelected ? '' : (activeSession()?.id ?? '')}
           draftSelected={chat.draftSelected}
-          docsSelected={false}
+          phaseBySession={chat.phaseBySession}
           disabled={chat.loading}
-          runningSessionIds={new Set(runningIds())}
-          awaitingSessionIds={new Set(awaitingIds())}
           onSelectSession={openSession}
           onNewSession={openDraft}
           onRenameSession={(id) => {
@@ -293,31 +284,6 @@ export function ChatChrome() {
             setDeleteId(id)
           }}
         />
-      </Show>
-      <div class={styles.main}>
-        <Show
-          when={showSurface('topBarShell')}
-          fallback={<ChatHeader sessionTitle={sessionTitle()} />}
-        >
-          <TopBar
-            sessionTitle={sessionTitle()}
-            sessions={chat.sessions}
-            activeSessionId={chat.draftSelected ? '' : (activeSession()?.id ?? '')}
-            draftSelected={chat.draftSelected}
-            phaseBySession={chat.phaseBySession}
-            disabled={chat.loading}
-            onSelectSession={openSession}
-            onNewSession={openDraft}
-            onRenameSession={(id) => {
-              setRenameError(null)
-              setRenameId(id)
-            }}
-            onDeleteSession={(id) => {
-              setDeleteError(null)
-              setDeleteId(id)
-            }}
-          />
-        </Show>
         <ErrorNotices />
         <Show when={chat.transcriptLoading && messages().length === 0 && echo() === null}>
           <div class={styles.loadingTranscript} role="status">

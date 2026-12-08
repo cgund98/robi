@@ -13,7 +13,7 @@ uses. The loop in `robi-core` does not know the mode.
 | `delegate` | [subagents.md](subagents.md) |
 | How the prompt is assembled aside from the mode block | [instructions.md](instructions.md) |
 | Skill files, the catalog, and `/id` | [skills.md](../reach/skills.md) |
-| Approval and path rules | [read-tools.md](../tools/read-tools.md) |
+| Approval and path rules | [path-rules.md](../tools/path-rules.md) |
 | MCP servers, trust, and remote tool calls | [mcp.md](../reach/mcp.md). Their tools join Agent when that milestone is built |
 
 ## Problem
@@ -64,12 +64,10 @@ Verification happens in Agent mode, and the mode copy says so. `git status`,
 `git diff`, `git log`, and `git show` work in every mode: only `.git` *writes*
 are denied.
 
-The remaining tools are compiled out in the default build and come back per
-Cargo feature. `read_file`, `list_dir`, `find`, and `grep` need `read-tools`,
-and the three write tools need `edit-tools`. See
-[feature-switches.md](feature-switches.md). The language-server tools, the
-semantic index, and `read_code` are deleted, not gated; so is the `lsp` setting,
-and a stored `lsp` key is an unknown setting.
+There are no read or edit tools besides the shell. `read_file`, `list_dir`,
+`find`, `grep`, the three write tools, the language-server tools, the semantic
+index, and `read_code` are deleted. So is the `lsp` setting, and a stored `lsp`
+key is an unknown setting.
 
 ### Prompt
 

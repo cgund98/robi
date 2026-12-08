@@ -14,6 +14,31 @@ keeps credentials in `~/.robi`, and pauses for approval before it edits a
 protected path or widens the sandbox. If the sandbox cannot be applied, the
 command does not run.
 
+## Why Robi
+
+Robi is built to stay small. Like [Pi](https://github.com/badlogic/pi-mono) and
+[OpenCode](https://opencode.ai), it gives the model a short list of tools and
+lets a shell do the rest. There is no `read_file` or `edit_file`: the model reads
+with `cat` and `sed`, searches with `grep` and `rg`, writes with a quoted
+heredoc, and checks its work with `git diff`. Every tool the harness leaves out
+is one less schema in the prompt and one less way to pick the wrong tool.
+
+- **Simplicity.** Seven built-in tools: `shell`, `retrieve`, `grant`, `skill`,
+  `delegate`, `web_search`, and `web_fetch`. MCP servers and skills add more
+  when a project needs them.
+- **Productivity.** The shell already knows how to read, search, build, and
+  test a repository, so the model spends its turns on the task rather than on
+  tool plumbing. Long command output is folded, and `retrieve` reads it back
+  only when the model needs it.
+- **Transparency.** Each tool call shows the exact command and its output. An
+  approval shows the arguments it is asking about. Changes land in your working
+  tree, so you review them with git, the same way you review anyone else's.
+
+Minimal does not mean bare. Robi builds in the features a shell cannot provide
+safely on its own, and picks one way to do each: an OS sandbox around every
+command, approval when a call reaches past it, and credentials that never reach
+the model.
+
 ## Quickstart
 
 Robi needs a Rust toolchain, Node.js with [pnpm](https://pnpm.io/), and a
@@ -52,8 +77,9 @@ It is published with every release as a tarball; see
   summary.
 - **Secrets stay in `~/.robi`** — credentials are read by the host process and
   never reach the model, a tool argument, or a log line.
-- **Review every edit** — each edit is a checkpoint you can revert, independent
-  of git. Review the session as a diff and approve or reject a file or a hunk.
+- **Review with git** — Robi keeps no edit journal of its own. `git diff` is the
+  review and git is the undo; see
+  [Reviewing changes with git](https://cgund98.github.io/robi/guides/code-review.html).
 - **Subagents** — `delegate` hands a bounded task to a child and returns only its
   answer, so the parent's context stays clean.
 - **Extensible** — tools from any [MCP](https://cgund98.github.io/robi/concepts/mcp.html)

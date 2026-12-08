@@ -18,9 +18,6 @@ The tables a user should know about:
 - `chat_sessions` — the title, mode, per-mode model config, path grants,
   approved MCP pairs, the plan path, and timestamps.
 - `chat_messages` — the transcript, in order. A tool call's result payload is not in this row.
-- `session_file_baselines` — the body of each file before the session's first
-  write to it. Nothing writes them in the default build, because a
-  shell command is opaque; git is the undo.
 
 Tool results, the stored originals of compressed results, and image bytes live in
 `~/.robi/sessions/<session_id>/blobs.redb`, one file per session. The transcript

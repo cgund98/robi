@@ -174,21 +174,9 @@ on it while either stored an image. Images attached before it was removed 404;
 tool results in the same sessions are unaffected, because they are keyed inside
 the session file.
 
-`session_file_baselines` is the pre-edit body of each path a chat session has
-written or deleted. The edit tools insert it, so in the default build — where the
-shell is the editor — nothing writes it and nothing reads it. The table stays
-because the `edit-tools` restore path still uses it, and because dropping it is a
-migration that should ride with the code that stopped reading it. See
-[feature-switches.md](../core/feature-switches.md).
-
-| Column | Type | Notes |
-|---|---|---|
-| `chat_session_id` | `TEXT NOT NULL` | References `chat_sessions(id)` `ON DELETE CASCADE` |
-| `path` | `TEXT NOT NULL` | Workspace-relative, `/` separators. A path outside the workspace starts with `..` |
-| `baseline` | `TEXT NOT NULL` | UTF-8 body before this session's first change. `''` when the file did not exist |
-| `created` | `INTEGER NOT NULL` | `1` when the file did not exist. `0` when it did |
-
-Primary key `(chat_session_id, path)`. A second change of the same path does not replace the row.
+`session_file_baselines` held the pre-edit body of each path a chat session had
+written with the edit tools. Those tools are deleted, and migration `0005`
+drops the table. Git is the undo.
 
 Every connection sets the pragmas a local file needs: `journal_mode=WAL`
 (skipped for in-memory databases, which refuse WAL), `synchronous=NORMAL`,
@@ -239,7 +227,7 @@ omitted mode object stays. `updated_at` moves when any field is present.
 `last_used_at` and `workspace_id` stay put. An empty body returns the session
 unchanged. A body Axum cannot deserialize is rejected by Axum (422), which is
 separate from a title, a pattern, or a host the service refuses. Path lists
-and how tools match them are in [read-tools.md](../tools/read-tools.md). Host matching
+and how tools match them are in [path-rules.md](../tools/path-rules.md). Host matching
 is in [web-tools.md](../tools/web-tools.md).
 
 `GET /chat_sessions` orders by `last_used_at DESC, id DESC`. An optional

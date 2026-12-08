@@ -254,8 +254,7 @@ The first line is real output, so the model can see the shape. The other
 eleven are not copied.
 
 `<<<ROBI_LOG` is the marker prefix. It is not a comment and it is not
-source. `edit_file` and `write_file` reject `<<<ROBI_` in `old_string`, `new_string`, and
-`content`. Those tools exist only with `--features edit-tools`.
+source.
 
 A green `cargo test` of a few hundred tests becomes the progress summaries,
 one test summary, and the real `test result:` line. That result is under

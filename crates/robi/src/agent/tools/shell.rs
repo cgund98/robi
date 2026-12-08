@@ -781,13 +781,10 @@ mod tests {
         std::fs::write(harness.root.join(".robi/sandbox.toml"), project_file).unwrap();
         let ctx = Arc::new(ToolContext {
             session_id: harness.ctx.session_id,
-            workspace_id: harness.ctx.workspace_id,
             root: harness.ctx.root.clone(),
             sessions: Arc::clone(&harness.ctx.sessions),
-            file_changes: Arc::clone(&harness.ctx.file_changes),
             originals: None,
             settings: Some(Arc::clone(&store)),
-            events: None,
         });
         (ctx, store)
     }

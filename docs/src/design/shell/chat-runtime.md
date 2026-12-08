@@ -14,7 +14,7 @@ the design doc for the chat-instruction half of **M2** in the
 | Schema, migrations, chat-session CRUD, and the message route table | [persistence.md](../persistence/persistence.md) (M2) |
 | Provider wire format, retries, and the delta stream | [providers-streaming.md](../providers/providers-streaming.md) (M1) |
 | Streaming those deltas to the window | [events-sse.md](events-sse.md) and [chat-ui.md](chat-ui.md). This slice has no SSE |
-| Which tools need approval | [read-tools.md](../tools/read-tools.md), [approvals](../../concepts/approvals.md) |
+| Which tools need approval | [path-rules.md](../tools/path-rules.md), [approvals](../../concepts/approvals.md) |
 | The model writing a title after a completed turn | [Session title](#session-title) on this page |
 
 ## Problem
@@ -67,7 +67,7 @@ The sink publishes each loop event on the in-process bus. The window
 follows that stream and still reads the transcript with GET. A tool name the
 model emits that is not in that registry fails as `NotFound` inside the loop;
 the runtime's approval check still reads whatever the transcript already
-contains. The tools themselves are in [read-tools.md](../tools/read-tools.md).
+contains. The tools themselves are in [tools](../../reference/tools.md).
 
 ### Slot
 

@@ -19,18 +19,10 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime};
 
 use crate::domain::chat_session::lease::{
     lock_path, LeaseError, LeaseGuard, LeaseHolder, LeaseRelease, Locks, Resource, Scope,
 };
-
-/// Path lock files older than this are removed at startup.
-///
-/// They are never unlinked on release, because unlinking a held inode lets a
-/// second process lock a new file at the same path. A directory of them
-/// accumulates one file per workspace file ever edited, so the sweep is by age.
-pub const PATH_LOCK_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// What runs when the last reference to a resource goes.
 ///
@@ -101,45 +93,6 @@ impl FileLocks {
             .get(resource)
             .map(|entry| entry.count)
             .unwrap_or(0)
-    }
-
-    /// Remove path lock files nothing holds and nothing has touched recently.
-    ///
-    /// Returns how many were removed. Idempotent and safe to call on every start.
-    pub fn prune_path_locks(&self, max_age: Duration) -> usize {
-        let directory = self.inner.root.join("paths");
-        let Ok(entries) = std::fs::read_dir(&directory) else {
-            return 0;
-        };
-        let now = SystemTime::now();
-        let mut removed = 0;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("lock") {
-                continue;
-            }
-            let aged = entry
-                .metadata()
-                .and_then(|meta| meta.modified())
-                .ok()
-                .and_then(|modified| now.duration_since(modified).ok())
-                .is_some_and(|age| age > max_age);
-            if !aged {
-                continue;
-            }
-            // Only a file no one holds can go: locking it first is what makes
-            // the unlink safe, because a holder would have it locked already.
-            let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) else {
-                continue;
-            };
-            if file.try_lock().is_err() {
-                continue;
-            }
-            if std::fs::remove_file(&path).is_ok() {
-                removed += 1;
-            }
-        }
-        removed
     }
 
     /// Check that the filesystem actually implements locking.
@@ -445,37 +398,6 @@ mod tests {
             !home.join("probe").join("probe.lock").exists(),
             "the probe cleans up after itself"
         );
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn the_prune_spares_a_held_file_and_a_recent_one() {
-        let home = home();
-        let locks = locks(&home);
-        let resource = Resource::path("/workspace/src/lib.rs");
-        let guard = locks.try_acquire(&resource, Scope::Turn).expect("held");
-        let held = crate::domain::chat_session::lease::lock_path(&home, &resource);
-
-        let recent = home.join("paths").join("recent.lock");
-        std::fs::create_dir_all(home.join("paths")).expect("the paths directory");
-        std::fs::write(&recent, b"pid 1 scope turn").expect("a recent file");
-
-        let removed = locks.prune_path_locks(Duration::from_secs(3600));
-        assert_eq!(removed, 0, "nothing is old enough");
-        assert!(held.exists());
-        assert!(recent.exists());
-
-        // Backdate both, then prune: the held one survives because it is locked.
-        let old = SystemTime::now() - Duration::from_secs(8 * 24 * 3600);
-        for path in [&held, &recent] {
-            let file = OpenOptions::new().write(true).open(path).expect("open");
-            file.set_modified(old).expect("backdate");
-        }
-        let removed = locks.prune_path_locks(PATH_LOCK_MAX_AGE);
-        assert_eq!(removed, 1, "only the unlocked, aged file goes");
-        assert!(held.exists(), "a held lock file is never unlinked");
-        assert!(!recent.exists());
-        drop(guard);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

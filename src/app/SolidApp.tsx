@@ -10,12 +10,10 @@ import { PermissionsSettings } from '../features/settings/PermissionsSettings'
 import { SandboxSettings } from '../features/settings/SandboxSettings'
 import { SettingsLayout } from '../features/settings/SettingsLayout'
 import { WorkspacesPage } from '../features/workspaces/WorkspacesPage'
-import { chatRoutePaths } from './routes'
-import { showSurface } from './surfaces'
 
 /**
- * A review hash kept from an older build, or from before the screen was
- * removed. It lands on that session's chat.
+ * A review hash kept from an older build. The review screen is gone, so it
+ * lands on that session's chat.
  */
 function ReviewRedirect() {
   const params = useParams<{ sessionId: string }>()
@@ -25,10 +23,8 @@ function ReviewRedirect() {
 export function SolidApp() {
   return (
     <HashRouter root={WindowFrame}>
-      <Route path={chatRoutePaths(showSurface)} component={ChatChrome} />
-      {!showSurface('reviewScreen') && (
-        <Route path="/sessions/:sessionId/review" component={ReviewRedirect} />
-      )}
+      <Route path={['/', '/sessions/:sessionId']} component={ChatChrome} />
+      <Route path="/sessions/:sessionId/review" component={ReviewRedirect} />
       <Route path="/workspaces" component={WorkspacesPage} />
       <Route path="/settings" component={SettingsLayout}>
         <Route path="/" component={() => <Navigate href="/settings/general" />} />

@@ -1,10 +1,6 @@
 //! Axum routes for the local API.
 //!
 //! Depends on `domain`. Does not depend on `adapters`.
-//!
-//! A route from a gated workstream is registered here **and** in the OpenAPI
-//! document, both behind the same feature. See
-//! `docs/src/design/core/feature-switches.md`.
 
 use std::time::{Duration, Instant};
 
@@ -21,13 +17,9 @@ use crate::web_api::state::AppState;
 
 pub mod chat_message;
 pub mod chat_session;
-#[cfg(feature = "docs-viewer")]
-pub mod docs;
 pub mod error;
 pub mod events;
 pub mod models;
-#[cfg(feature = "review")]
-pub mod review;
 pub mod settings;
 pub mod state;
 pub mod workspace;
@@ -42,10 +34,6 @@ pub fn router(state: AppState) -> Router {
         .merge(settings::router(state.clone()))
         .merge(models::router(state.clone()))
         .merge(events::router(state.clone()));
-    #[cfg(feature = "docs-viewer")]
-    let router = router.merge(docs::router(state.clone()));
-    #[cfg(feature = "review")]
-    let router = router.merge(review::router(state.clone()));
     router.layer(from_fn(log_requests))
 }
 
@@ -76,16 +64,9 @@ async fn log_requests(request: Request, next: Next) -> Response {
     response
 }
 
-/// The whole document: the unconditional routes, plus each gated workstream's
-/// own fragment. `OpenApi::merge` combines the paths and the components.
+/// The whole OpenAPI document.
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    #[allow(unused_mut)]
-    let mut document = ApiDoc::openapi();
-    #[cfg(feature = "docs-viewer")]
-    document.merge(DocsDoc::openapi());
-    #[cfg(feature = "review")]
-    document.merge(ReviewDoc::openapi());
-    document
+    ApiDoc::openapi()
 }
 
 #[utoipa::path(
@@ -170,44 +151,3 @@ async fn health_check() -> &'static str {
     )
 )]
 struct ApiDoc;
-
-/// S5: the docs routes.
-#[cfg(feature = "docs-viewer")]
-#[derive(OpenApi)]
-#[openapi(
-    paths(docs::list_docs, docs::get_doc, docs::put_doc, docs::search_docs),
-    components(schemas(
-        docs::DocsListing,
-        docs::DocEntry,
-        docs::DocKind,
-        docs::DocContent,
-        docs::DocWriteRequest,
-        docs::DocWriteResponse,
-        docs::DocWriteConflict,
-        docs::DocSearchResult,
-        docs::DocSearchHit
-    ))
-)]
-struct DocsDoc;
-
-/// S2: the review routes.
-#[cfg(feature = "review")]
-#[derive(OpenApi)]
-#[openapi(
-    paths(
-        review::get_session_review,
-        review::get_review_file,
-        review::decide_session_review
-    ),
-    components(schemas(
-        review::SessionReview,
-        review::ReviewFileSummary,
-        review::ReviewFileBody,
-        review::ReviewStatus,
-        review::ReviewLineBody,
-        review::ReviewLineStatus,
-        review::ReviewHunkBody,
-        review::DecideReview
-    ))
-)]
-struct ReviewDoc;

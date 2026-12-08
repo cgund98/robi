@@ -225,8 +225,8 @@ fn decode_query_component(input: &str) -> String {
 
 /// Fill in `workspace_id` from `session_id` when only the session was given.
 ///
-/// The stream filter scopes workspace frames (MCP status, and the permission for
-/// `file_changed`) to this id, so it is still resolved here. Nothing is started.
+/// The stream filter scopes workspace frames (MCP status) to this id, so it is
+/// still resolved here. Nothing is started.
 async fn resolve_workspace(state: &AppState, filter: &mut StreamFilter) {
     if let Some(session_id) = filter.session_id.as_deref() {
         let Ok(uuid) = Uuid::parse_str(session_id) else {
@@ -454,13 +454,9 @@ mod tests {
             }),
             settings_service: Arc::new(SettingsService { store: settings }),
             event_bus: Arc::clone(&fanout),
-            file_changes: Arc::new(
-                crate::domain::file_change::memory::MemoryFileChangeRepository::new(),
-            ),
             mcp: None,
             originals: Arc::new(crate::agent::compress::MemoryOriginals::default()),
             image_source: Arc::new(crate::adapters::chat_image_store::MemoryImageStore::new()),
-            docs_edits: Arc::new(crate::agent::docs::DocsEditCache::default()),
             locks: Arc::new(crate::domain::chat_session::lease::MemoryLocks::new()),
         }
     }

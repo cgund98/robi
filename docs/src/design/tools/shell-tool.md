@@ -2,7 +2,7 @@
 
 This page settles **D9** and defines the `shell` tool. It is the design for
 **M4** in the [roadmap](../../roadmap.md). Path rules the file tools share are
-in [read-tools.md](read-tools.md). The approval card the loop already shows is
+in [path-rules.md](path-rules.md). The approval card the loop already shows is
 in [chat-ui.md](../shell/chat-ui.md). The roadmap's D9 is this sandbox. The "D9" heading
 in [providers-streaming.md](../providers/providers-streaming.md) is a separate decision about
 the model catalog.
@@ -11,7 +11,7 @@ the model catalog.
 
 | Topic | Where it belongs |
 |---|---|
-| Session grants and the path filter | [read-tools.md](read-tools.md) |
+| Session grants and the path filter | [path-rules.md](path-rules.md) |
 | A host allowlist and its loopback proxy | A later mode on the same profile. The first shell has `deny` and `unrestricted` |
 | Subagent shells | `docs/src/design/core/subagents.md` (M5) |
 | A dedicated audit file beyond the transcript | Later. The tool result is the record of what ran |

@@ -4,46 +4,17 @@
 //! rules at the start of every call.
 
 mod args;
-#[cfg(feature = "edit-tools")]
-pub(crate) mod change;
 mod context;
 mod delegate;
-#[cfg(feature = "edit-tools")]
-mod delete_file;
-#[cfg(feature = "edit-tools")]
-mod edit_file;
-#[cfg(feature = "read-tools")]
-mod find;
-/// `--features edit-tools` only. The docs editor uses the same primitives.
-#[cfg(any(feature = "edit-tools", feature = "docs-viewer"))]
-pub(crate) mod fs_write;
 mod grant;
-#[cfg(feature = "read-tools")]
-mod grep;
-#[cfg(feature = "read-tools")]
-mod list_dir;
-#[cfg(feature = "edit-tools")]
-mod marker;
 pub(crate) mod memory_store;
-/// One writer at a time per path. The edit tools, the docs editor, and the
-/// review baseline reader use it.
-#[cfg(any(feature = "edit-tools", feature = "docs-viewer", feature = "review"))]
-pub(crate) mod path_lock;
-#[cfg(feature = "read-tools")]
-mod read_file;
-#[cfg(feature = "edit-tools")]
-mod replace;
 mod retrieve;
 pub(crate) mod shell;
 mod skill;
 mod subagent;
 mod web_fetch;
 mod web_search;
-#[cfg(feature = "edit-tools")]
-mod write_file;
 
-#[cfg(all(test, feature = "edit-tools"))]
-mod apply_tests;
 #[cfg(test)]
 mod test_harness;
 
@@ -61,47 +32,12 @@ pub use context::ToolContext;
 pub use delegate::{ChildModels, Delegate, SessionChildModels, UnavailableChildModels};
 pub use shell::ShellAccess;
 
-/// Register `grant`, plus whichever read tools this build has.
-///
-/// The default build registers `grant` alone: the shell is the read interface.
-/// `--features read-tools` adds `read_file`, `list_dir`, `find` and `grep`.
+/// Register `grant`. The shell is the read and edit interface.
 pub fn register_read_tools(
     registry: &ToolRegistry,
     ctx: Arc<ToolContext>,
 ) -> Result<(), RegistryError> {
-    #[cfg(feature = "read-tools")]
-    register(
-        registry,
-        Arc::new(read_file::ReadFile::new(Arc::clone(&ctx))),
-    )?;
-    #[cfg(feature = "read-tools")]
-    register(registry, Arc::new(list_dir::ListDir::new(Arc::clone(&ctx))))?;
-    #[cfg(feature = "read-tools")]
-    register(registry, Arc::new(find::Find::new(Arc::clone(&ctx))))?;
-    #[cfg(feature = "read-tools")]
-    register(registry, Arc::new(grep::Grep::new(Arc::clone(&ctx))))?;
-    register(registry, Arc::new(grant::Grant::new(Arc::clone(&ctx))))?;
-    Ok(())
-}
-
-/// Register `write_file`, `edit_file`, and `delete_file`.
-///
-/// `--features edit-tools` only. The default build edits through the shell.
-#[cfg(feature = "edit-tools")]
-pub fn register_edit_tools(
-    registry: &ToolRegistry,
-    ctx: Arc<ToolContext>,
-) -> Result<(), RegistryError> {
-    register(
-        registry,
-        Arc::new(write_file::WriteFile::new(Arc::clone(&ctx))),
-    )?;
-    register(
-        registry,
-        Arc::new(edit_file::EditFile::new(Arc::clone(&ctx))),
-    )?;
-    register(registry, Arc::new(delete_file::DeleteFile::new(ctx)))?;
-    Ok(())
+    register(registry, Arc::new(grant::Grant::new(ctx)))
 }
 
 /// Register `shell` and `retrieve`.
@@ -176,8 +112,6 @@ pub fn register_tools_for_mode(
         AgentMode::Ask => {}
         AgentMode::Plan => {}
         AgentMode::Agent => {
-            #[cfg(feature = "edit-tools")]
-            register_edit_tools(registry, Arc::clone(&ctx))?;
             register(registry, Arc::new(Delegate::new(ctx, models)))?;
         }
     }
@@ -253,11 +187,7 @@ mod registry_tests {
         }
     }
 
-    /// The names this build registers, sorted.
-    ///
-    /// Composed from `cfg!` rather than hardcoded: the same test then covers the
-    /// default build and `--all-features`, which is the only place a wrong
-    /// feature gate shows up.
+    /// The names each mode registers, sorted.
     fn expected(mode: AgentMode) -> Vec<&'static str> {
         let mut names = vec![
             "grant",
@@ -267,17 +197,11 @@ mod registry_tests {
             "web_search",
             "retrieve",
         ];
-        if cfg!(feature = "read-tools") {
-            names.extend(["find", "grep", "list_dir", "read_file"]);
-        }
         match mode {
             AgentMode::Ask => {}
             AgentMode::Plan => {}
             AgentMode::Agent => {
                 names.push("delegate");
-                if cfg!(feature = "edit-tools") {
-                    names.extend(["delete_file", "edit_file", "write_file"]);
-                }
             }
         }
         names.sort_unstable();
@@ -354,47 +278,5 @@ mod registry_tests {
             assert!(properties.get("write_paths").is_none(), "{mode:?}");
             assert!(properties.get("unsandboxed").is_none(), "{mode:?}");
         }
-    }
-
-    #[cfg(feature = "edit-tools")]
-    #[tokio::test]
-    async fn an_edit_tool_publishes_a_file_changed_frame() {
-        use crate::domain::events::{EventBus, FILE_CHANGED};
-        use robi_core::tool::Tool;
-        use serde_json::json;
-
-        let harness = test_harness::harness().await;
-        std::fs::write(harness.root.join("note.md"), "one\n").unwrap();
-        let session = harness.ctx.session_id;
-        let workspace = harness.ctx.workspace_id;
-        let bus = Arc::new(EventBus::new());
-        let mut subscription = bus.subscribe();
-        let ctx = Arc::new(ToolContext {
-            session_id: session,
-            workspace_id: workspace,
-            root: harness.ctx.root.clone(),
-            sessions: Arc::clone(&harness.ctx.sessions),
-            file_changes: Arc::clone(&harness.ctx.file_changes),
-            originals: None,
-            settings: None,
-            events: Some(Arc::clone(&bus)),
-        });
-        super::write_file::WriteFile::new(ctx)
-            .execute(
-                json!({ "path": "note.md", "content": "two\n" }),
-                robi_core::tool::ToolRun::new(tokio_util::sync::CancellationToken::new()),
-            )
-            .await
-            .unwrap();
-
-        let envelope = tokio::time::timeout(std::time::Duration::from_secs(1), subscription.recv())
-            .await
-            .expect("a frame")
-            .expect("a frame");
-        assert_eq!(envelope.event_type, FILE_CHANGED);
-        assert_eq!(envelope.subject, workspace.to_string());
-        assert_eq!(envelope.data["path"], "note.md");
-        assert_eq!(envelope.data["source"], "agent");
-        assert_eq!(envelope.data["session_id"], session.to_string());
     }
 }

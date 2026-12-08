@@ -10,7 +10,7 @@ The composer and the transcript draw each one as a `filename (1-10)` chip.
 |---|---|
 | Uploaded images | [persistence.md](../persistence/persistence.md), the image store |
 | `/id` skill loads | [skills.md](../reach/skills.md) |
-| The `read_file` tool and its path rules | [read-tools.md](../tools/read-tools.md) |
+| Path rules for workspace reads | [path-rules.md](../tools/path-rules.md) |
 | The composer and transcript chrome | [chat-ui.md](chat-ui.md) |
 
 ## Problem

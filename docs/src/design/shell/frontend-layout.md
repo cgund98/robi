@@ -52,16 +52,11 @@ feature-specific behavior.
 | Feature | Role |
 |---------|------|
 | `chat` | Transcript, composer, tray, and the agent event hook |
-| `docs` | Workspace documentation viewer. **Disabled in M11** (`showSurface('docsViewer')`); `docLink.ts` still resolves chat markdown links |
-| `review` | Session diff review. **Disabled in M11** (`showSurface('reviewScreen')`); the inline file peek from a tool card still uses its dialog and highlighter |
 | `settings` | Settings routes |
 | `workspaces` | Workspace list |
 
 ## Removing a surface
 
-`src/app/surfaces.ts` is the one switch. A surface that is off keeps its route out
-of `chatRoutePaths`, its components out of `ChatChrome`, and its data calls
-unmade, while the modules, stores, and tests stay in the tree. `showSurface` is a
-plain function so a render site, a route list, and an event handler all read the
-same answer. `topBarShell` is a layout flag only: it chooses the chrome, never a
-backend call.
+Delete it: the route, the components, the store, and the tests go together, and
+`git log` has them if the surface comes back. M11 first shipped each removal
+behind a flag in `src/app/surfaces.ts`, then deleted the flags with the code.

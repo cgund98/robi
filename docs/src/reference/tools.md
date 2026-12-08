@@ -23,20 +23,14 @@ and Plan the schema has no `write_paths` and no `unsandboxed`, and `network` is
 restricted to `deny`. Build and test commands write to `target/`, so they fail
 there too: verify in Agent mode.
 
-Some tools are compiled out and restored by a Cargo feature. See
-[Feature switches](../design/core/feature-switches.md).
-
-| Feature | Restores |
-|---|---|
-| `read-tools` | `read_file`, `list_dir`, `find`, `grep` |
-| `edit-tools` | `write_file`, `edit_file`, `delete_file` |
-
-The semantic index, `semantic_search`, the five language-server tools, and
-`read_code` are not features: they are deleted (S3 and S4).
+There are no dedicated read, search, or edit tools. `read_file`, `list_dir`,
+`find`, `grep`, `write_file`, `edit_file`, and `delete_file` were removed in S1,
+and the semantic index, `semantic_search`, the five language-server tools, and
+`read_code` in S3 and S4. The shell does all of those jobs.
 
 ## Read and search
 
-In the default build the shell is the reader. The prompt gives the forms:
+The shell is the reader. The prompt gives the forms:
 
 | Job | Command |
 |---|---|
@@ -47,20 +41,8 @@ In the default build the shell is the reader. The prompt gives the forms:
 | Map a source file | `grep -nE '^(pub )?(fn\|struct\|enum\|impl\|trait) ' path` |
 | Re-read a folded result | `retrieve` with the stream id |
 
-`retrieve` is the one read tool that is always registered: it reads back a shell
-stream that was compressed, which is part of the shell's feedback loop.
-
-With `--features read-tools` the five read tools come back:
-
-| Tool | Arguments | Behavior | Approval |
-|---|---|---|---|
-| `read_file` | `path`, `offset`, `limit` | Read a text file, one 32 KB window. Reports where to continue. | none |
-| `list_dir` | `path` | List one directory, non-recursive. | none |
-| `find` | `pattern`, `path`, `glob`, `hidden`, `no_ignore` | Find files by path substring or glob. | none |
-| `grep` | `pattern`, `path`, `regex`, `hidden`, `no_ignore` | Content search. Uses ripgrep when available. | none |
-
-`grep` and `find` are the retrieval path. There is no search by meaning: the
-semantic index is gone.
+`retrieve` reads back a shell stream that was compressed. It is the only read
+tool besides the shell. There is no search by meaning.
 
 ## Verification
 
@@ -69,7 +51,7 @@ project's own test command. The language-server tools are gone too.
 
 ## Edit
 
-In the default build the shell is the editor. The prompt gives the forms:
+The shell is the editor. The prompt gives the forms:
 
 | Job | Command |
 |---|---|
@@ -83,17 +65,7 @@ The quoted heredoc matters: an unquoted delimiter expands `$VAR` and backticks
 inside the text being written. `sed -i` is avoided on purpose: it differs between
 GNU and BSD and an unanchored pattern edits more than intended.
 
-With `--features edit-tools` the three write tools come back. A delete or an edit
-to a path the session write rules allow runs immediately; a path they deny
-becomes an approval prompt for that call.
-
-| Tool | Arguments | Behavior | Approval |
-|---|---|---|---|
-| `write_file` | `path`, `content` | Create a file or replace its whole contents. | conditional |
-| `edit_file` | `path`, `old_string`, `new_string`, `replace_all` | Replace one exact snippet. Fails closed on a missing or non-unique match. | conditional |
-| `delete_file` | `path` | Delete one text file. Refuses a directory, a missing path, or a non-UTF-8 file. | conditional |
-
-Writes through the shell record no checkpoint: a command is opaque, so the
+Writes record no checkpoint: a command is opaque, so the
 harness cannot know which paths it touched. `git diff` is the verification and
 git is the undo.
 
@@ -211,8 +183,7 @@ shell, run `cargo run -p robi --bin mcp-tools -- <server-id>`. See
 
 ## Where this is specified
 
-Per-tool detail is in the design docs: [Read tools](../design/tools/read-tools.md),
+Per-tool detail is in the design docs: [Path rules](../design/tools/path-rules.md),
 [Shell tool](../design/tools/shell-tool.md),
-[Web tools](../design/tools/web-tools.md), [Subagents](../design/core/subagents.md),
-[Feature switches](../design/core/feature-switches.md), and
+[Web tools](../design/tools/web-tools.md), [Subagents](../design/core/subagents.md), and
 [MCP](../design/reach/mcp.md).

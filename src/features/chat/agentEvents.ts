@@ -20,8 +20,7 @@ export const AGENT_EVENT_TYPES = [
   'robi.session.v1.updated',
   'robi.session.v1.deleted',
   'robi.app.v1.error',
-  'robi.mcp.v1.status',
-  'robi.workspace.v1.file_changed'
+  'robi.mcp.v1.status'
 ] as const
 
 export type AgentEventType = (typeof AGENT_EVENT_TYPES)[number]

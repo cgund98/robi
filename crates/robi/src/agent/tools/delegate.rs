@@ -404,15 +404,10 @@ mod tests {
         }
     }
 
-    /// What a child of `mode` registers in this build, sorted.
+    /// What a child of `mode` registers, sorted.
     fn expected_child(mode: SubagentMode) -> Vec<&'static str> {
-        let mut names = vec!["retrieve", "shell"];
-        if cfg!(feature = "read-tools") {
-            names.extend(["find", "grep", "list_dir", "read_file"]);
-        }
         let _ = mode;
-        names.sort_unstable();
-        names
+        vec!["retrieve", "shell"]
     }
 
     #[tokio::test]

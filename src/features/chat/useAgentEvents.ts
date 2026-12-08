@@ -115,11 +115,6 @@ export function useAgentEvents(): void {
       }
       return
     }
-    if (envelope.type === 'robi.workspace.v1.file_changed') {
-      // S5: the docs viewer was the reader. The turn-finished bump below still
-      // refreshes the transcript, so nothing else is needed here.
-      return
-    }
     const data = eventData(envelope.data)
     const sessionId = envelope.subject || data?.session_id
     if (!sessionId) {

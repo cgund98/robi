@@ -19,15 +19,7 @@ use robi_core::tool::{ApprovalDecision, Concurrency, Tool, ToolRegistry, ToolRep
 use serde_json::{json, Value};
 
 use super::context::ToolContext;
-#[cfg(feature = "read-tools")]
-use super::find::Find;
-#[cfg(feature = "read-tools")]
-use super::grep::Grep;
-#[cfg(feature = "read-tools")]
-use super::list_dir::ListDir;
 use super::memory_store::MemoryStore;
-#[cfg(feature = "read-tools")]
-use super::read_file::ReadFile;
 use super::shell::{Shell, ShellAccess};
 
 /// What the parent model is allowed to read.
@@ -144,13 +136,6 @@ pub(crate) fn register_child_tools(
     report: Arc<dyn ToolReporter>,
 ) -> Result<(), robi_core::error::RegistryError> {
     let read = |tool: Arc<dyn Tool>| wrap(tool, Arc::clone(&state), Arc::clone(&report));
-    #[cfg(feature = "read-tools")]
-    {
-        registry.register(read(Arc::new(ReadFile::new(Arc::clone(&ctx)))))?;
-        registry.register(read(Arc::new(ListDir::new(Arc::clone(&ctx)))))?;
-        registry.register(read(Arc::new(Find::new(Arc::clone(&ctx)))))?;
-        registry.register(read(Arc::new(Grep::new(Arc::clone(&ctx)))))?;
-    }
     // Both child modes get the shell, read-only: a child cannot ask for approval,
     // so a write would land with nothing to audit it. `FailClosed` still bounds
     // reads, because a path outside the session's rules would need approval.
@@ -420,15 +405,6 @@ fn denied_line(content: &str) -> Option<String> {
 }
 
 pub(crate) fn explore_prompt(root: &Path, thoroughness: &str, instructions: &str) -> String {
-    let read_tools = if cfg!(feature = "read-tools") {
-        "\
-- grep, find, list_dir, and read_file are registered as tools.
-  Prefer them over the shell equivalents below: they report truncation and
-  honor .gitignore for you.
-"
-    } else {
-        ""
-    };
     let mut prompt = format!(
         "\
 You are a file search specialist. You explore an unfamiliar codebase and report
@@ -439,7 +415,6 @@ what you found. You do not change anything.
   read the workspace and it cannot write it, read the home directory, or reach
   the network. Build and test commands write to target/ and are refused.
 - retrieve: read back a compressed shell stream when output was folded.
-{read_tools}\
 </tools>
 
 <search>
@@ -490,13 +465,6 @@ The workspace root is {root}.
 }
 
 pub(crate) fn general_prompt(root: &Path) -> String {
-    let read_tools = if cfg!(feature = "read-tools") {
-        "\
-- grep, find, list_dir, and read_file are registered as tools.
-"
-    } else {
-        ""
-    };
     format!(
         "\
 You are an investigator. You read, search, and run sandboxed commands, then
@@ -509,7 +477,6 @@ report what you found. The parent applies any change.
   unsandboxed, write_paths, or network to unrestricted: none of them is in the
   schema, and build commands fail because they write target/.
 - retrieve reads back a compressed shell stream.
-{read_tools}\
 </tools>
 
 <commands>

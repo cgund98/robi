@@ -159,8 +159,8 @@ jobs:
       - name: Refresh the lock file
         run: cargo fetch --target ${{ matrix.target }}
 
-      # The shipped binary is the default feature set: the gated workstreams are
-      # the restore path, and `tui` only adds the front end.
+      # The shipped binary is the default feature set plus `tui`, which only adds
+      # the front end.
       - name: Build the terminal app
         run: cargo build --release --locked -p robi --features tui --bin robi --target ${{ matrix.target }}
 

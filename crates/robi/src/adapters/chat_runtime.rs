@@ -31,7 +31,6 @@ use crate::{
         },
         error::ServiceError,
         events::EventBus,
-        file_change::repo::FileChangeRepository,
         settings::store::SettingsStore,
     },
 };
@@ -51,8 +50,6 @@ pub struct AgentFactory {
     /// Cross-process ownership. A turn cannot start on a session another process
     /// is driving.
     pub locks: Arc<dyn Locks>,
-    /// Baselines for files this session changes. Required when `sessions` is set.
-    pub file_changes: Option<Arc<dyn FileChangeRepository>>,
     /// Brave, or a fake in tests. `web_search` calls this.
     pub search: Arc<dyn crate::agent::web::SearchEngine>,
     /// Publishes `robi.session.v1.updated` after a title is stored. Absent when
@@ -165,20 +162,13 @@ impl AgentFactory {
             .ok_or_else(|| ServiceError::NotFound(chat.workspace_id.to_string()))?;
         let root = std::path::PathBuf::from(&workspace.root);
         let root = root.canonicalize().unwrap_or(root);
-        let file_changes = self.file_changes.clone().ok_or_else(|| {
-            tracing::error!("session tools require a file change repository");
-            ServiceError::Unknown
-        })?;
         let registry = ToolRegistry::new();
         let ctx = Arc::new(crate::agent::tools::ToolContext {
             session_id: session,
-            workspace_id: chat.workspace_id,
             root: root.clone(),
             sessions: Arc::clone(sessions),
-            file_changes,
             originals: self.originals.clone(),
             settings: self.settings.clone(),
-            events: self.bus.clone(),
         });
         let models = Arc::new(crate::agent::tools::SessionChildModels {
             session_id: session,
@@ -1175,7 +1165,6 @@ mod tests {
             tools,
             config: LoopConfig::default(),
             sessions: None,
-            file_changes: None,
             bus: None,
             search: idle_search(),
             settings: None,
@@ -1736,7 +1725,6 @@ mod tests {
             tools: Arc::new(ToolRegistry::new()),
             config: LoopConfig::default(),
             sessions: None,
-            file_changes: None,
             bus: None,
             search: idle_search(),
             settings: None,
@@ -1849,9 +1837,6 @@ mod tests {
             tools: Arc::new(ToolRegistry::new()),
             config: LoopConfig::default(),
             sessions: Some(sessions),
-            file_changes: Some(Arc::new(
-                crate::domain::file_change::memory::MemoryFileChangeRepository::new(),
-            )),
             bus: None,
             search: idle_search(),
             settings: None,
@@ -1883,9 +1868,6 @@ mod tests {
             tools: Arc::new(ToolRegistry::new()),
             config: LoopConfig::default(),
             sessions: Some(sessions),
-            file_changes: Some(Arc::new(
-                crate::domain::file_change::memory::MemoryFileChangeRepository::new(),
-            )),
             bus: Some(bus),
             search: idle_search(),
             settings: None,
@@ -2277,7 +2259,6 @@ mod tests {
             tools: Arc::new(ToolRegistry::new()),
             config: LoopConfig::default(),
             sessions: None,
-            file_changes: None,
             bus: None,
             search: idle_search(),
             settings: Some(Arc::new(FailingSettings)),

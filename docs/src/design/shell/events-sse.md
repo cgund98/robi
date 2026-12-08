@@ -158,7 +158,6 @@ These are not core `Event`s. Build them with `EventEnvelope::from_payload`.
 | `robi.session.v1.deleted` | `robi/session` | session id | `{ "session_id" }` | After the session row is removed |
 | `robi.app.v1.error` | `robi/app` | `app` | `{ "message" }` | A failure the user should see. `message` is short text. The first publisher is an MCP server that failed to start |
 | `robi.mcp.v1.status` | `robi/mcp` | workspace id | `{ "workspace_id" }` | After an MCP server is marked starting, connected, or failed, and once when the stream opens. The shell refetches `GET /workspaces/{id}/mcp` |
-| `robi.workspace.v1.file_changed` | `robi/workspace` | workspace id | `{ "workspace_id", "path", "source", "session_id", "outcome" }` | After a file is written: a docs-editor save or an edit-tool write. `source` is `user` or `agent`; `outcome` is `applied`, `merged`, `created`, `deleted`, or `unchanged`; `session_id` is null for a save with no open session. No screen in the default build reads it |
 
 A `session_id` query still delivers these four types, plus `turn_started` and
 `turn_finished` for every session. The four are the session list and
@@ -247,7 +246,6 @@ behavior is specified in [chat-ui.md](chat-ui.md).
 | `robi.app.v1.error` | Record `message` and show it at the top of the shell until it is dismissed |
 | `robi.index.v1.progress` | Dropped. The default build publishes none, because nothing takes an index lease, and no client reads it. `--features semantic-index` restores the frames; a client that wants them must add its own reader |
 | `robi.mcp.v1.status` | `GET /workspaces/{id}/mcp` for `subject` when that workspace is active. The stream publishes once when it opens, then again as a server's status changes. The tray does not poll |
-| `robi.workspace.v1.file_changed` | Ignored. The docs store that read it was removed with the docs viewer |
 
 Do not open a second `EventSource` per feature.
 

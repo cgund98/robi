@@ -20,14 +20,14 @@ model; the code is a rewrite.
 | M0 | Core agent loop | Shipped | [agent-loop.md](design/core/agent-loop.md) |
 | M1 | Providers and streaming | Shipped | [providers-streaming.md](design/providers/providers-streaming.md) |
 | M2 | Desktop shell and chat | Shipped | [chat-ui.md](design/shell/chat-ui.md), [chat-runtime.md](design/shell/chat-runtime.md), [events-sse.md](design/shell/events-sse.md), [persistence.md](design/persistence/persistence.md), [visual-style.md](design/shell/visual-style.md) |
-| M3 | Read tools, approval, compaction | Shipped. The read tools are off by default since S1 | [read-tools.md](design/tools/read-tools.md), [context-management.md](design/workspace/context-management.md), [instructions.md](design/core/instructions.md) |
-| M4 | Editing and the sandboxed shell | Shipped. The edit tools are off by default since S1 | [shell-tool.md](design/tools/shell-tool.md), [container-sandbox.md](design/tools/container-sandbox.md) |
+| M3 | Read tools, approval, compaction | Shipped. The read tools were removed in M11 (S1) | [path-rules.md](design/tools/path-rules.md), [context-management.md](design/workspace/context-management.md), [instructions.md](design/core/instructions.md) |
+| M4 | Editing and the sandboxed shell | Shipped. The edit tools were removed in M11 (S1) | [shell-tool.md](design/tools/shell-tool.md), [container-sandbox.md](design/tools/container-sandbox.md) |
 | M5 | Modes and subagents | Shipped | [agent-modes.md](design/core/agent-modes.md), [subagents.md](design/core/subagents.md) |
-| M6 | Code review | Shipped, then turned off in M11 (S2) | [feature-switches.md](design/core/feature-switches.md) |
+| M6 | Code review | Shipped, then deleted in M11 (S2) | — |
 | M7 | Code intelligence | Shipped, then deleted in M11 (S3, S4) | — |
 | M8 | Reach: MCP, skills, web tools | Shipped | [mcp.md](design/reach/mcp.md), [skills.md](design/reach/skills.md), [web-tools.md](design/tools/web-tools.md) |
 | M9 | Tool output compression | Shell and MCP output shipped; JSON and search hits are not built | [shell-output.md](design/compression/shell-output.md), [mcp-output.md](design/compression/mcp-output.md) |
-| M10 | Docs view | Shipped, then turned off in M11 (S5) | [feature-switches.md](design/core/feature-switches.md) |
+| M10 | Docs view | Shipped, then deleted in M11 (S5) | — |
 | M11 | Streamlining | Shipped: all nine workstreams | [streamlining.md](streamlining.md) |
 
 The terminal front end is a surface, not a milestone:
@@ -40,7 +40,7 @@ Delete a row when that piece ships, and update the design doc that owns it.
 
 | Milestone | Piece | State |
 |---|---|---|
-| M3 | Permission and grant design page | Behavior exists in code and in [read-tools.md](design/tools/read-tools.md) and [shell-tool.md](design/tools/shell-tool.md). No page of its own yet. |
+| M3 | Permission and grant design page | Behavior exists in code and in [path-rules.md](design/tools/path-rules.md) and [shell-tool.md](design/tools/shell-tool.md). No page of its own yet. |
 | M3 | Price display | Deferred. |
 | M8 | MCP sampling, elicitation, OAuth, resources, and prompts | Waiting, per [mcp.md](design/reach/mcp.md). |
 | M8 | A trust decision before reading a project `AGENTS.md` | Later. |
@@ -48,8 +48,8 @@ Delete a row when that piece ships, and update the design doc that owns it.
 | M9 | Learned line model for shell output (phase 4) | Not in the first cut. Feature-gated and last (D11). |
 | M9 | Context meter showing tokens saved | Required by the M9 exit criteria. The meter shows usage only. |
 
-M6 and M10 have no open rows. Their surfaces are off, and restoring one is a
-decision, not remaining work.
+M6 and M10 have no open rows. Their surfaces are deleted, and bringing one back
+is a decision, not remaining work.
 
 ## M7 — Code intelligence (deleted)
 
@@ -192,7 +192,7 @@ These are not milestones. They apply to every one, and the first two apply from 
 | D2 | Delta serialization and IPC encoding | Open |
 | D3 | In-process loop vs. sidecar | Settled: the API runs in the Tauri process. `robi-api` remains for headless use and `pnpm dev`. `ROBI_EXTERNAL_API=1` points `pnpm tauri dev` at that separate process |
 | D4 | Persistence | Settled: one SQLite file and migrations. See [persistence.md](design/persistence/persistence.md) |
-| D5 | Editing: search-and-replace vs. diff | Settled: exact search-and-replace. The edit tools are now behind `edit-tools` |
+| D5 | Editing: search-and-replace vs. diff | Settled: exact search-and-replace, then made moot when M11 deleted the edit tools |
 | D6–D8 | Embeddings, vector store, LSP client | Settled, then made moot when M11 deleted M7 |
 | D9 | Sandbox mechanism per platform | Settled: Seatbelt on macOS, bubblewrap on Linux, no Windows sandbox; a gVisor container is the alternative. A sandboxed call is refused when the mechanism is missing. See [shell-tool.md](design/tools/shell-tool.md). The "D9" in `providers-streaming.md` is a different decision |
 | D10 | MCP | Settled: an M8 host in `crates/robi`, no change to the loop. See [mcp.md](design/reach/mcp.md) |

@@ -24,8 +24,7 @@ use crate::{
         chat_message::SqliteMessageStore,
         chat_runtime::{AgentFactory, SerializedChatRuntime},
         chat_session::repo::SqliteChatSessionRepository,
-        file_change::repo::SqliteFileChangeRepository,
-        locks::{self, FileLocks},
+        locks::FileLocks,
         model_source::SettingsModelSource,
         originals::BlobOriginals,
         session_blobs::{evacuate_sqlite, SessionBlobs},
@@ -44,7 +43,6 @@ use crate::{
             service::ChatSessionService,
         },
         events::{BusEventSink, EventBus},
-        file_change::repo::FileChangeRepository,
         settings::{store::SettingsStore, SettingsService},
         workspace::{assets::WorkspaceAssetCleaner, service::WorkspaceService},
     },
@@ -199,17 +197,6 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
     if let Err(reason) = locks.probe() {
         tracing::warn!(%reason, "file locks are not enforced on this filesystem");
     }
-    // The edit tools serialize a read-modify-write against a path across
-    // processes. They have no settings directory of their own, so the adapter
-    // arrives through this one call. Absent when no feature compiled them in.
-    #[cfg(any(feature = "edit-tools", feature = "docs-viewer", feature = "review"))]
-    crate::agent::tools::path_lock::init(Arc::clone(&locks) as Arc<dyn Locks>);
-
-    let pruned = locks.prune_path_locks(locks::PATH_LOCK_MAX_AGE);
-    if pruned > 0 {
-        tracing::info!(pruned, "removed stale path lock files");
-    }
-
     // Everything below runs before a front end exists, and two processes starting
     // together would otherwise race the migrations, the blob evacuation, and the
     // prune. This serialises starting, not running: a process already mid-turn is
@@ -252,8 +239,6 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
         session_cleaner: Some(Arc::new(SessionCleanup::new(blobs))),
         locks: Arc::clone(&locks) as Arc<dyn Locks>,
     });
-    let file_changes: Arc<dyn FileChangeRepository> =
-        Arc::new(SqliteFileChangeRepository::new(Arc::clone(&pool)));
     let mcp = Arc::new(McpHub::new(
         Arc::clone(&settings),
         config.settings_dir,
@@ -270,7 +255,6 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
         tools,
         config: LoopConfig::default(),
         sessions: Some(Arc::clone(&chat_session_service)),
-        file_changes: Some(Arc::clone(&file_changes)),
         bus: Some(Arc::clone(&event_bus)),
         search,
         settings: Some(Arc::clone(&settings)),
@@ -311,11 +295,9 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
         }),
         settings_service,
         event_bus,
-        file_changes,
         mcp: Some(mcp),
         originals,
         image_source,
-        docs_edits: Arc::new(crate::agent::docs::DocsEditCache::default()),
         locks: Arc::clone(&locks) as Arc<dyn Locks>,
     })
 }

@@ -16,14 +16,6 @@
   background: var(--bg-canvas);
 }
 
-.barChat {
-  background: linear-gradient(
-    to right,
-    var(--bg-sidebar) var(--sidebar-width),
-    var(--bg-canvas) var(--sidebar-width)
-  );
-}
-
 .barSettings {
   position: relative;
   background: linear-gradient(

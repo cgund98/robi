@@ -38,7 +38,6 @@ session lives inside one process:
 |---|---|---|
 | `Slots` — one actor per session | `adapters/chat_runtime.rs:291` | no |
 | `EventBus` — the front end's event stream | `domain/events/bus.rs` | no |
-| `path_lock` — one lock per absolute path | `agent/tools/path_lock.rs:13` | no |
 
 So two processes can drive one session and interleave its transcript. That is the
 hazard [tui.md](tui.md) names. It is not the first thing that happens.
@@ -91,16 +90,15 @@ the time. A refusal reads that back and reports it.
 | Resource | File | Held by | Wait |
 |---|---|---|---|
 | Session `S` | `locks/sessions/<S>.lock` | every process with `S`'s `blobs.redb` open | none |
-| Workspace file `P` | `locks/paths/<sha256(P)>.lock` | an edit's read-modify-write | 10 s |
 | Startup work | `locks/startup.lock` | migrations, evacuation, prune, repair | 10 s |
 | Settings write | `locks/settings.lock` | a `config.toml` or `secrets.toml` write | 10 s |
 
 Two kinds of wait, on purpose. **Ownership** (a session) refuses at once: the
-holder is mid-turn, so waiting only delays a decision already made. **Edits** wait
-`LOCK_TIMEOUT`, ten seconds, the same order as the pool's `busy_timeout`: losing a
-race to another process should not fail a turn over a write that takes
-milliseconds. A tool that waits out the window returns `ToolError::Locked`, and
-the refusal is a sentence naming the path and the pid.
+holder is mid-turn, so waiting only delays a decision already made. **Startup and
+settings writes** wait `LOCK_TIMEOUT`, ten seconds, the same order as the pool's
+`busy_timeout`: losing a race to another process should not fail over a write
+that takes milliseconds. A caller that waits out the window gets a refusal naming
+the resource and the pid.
 
 **An acquire timeout is not a lease TTL.** The wait bounds how long a caller
 retries; nothing expires a held lock. The OS drops a file lock when the descriptor
@@ -168,7 +166,6 @@ while a window reads through it under `Open`.
 | `prune_excess_sessions` | through `delete_chat_session` | the session is kept, startup continues |
 | `reconcile_turn_displays` | `Turn` per session, no wait | the session is skipped |
 | `ChatMessageService::list_messages` | `Open`, best effort | `messages_without_results` |
-| the edit tools, the docs editor, the review reader | a path lock, 10 s | `ToolError::Locked`, and the card says so |
 | `robi-api` | nothing of its own; it is not a window | — |
 
 `prune_excess_sessions` matches the `Conflict` rather than propagating it: one
@@ -238,7 +235,6 @@ sits in the footer next to the composer.
 | Refusal | Surfaces as |
 |---|---|
 | `submit` / `decide` / delete hits a held `Turn` | footer notice *and* the strip: both `that chat is open in another process (pid 4812)`, with the draft left in the composer |
-| a tool times out on a path lock | the tool card, and the strip once per call, both `src/lib.rs is held by another process (turn 4812)` |
 | a session is `Open` elsewhere | one footer notice on selection, and the card line above |
 
 `ServiceError::user_message` drops the `Conflict: ` prefix on the way to the
@@ -367,8 +363,7 @@ before the kernel unlocks the file.
 `bootstrap::build_app_state` builds one `Arc<dyn Locks>` and hands it to
 `ChatSessionService` (delete, prune, reconcile), to `ChatMessageService` (the
 best-effort `Open`), to `SerializedChatRuntime` (the `Turn` and the paused-turn
-rule), to `web_api::AppState`, to the TUI, and to `path_lock::init` for the edit
-tools.
+rule), to `web_api::AppState`, and to the TUI.
 
 ## Rejected alternatives
 
@@ -392,7 +387,7 @@ tools.
    file lock is released by the OS on crash.
 6. **One owning server process, front ends as clients.** The socket
    [tui.md](tui.md) rejects, plus a process lifecycle to manage on top.
-7. **A process-local lock** (`path_lock`-style `static`). Invisible to the other
+7. **A process-local lock** (a `static` per resource). Invisible to the other
    process, so it prevents nothing that is not already prevented.
 8. **A lease table with `BEGIN EXCLUSIVE`.** Works, but a transaction held across
    a whole turn is a long writer on the file every other query needs, and it dies
@@ -426,9 +421,9 @@ tools.
   `Turn` and `Open` scopes refcount onto one OS lock, so it is the same owner.
 - **`EventBus` is per process.** A rename in one window appears in the other only
   when that window re-lists. Stale, not wrong.
-- **`path_lock` is per process.** Two sessions in two processes can interleave a
-  read-modify-write on one file and lose a write, silently. Out of scope here; the
-  fix is the same `try_lock` pattern at `agent/tools/path_lock.rs:13`.
+- **Workspace files have no lock.** Two sessions in two processes can both write
+  one file through the shell, and the last write wins. A shell command is opaque,
+  so there is nothing for a lock to wrap.
 - **`McpHub` is per process.** Two processes mean two sets of MCP children. The
   hubs that used to sit beside it, `LspHub` and `IndexHub`, are deleted with M7.
 - **`config.toml` and `secrets.toml` are last-write-wins** through an atomic

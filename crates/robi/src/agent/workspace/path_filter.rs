@@ -48,11 +48,6 @@ impl PathFilter {
     pub fn allows_write(&self, relative_path: &str) -> bool {
         !denied(&self.allow_write, &self.deny_write, relative_path)
     }
-
-    /// Walks skip a directory the session is not allowed to read.
-    pub fn skip_dir(&self, relative_path: &str) -> bool {
-        !relative_path.is_empty() && !self.allows_read(relative_path)
-    }
 }
 
 fn compile_all(patterns: &[String]) -> Result<Vec<Rule>, String> {
@@ -215,9 +210,6 @@ mod tests {
         assert!(filter.allows_read(""));
         assert!(!filter.allows_read("../gopi"));
         assert!(!filter.allows_read("../gopi/src/main.rs"));
-        assert!(filter.skip_dir(".git"));
-        assert!(filter.skip_dir("../gopi"));
-        assert!(!filter.skip_dir("src"));
     }
 
     #[test]

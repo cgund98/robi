@@ -13,7 +13,7 @@ in [M8](../../roadmap.md).
 | The rest of the system prompt | [instructions.md](../core/instructions.md) |
 | Which modes register the tool | [agent-modes.md](../core/agent-modes.md). This page names the set |
 | Child agents | [subagents.md](../core/subagents.md). They do not receive the catalog or the tool |
-| Path grants for ordinary workspace reads | [read-tools.md](../tools/read-tools.md) |
+| Path grants for ordinary workspace reads | [path-rules.md](../tools/path-rules.md) |
 | A settings screen, an installer, or a skill editor | Later. Files are the store |
 
 ## Problem

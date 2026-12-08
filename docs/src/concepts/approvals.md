@@ -38,8 +38,6 @@ sandbox unless you approved `unsandboxed`.
 | `shell` with `read_paths` | yes |
 | `shell` with `write_paths`, `unsandboxed`, or `network: "unrestricted"` (Agent only) | yes |
 | `shell` in Ask or Plan, which has none of those keys | never asked; a write fails inside the sandbox |
-| Edit or delete a path the session write rules allow (edit-tools build) | no |
-| Edit or delete a path the session write rules deny (edit-tools build) | yes |
 | `web_search` | always — each call spends quota |
 | `web_fetch` to a host already used this session | no |
 | `web_fetch` to a new host | yes |
@@ -107,7 +105,7 @@ window is not in front, the pause raises an OS notification.
 ## Where this is specified
 
 The three gates and the session-grant rules are in
-[Read tools](../design/tools/read-tools.md); the sandbox, its profile, the
+[Path rules](../design/tools/path-rules.md); the sandbox, its profile, the
 constructed `PATH`, and the network rules are in
 [Shell tool](../design/tools/shell-tool.md). The approval lifecycle in the loop
 is in [The agent loop](../design/core/agent-loop.md).

@@ -354,7 +354,7 @@ idle. This is a visible lag, not a stuck screen, and it is not fixed. Witness:
 
 - More than one session. The slots are independent, and the shared slot mutex
   only matters to a fix that holds it across a write.
-- The title task, path locks, compaction's feasibility check, and the startup
+- The title task, compaction's feasibility check, and the startup
   repair (`reconcile_turn_displays`).
 - Message content. The client spec tracks only whether the transcript shows a
   call waiting on approval. The order of the loop's own writes, such as a tool

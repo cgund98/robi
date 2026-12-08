@@ -76,15 +76,8 @@ instruction. See the [approval invariant](../design/core/agent-loop.md).
 ## Review
 
 Not served (S2). Review happens in an IDE or with `git diff`. The inline file peek
-on a tool call card reads `GET /workspaces/{id}/file` instead, so it shows the
-current text with no diff. The routes below return when the `review` Cargo
-feature is on; see [feature switches](../design/core/feature-switches.md).
-
-| Method | Path | Returns |
-|---|---|---|
-| `GET` | `/api/v1/chat_sessions/{id}/review` | Changed paths for the session: path, status, and line counts. |
-| `GET` | `/api/v1/chat_sessions/{id}/review/file?path=` | One file's baseline, current text, lines, and hunks. `404` when that path has no remaining changes. |
-| `POST` | `/api/v1/chat_sessions/{id}/review` | `204`; approve or reject a file or one hunk. |
+on a tool call card reads `GET /workspaces/{id}/file`, so it shows the current
+text with no diff.
 
 ## Settings and models
 

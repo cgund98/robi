@@ -81,9 +81,7 @@ leading edge starts after them: `--traffic-light-inset` is `84px` on macOS and
 draw on the app fill instead of a separate system bar.
 
 There is no permanent left column (streamlining S6). The legacy two-column
-layout — a `--bg-sidebar` column with the chat header in that same row — is still
-in the tree behind `showSurface('topBarShell')` in `src/app/surfaces.ts`, and the
-references to `--sidebar-width` in this page describe it.
+layout and its `--sidebar-width` token are deleted.
 
 | Region | Role | Content |
 |---|---|---|
@@ -122,7 +120,7 @@ Do not sprinkle raw hex in components.
 | Token | Value | Use |
 |---|---|---|
 | `--bg-canvas` | `#0b0b0b` | Main transcript background |
-| `--bg-sidebar` | `#1f1f1e` | Sidebar fill. The legacy layout only |
+| `--bg-sidebar` | `#1f1f1e` | The settings rail fill |
 | `--bg-surface` | `#1f1f1e` | Composer field, elevated chips |
 | `--bg-surface-hover` | `#282827` | Row / control hover |
 | `--bg-surface-active` | `#333333` | Selected session, pressed toggle |
@@ -363,9 +361,7 @@ when one is already selected.
 ### Edited-file strip — removed
 
 The line above the composer that read `N files edited` with a **Review** button is
-gone with the review screen (streamlining S2). The implementation
-(`src/features/chat/EditReviewStrip.tsx`) stays behind
-`showSurface('reviewScreen')`. Reviewing a change means `git diff`
+gone with the review screen (streamlining S2). Reviewing a change means `git diff`
 ([Reviewing changes with git](../../guides/code-review.md)).
 
 Do not paste diffs into the transcript instead. The inline file peek from a tool
@@ -388,7 +384,7 @@ Interface icons come from [Lucide](https://lucide.dev) (`lucide-react`). Pick an
 | # | Decision | Notes |
 |---|---|---|
 | V1 | Sidebar flush to the window edge vs. inset floating rail | Moot: there is no sidebar. The bar spans the window |
-| V2 | Sidebar width and whether it is resizable | Only the legacy layout has one (~260px, `--sidebar-width`) |
+| V2 | Sidebar width and whether it is resizable | Moot: there is no sidebar |
 | V3 | Whether assistant ever gets a bubble | Default no; revisit only if contrast testing fails |
 | V4 | Brand mark in the sidebar | There is no sidebar and no mark; the workspace dropdown leads the bar |
 | V5 | File-row chevron: expand inline snippet vs. jump to that file in review | The inline file peek is the destination. No surface lists edited files |

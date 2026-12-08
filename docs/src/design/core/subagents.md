@@ -56,9 +56,6 @@ child. The child prompt does not include the skill catalog and is written for
 the shell: what to run to search, how to read a window, and that the parent
 makes the change.
 
-With `--features read-tools`, the corresponding tools join both child
-registries too. See [feature-switches.md](feature-switches.md).
-
 The agent-mode prompt, and the built-in rules when `delegate` is registered,
 tell the parent to use `explore` for a search that spans more than a couple of
 files. A single known file stays a direct read.

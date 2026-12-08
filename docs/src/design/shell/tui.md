@@ -11,9 +11,8 @@ It exists because the domain layer already separates a service from a controller
 so a second front end is a rendering problem and not a rewrite.
 
 **Scope is the chat surface only.** Review and docs are not built here. Both
-are already off in the GUI — `reviewScreen` and `docsViewer` in
-`src/app/surfaces.ts`, shipped as S2 and S5 in [streamlining.md](../../streamlining.md)
-— so a terminal copy would resurrect a surface the product has decided against.
+were deleted from the GUI as S2 and S5 in [streamlining.md](../../streamlining.md),
+so a terminal copy would resurrect a surface the product has decided against.
 `git diff` and the user's own editor are the review path; the docs screen is not
 replaced at all.
 
@@ -67,12 +66,9 @@ flowchart LR
 
 `AppState` is the whole contract. Its fields — `workspace_service`,
 `chat_session_service`, `chat_message_service`, `settings_service`, `event_bus`,
-`file_changes`, `mcp`, `originals`, `image_source` — are the same handles
+`mcp`, `originals`, `image_source`, `locks` — are the same handles
 the Axum handlers take. A controller is `State<AppState>` plus `Path` plus `Json`;
 the TUI is an `Arc<AppState>` plus a keymap.
-
-One of those it never reads: `docs_edits` (no docs surface; see [Not built](#not-built)). It stays in `AppState` because `build_app_state` is shared and
-the HTTP routes serve it when `docs-viewer` is on.
 
 ### Where it lives
 
@@ -167,8 +163,7 @@ bundled, `reqwest` is rustls, and `bollard` is pure Rust. The desktop bundles
 still build on 24.04, and a binary that needs the system's WebKitGTK is why they
 are separate.
 
-Only `tui` is enabled: the gated workstreams are the restore path, so the shipped
-binary is the default harness. The binary is stripped, and on macOS re-signed
+Only `tui` is enabled, so the shipped binary is the default harness. The binary is stripped, and on macOS re-signed
 ad-hoc after stripping, because `strip` voids the signature `ld64` wrote and an
 arm64 binary without one does not run. Nothing is notarised, so a downloaded
 macOS binary needs `xattr -d com.apple.quarantine`.
@@ -360,9 +355,8 @@ State lives in one of three places, and nothing is duplicated between them:
 ## Parity map
 
 Every GUI surface that is on today, and its TUI form.
-The two surfaces the GUI has switched off — `reviewScreen` and `docsViewer` in
-`src/app/surfaces.ts` — are out of scope here as well, so a TUI flag is not
-needed for them; see [Not built](#not-built). The index status is gone with
+Review and docs, which the GUI no longer has, are out of scope here as well;
+see [Not built](#not-built). The index status is gone with
 the index itself, so nothing in the frame carries an index line.
 
 | GUI surface | TUI form |
@@ -378,8 +372,8 @@ the index itself, so nothing in the frame carries an index line.
 | `WorkspaceSwitcher` | workspace overlay: the eight most recent, then `Manage workspaces…` and `New workspace…` |
 | `WorkspacesPage` | `manage` view: every workspace with its own filter and remove, `Ctrl-N` to create; the create screen's typed path with directory completion |
 | `robi` workspace argument | `robi [PATH]`, the working directory by default; a path with no workspace is a prompt, not a fallback |
-| `ErrorNotices`, `ApiStatus` | status strip above the composer: `! <error>`, `! health: …`, `sending…`, `stopping…` |
-| MCP marks in the tray | one word at the header's right edge: `MCP Online` / `MCP Failed` (per-server detail later) |
+| `ErrorNotices`, the API health row | status strip above the composer: `! <error>`, `! health: …`, `sending…`, `stopping…` |
+| MCP marks in the overflow menu | one word at the header's right edge: `MCP Online` / `MCP Failed` (per-server detail later) |
 | New chat | `Ctrl-N`: the landing page, and no session until the first message |
 | `EmptyGreeting` + welcome composer | the landing page: the greeting centred in green, the composer under it |
 | Mode `ChoiceMenu` | `Ctrl-T` cycles, `/mode` names one; the word on the composer's facts row, in the mode's ink, is the state |

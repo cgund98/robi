@@ -7,22 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-# Every workstream in `docs/src/streamlining.md` is off by default: the
-# streamlined harness ships. Each feature is the restore path for one
-# workstream. See `docs/src/design/core/feature-switches.md`.
 default = []
-# S1 (read half): `read_file`, `list_dir`, `find`, `grep`. `find` and `grep`
-# walk with `ignore`, so that comes with them. `globset` does not: the MCP tool
-# filter always needs it.
-read-tools = ["dep:ignore"]
-# S2: the session review routes, and the `review`/`session` baseline reader.
-review = []
-# S1 (write half): `write_file`, `edit_file`, `delete_file`. The diff helpers
-# and their tests use the review half, hence the edge.
-edit-tools = ["review"]
-# S5: `web_api/docs.rs` and its four routes. Search is a literal markdown scan
-# over the `ignore` walk, so the dependency comes with them.
-docs-viewer = ["dep:ignore"]
 # T0: the terminal front end in `tui/` and the `robi` binary. Not a
 # streamlining workstream: off by default so `robi-api` and `src-tauri` do not
 # compile ratatui. `tokio/signal` is not here: every surface needs it, to catch
@@ -46,7 +31,6 @@ chrono.workspace = true
 futures-util.workspace = true
 http.workspace = true
 globset.workspace = true
-ignore = { workspace = true, optional = true }
 redb.workspace = true
 regex.workspace = true
 ratatui = { workspace = true, optional = true }
@@ -57,7 +41,6 @@ scraper.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-similar.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 toml.workspace = true

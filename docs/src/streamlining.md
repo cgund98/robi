@@ -5,9 +5,10 @@ general-purpose tool instead of a suite of specialised ones, fewer surfaces, and
 a shell that spends its width on the conversation. All nine workstreams,
 S1 to S9, have shipped. This page records what each one removed and why.
 
-Nothing was deleted to get there. Each backend surface sits behind a Cargo
-feature, off by default, exactly as the front end has one switch in
-`src/app/surfaces.ts`: [feature-switches.md](design/core/feature-switches.md).
+Each surface first shipped behind a switch: a Cargo feature, off by default, for
+the backend, and a flag in `src/app/surfaces.ts` for the front end. Once the
+streamlined harness had proved itself, the switches and the code behind them
+were deleted. `git log` has them if one is ever wanted back.
 
 The premise is that a **minimalist harness** can outperform a complex one. A
 small tool set with good prompts gives the model fewer ways to choose wrong, and
@@ -22,36 +23,20 @@ describes M11, which subtracts from them.
 ## What shipped
 
 Nine workstreams removed a **surface**, and the backend ones removed their
-routes and tools too. The first pass kept each backend surface behind a Cargo
-feature in `crates/robi/Cargo.toml`, off by default, gating the module, its
-registration, and its OpenAPI entry together. S3 and S4 are now past that stage:
-the index, the language-server client, and the tree-sitter outline are deleted,
-and no flag restores them. The front end keeps its own switch in
-`src/app/surfaces.ts`.
+routes and tools too. The code for every one of them is now deleted: there is no
+Cargo feature or front-end flag that restores any of it.
 
 | # | What the app lost |
 |---|---|
 | S1 | `read_file`, `list_dir`, `find`, `grep`, `write_file`, `edit_file`, and `delete_file`. The shell reads, searches, and edits; the prompt carries the forms |
-| S2 | The review screen, its route, its three API routes, and the `N files edited` strip. `git diff` is the review path |
+| S2 | The review screen, its route, its three API routes, the `N files edited` strip, and the session baseline table. `git diff` is the review path |
 | S3 | The index status pill, the `robi.index.v1.progress` event, the `semantic_search` tool, `IndexHub`, the two `/index` routes, and `crates/robi-index` |
 | S4 | The five language-server tools, the `lsp` setting, and the LSP client in `agent/lsp/` |
-| S5 | The `#/docs` route, the docs screen, the editor, the chat tray, the toggle, and the four docs routes |
+| S5 | The `#/docs` route, the docs screen, the editor, the chat tray, the toggle, the four docs routes, and the `file_changed` event |
 | S6 | The permanent left sidebar. Navigation is one bar across the top; the transcript gets the full width |
 | S7 | The agent's ability to write from Ask or Plan. Ask holds a read-only shell; Plan may write only `.robi/plans` |
 | S8 | A subagent's ability to write. Both child modes are read-only |
 | S9 | `todos` and `write_plan`. A plan is `.robi/plans/<name>/PLAN.md` plus `TODO.md`, written and ticked with the shell |
-
-`src/app/surfaces.ts` is the front-end switch: `docsViewer` and `reviewScreen`
-are off, `topBarShell` is on. `topBarShell` is a layout flag only — it never
-gates a backend call (D5). The `indexStatus` flag is gone: with the index off
-there is nothing for it to show.
-
-`crates/robi/Cargo.toml` is the backend switch. `default = []`, and four
-features restore one workstream each: `read-tools`, `edit-tools`, `review`,
-`docs-viewer`. S3 and S4 are not flags: their code is deleted. `make
-lint-restore` and `make test-restore` compile and test the remaining restore
-path, and CI runs both — a missing feature edge fails only there. See
-[feature-switches.md](design/core/feature-switches.md).
 
 Two prerequisites grew out of S1. **S7** was already required because a shell in
 Plan is an editor in Plan. **S8 trimmed** became required because `explore` had
@@ -75,9 +60,8 @@ simpler.
 ## S1 — Shell-first editing
 
 **Shipped as shell-only.** The first plan kept `find`, `grep`, `list_dir`, and `read_code`; the shipped
-build removes them too, behind `--features read-tools`. `read_code` went further
-still: it was the last user of the tree-sitter outline, so it is deleted with
-S3's grammar crates, and `read_file` is the window into a source file. The shell
+build removes them too. `read_code` was the last user of the tree-sitter
+outline, so it went with S3's grammar crates. The shell
 is the only interface to the workspace by default, and the prompt teaches the
 forms.
 
@@ -136,9 +120,10 @@ because a shell-first agent produces more output, not less.
 
 ## S2 — No in-app code review
 
-**Shipped.** The screen, the strip, and `src/features/review/` are deleted. The
-API routes are compiled only with `--features review`. Baselines are written
-only by the `edit-tools` restore path.
+**Shipped.** The screen, the strip, `src/features/review/`, the API routes, and
+the baseline table are deleted. Migration `0005` drops `session_file_baselines`.
+A `#/sessions/:id/review` hash kept from an older build lands on that session's
+chat.
 
 What went:
 
@@ -152,7 +137,7 @@ happens for most people. The assistant can be asked to explain a diff, but it
 does not own a review surface.
 
 The review screen and checkpoint undo both read `session_file_baselines`, and a
-shell-first agent cannot fill that table. Git is the undo. A session that wants
+shell-first agent cannot fill that table, so it is gone. Git is the undo. A session that wants
 a snapshot can ask for `git stash` or a branch, under the same approval as any
 other command. [Reviewing changes with git](guides/code-review.md) is the guide.
 
@@ -209,29 +194,24 @@ page for the client is deleted rather than bannered.
 
 ## S5 — No docs viewer
 
-**Shipped.** The route is out of `chatRoutePaths`, `DocsScreen` and `ChatTray`
-are out of `ChatChrome`, and the toggle is out of the bar. `src/features/docs/`,
-`src/api/docs.ts`, and the docs store are deleted. A `#/docs` hash kept from an
-older build is rewritten to the chat on startup.
+**Shipped.** The route, `DocsScreen`, `ChatTray`, the toggle,
+`src/features/docs/`, `src/api/docs.ts`, and the docs store are deleted. A
+`#/docs` hash kept from an older build is rewritten to the chat on startup.
 
 The agent reads and writes markdown with the shell, so the model never needed
-`web_api/docs.rs`. The routes are compiled only with `--features docs-viewer`.
-`agent/docs/`, the change reconciliation and merge, stays unconditional so a
-return does not have to rebuild it.
+`web_api/docs.rs`. The routes, `agent/docs/` (the change reconciliation and
+merge), and the `robi.workspace.v1.file_changed` event are deleted.
 
 Docs search goes with the viewer, and its guide went with it. If search should
 survive as a standalone surface, it needs its own entry point, which is a
 different feature.
-
-What a return needs is in [feature-switches.md](design/core/feature-switches.md).
 
 ## S6 — Top-bar shell
 
 **Shipped.** `TopBar` renders one row over the window frame's strip: the workspace
 dropdown, back and forward, the session title (which is also the Recents menu),
 then New chat, Settings, and an overflow holding MCP marks and the API health
-row. `Sidebar` and `ChatHeader` remain in the tree as the legacy branch behind
-`showSurface('topBarShell')`; delete them a release after this shipped.
+row. `Sidebar`, `ChatHeader`, and the components only they used are deleted.
 
 Remove the permanent left sidebar and give the transcript the full window width.
 Everything the sidebar held moves into the top bar:
@@ -460,25 +440,22 @@ Unlike S1–S5 there was nothing worth keeping behind a Cargo feature:
 
 - **D1 — Is `read_file` really redundant?** **Settled: it went with the rest.**
   The trade is real — `read_file` reported truncation with an exact continuation
-  offset, and `sed`/`wc` is the only substitute. `--features read-tools` brings
-  it back on its own if traces show repeated `sed`/`wc` calls.
+  offset, and `sed`/`wc` is the only substitute. If traces show repeated
+  `sed`/`wc` calls, `git log` has the tool.
 - **D2 — Do checkpoints return as git-backed?** **Settled: no automatic
   journal.** A shell command is opaque, so no baseline is recorded and there is
   no in-app undo. The prompt points at `git diff`, `git stash`, and a branch. The
-  baseline table stays because the `edit-tools` restore path writes it.
+  baseline table is dropped.
 - **D3 — Diagnostics only, or all LSP tools?** **Settled: all five.** They share
   one hub, and leaving four registered buys nothing. The `lsp` setting is gone.
 - **D4 — Do docs routes leave with the UI, or stay for a future client?**
-  **Settled: they leave, behind `--features docs-viewer`.** `agent/docs/` stays
-  unconditional, so the reconciliation and merge path is intact for a return.
+  **Settled: they leave.** The routes and `agent/docs/` are deleted.
 - **D5 — One switch or two?** **Settled: one module of front-end flags, and one
-  Cargo feature per workstream.** `src/app/surfaces.ts` holds `docsViewer`,
-  `reviewScreen`, and `topBarShell`; `indexStatus` is gone with the index.
-  `topBarShell` is a layout flag that gates no backend behavior, which is what S6
-  shipping on its own required. The backend flags are in
-  [feature-switches.md](design/core/feature-switches.md).
+  Cargo feature per workstream, then neither.** The switches let each workstream
+  ship on its own. Once all nine had shipped, the flags and the code behind them
+  were deleted.
 - **D6 — What happens to `read_code`?** **Settled: deleted.** It lived behind
-  `read-tools` while the outline was still there. It was the last user of
+  a feature flag while the outline was still there. It was the last user of
   tree-sitter, so it went when the grammar crates did, rather than staying as a
   second `read_file`. A return means a parser and a new outline, not a flag.
 - **D7 — Does Ask get a shell?** **Settled: a read-only one.** With `grep` and

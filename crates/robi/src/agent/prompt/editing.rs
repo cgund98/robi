@@ -1,11 +1,8 @@
 //! The shell hints that replace the read and edit tools.
 //!
-//! When `read-tools` and `edit-tools` are off, the shell is the only way to read
-//! or change a file, so this block is the tool schema. Each line is reviewed
-//! copy: the quoted heredoc and the fail-closed replace are the two that carry
-//! correctness risk.
-//!
-//! Absent entirely when `read-tools` is on: the tools speak for themselves.
+//! The shell is the only way to read or change a file, so this block is the
+//! tool schema. Each line is reviewed copy: the quoted heredoc and the
+//! fail-closed replace are the two that carry correctness risk.
 
 use robi_core::prompt::PromptBlock;
 
@@ -15,25 +12,16 @@ pub struct ShellEditing;
 
 impl PromptSource for ShellEditing {
     fn load(&self) -> Option<PromptBlock> {
-        #[cfg(feature = "read-tools")]
-        {
-            None
-        }
-        #[cfg(not(feature = "read-tools"))]
-        {
-            Some(PromptBlock {
-                tag: Some("shell_editing"),
-                body: BODY.to_owned(),
-            })
-        }
+        Some(PromptBlock {
+            tag: Some("shell_editing"),
+            body: BODY.to_owned(),
+        })
     }
 }
 
-// Unused when `read-tools` restores the tools: `load` returns `None` there.
-#[cfg_attr(feature = "read-tools", allow(dead_code))]
 const BODY: &str = "\
 <shell_editing>
-There are no read or edit tools in this build. The shell is how you read, search,
+There are no read or edit tools. The shell is how you read, search,
 and change the workspace. These are the forms that work; prefer them over
 inventing your own.
 

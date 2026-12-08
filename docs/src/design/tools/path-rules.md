@@ -1,11 +1,8 @@
-# Read tools and path rules
+# Path rules and grants
 
-The default build registers none of the read tools: the shell reads and
-searches. This page is kept for the part that is still live, the session path
-filter and `grant`, which the shell sandbox enforces on every command. The four
-read tools come back with `--features read-tools`; their contract is at the end.
-`retrieve`, the other tool that survived S1, is in
-[shell-output.md](../compression/shell-output.md).
+The shell reads, searches, and edits the workspace. This page covers the session
+path filter and `grant`, which the shell sandbox enforces on every command.
+`retrieve` is in [shell-output.md](../compression/shell-output.md).
 
 | Topic | Where it belongs |
 |---|---|
@@ -50,9 +47,7 @@ its children are readable. A wildcard such as `^src/.*$` does not outrank
 the literal `.env` deny. An empty allow list means there are no exceptions.
 A write allow that beats a write deny also permits the read. An open write
 with no matching write deny does not. `allows_read` and `allows_write`
-are the methods a later shell sandbox calls. `skip_dir` is true when a
-non-root directory fails `allows_read`, so a walk does not descend into
-`.git`.
+are the methods the shell sandbox calls.
 
 The built-in deny patterns live in source and are always applied. Create
 stores `[]` for all four lists. A stored list is appended after that built-in
@@ -87,7 +82,7 @@ wins.
 ### Path arguments
 
 Every path argument goes through `workspace::resolve_path` before a tool
-reads it.
+uses it.
 
 1. A leading `~` or `~/` expands to `$HOME`. `~otheruser` is not expanded.
    It is a relative path whose first component is the literal `~otheruser`.
@@ -97,86 +92,23 @@ reads it.
    workspace root is kept. Its relative form starts with `..`, which the
    built-in deny matches until a more specific allow does.
 
-A search pattern or a glob is not a path and is not expanded. The same
-helper is what a later shell uses for its working directory and path
-arguments.
-
-### The read tools (`--features read-tools`)
-
-Each read runs on Tokio's blocking pool. `requires_approval` allows them
-without a prompt. A denied path is a tool error on `read_file`, `list_dir`,
-and the start path of `find` and `grep`; a denied file under an allowed
-directory is left out of `find` and `grep`.
-
-| Tool | Arguments | Result |
-|---|---|---|
-| `read_file` | `path`, optional 1-based `offset`, optional `limit` | `content`, `start_line`, `end_line`, `total_lines`. At most 32 KB. When `truncated` is true, `next_offset` is the line to pass next |
-| `list_dir` | optional `path`, defaulting to the workspace root | One level of `name` and `kind` (`file`, `dir`, or `symlink`). Denied children are omitted. `.gitignore` is not applied |
-| `find` | optional `pattern`, optional `path`, optional `glob`, optional `hidden`, optional `no_ignore` | Workspace-relative files. `glob` false matches a substring. `glob` true matches a glob. At most 50 files. Honors `.gitignore` and skips hidden files unless `no_ignore` or `hidden` is set. Symlinks are not followed |
-| `grep` | `pattern`, optional `path`, optional `regex`, optional `hidden`, optional `no_ignore` | `matches` of `path`, `line`, and `text`, plus `backend` |
-
-`find` walks with the `ignore` crate using ripgrep's defaults: `.gitignore`,
-global gitignore, `.ignore`, and hidden files. `hidden` and `no_ignore`
-mean the same thing they do for `grep`. A denied path is still omitted
-when those toggles are on.
-
-`grep` looks for `rg` on `PATH`. When it is there, the process is
-`--json`, with `-F` unless `regex` is true, and `-e` so a pattern that
-starts with `-` is not a flag. Ripgrep's own defaults stay on, including
-`.gitignore`, hidden files, and binary files. `hidden` adds `--hidden`.
-`no_ignore` adds `--no-ignore`. The model cannot pass a raw argument
-string.
-
-A deny-read pattern of the form `(^|/)name(/|$)` becomes an `rg --glob`
-exclusion (`!**/.git/**` for the default `.git` rule) so ripgrep does not
-walk that directory. The glob is omitted when an `allow_read` pattern
-matches a path inside that directory. Every match is still checked with
-`allows_read`, including when `no_ignore` is true, so a gitignored `.env`
-stays out of the result.
-
-When `rg` is missing, or the process fails to spawn, `grep` walks with
-the `ignore` crate and sets `fallback_reason`. The same two booleans
-apply. A non-zero ripgrep status other than "no matches" is a tool error
-and does not fall back. The walker skips a directory `skip_dir` rejects,
-skips a file that contains a NUL in its first 8 KB, and clips a long line
-to about 300 characters around the match.
-
-Both backends stop at 50 matches or 32 KB of match text. `truncated` is
-then true, and `hint` says to narrow the path or pattern and call again.
-`backend` is `ripgrep` or `builtin`.
-
-All four tools are `Concurrent`.
+A search pattern or a glob is not a path and is not expanded. The shell uses
+the same helper for its working directory and path arguments.
 
 ## Rejected alternatives
 
 - **One allow list for both directions.** A path that may be read is not
-  the same decision as a path that may be written. The shell and the edit
-  tools need the split.
+  the same decision as a path that may be written. The shell's read-only and
+  read-write sandboxes need the split.
 - **An immutable deny floor under the session lists.** The lists are the
   policy the user edits. A floor that survives `PATCH` would make "saved
   and modified" mean something else. Approval for protected paths is a
   later gate, not a second copy of these lists.
-- **Forcing `--hidden` and `--no-ignore`.** That throws away ripgrep's
-  `.gitignore` behavior. The two flags are opt-in booleans instead.
-- **A free-form `rg` argument string.** The model could pass a flag that
-  reads outside the workspace. The schema exposes the two booleans.
-- **The `ignore` crate as the only search engine.** Ripgrep is faster on
-  a large tree. The crate is the fallback so a machine without `rg` still
-  searches, and so that fallback honors `.gitignore` the same way.
 
 ## Failure modes
 
 - A path outside the workspace, including one reached through a symlink, is
-  `path is not allowed` until a grant allow matches it. The relative form
-  starts with `..`.
-- A denied start path is `path is not allowed`, plus the workspace-relative
-  path. Contents are not returned.
-- A missing file is `file not found`. A directory passed to `read_file` is
-  `path is a directory`. A non-UTF-8 file is `file is not utf-8`.
-- An empty `grep` pattern, a regex that does not compile, or a glob that
-  does not compile is `invalid arguments`. The tool does not run.
-- `$HOME` unset makes a `~/` argument fail before any read.
-- Cancellation drops the ripgrep child (`kill_on_drop`) and returns
-  `cancelled`.
+  denied until a grant allow matches it. The relative form starts with `..`.
+- `$HOME` unset makes a `~/` argument fail before the command runs.
 - A stored list that no longer compiles (a row written by something other
   than `PATCH`) fails the tool call. `PATCH` is what keeps new lists valid.

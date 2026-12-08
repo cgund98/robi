@@ -6,15 +6,12 @@
 use crate::domain::chat_session::lease::MemoryLocks;
 use std::sync::Arc;
 
-use robi_core::ids::SessionId;
-use robi_core::tool::ToolRun;
-use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::context::ToolContext;
 use crate::adapters::{
-    chat_session::repo::SqliteChatSessionRepository, file_change::repo::SqliteFileChangeRepository,
-    sqlite, workspace::repo::SqliteWorkspaceRepository,
+    chat_session::repo::SqliteChatSessionRepository, sqlite,
+    workspace::repo::SqliteWorkspaceRepository,
 };
 use crate::domain::{
     chat_session::{
@@ -27,9 +24,6 @@ use crate::domain::{
 pub(crate) struct Harness {
     pub(crate) ctx: Arc<ToolContext>,
     pub(crate) root: std::path::PathBuf,
-    /// Read by the `edit-tools` tests only.
-    #[cfg_attr(not(feature = "edit-tools"), allow(dead_code))]
-    pub(crate) session_id: SessionId,
 }
 
 pub(crate) async fn harness() -> Harness {
@@ -67,31 +61,16 @@ pub(crate) async fn harness() -> Harness {
     let canonical = std::fs::canonicalize(&root).unwrap();
     let ctx = Arc::new(ToolContext {
         session_id: chat.id,
-        workspace_id: chat.workspace_id,
         root: canonical,
         sessions,
-        file_changes: Arc::new(SqliteFileChangeRepository::new(pool)),
         originals: None,
         settings: None,
-        events: None,
     });
-    Harness {
-        ctx,
-        root,
-        session_id: chat.id,
-    }
+    Harness { ctx, root }
 }
 
 impl Drop for Harness {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
     }
-}
-
-#[cfg_attr(
-    not(any(feature = "edit-tools", feature = "read-tools")),
-    allow(dead_code)
-)]
-pub(crate) fn run() -> ToolRun {
-    ToolRun::new(CancellationToken::new())
 }

@@ -1,34 +1,26 @@
-//! Per-session inputs the read tools share.
+//! Per-session inputs the tools share.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use robi_core::error::ToolError;
-use robi_core::ids::{SessionId, WorkspaceId};
+use robi_core::ids::SessionId;
 
 use crate::agent::sandbox::project_files;
 use crate::agent::workspace::{resolve_path, user_home, PathFilter, ResolvedPath};
 use crate::domain::chat_session::service::ChatSessionService;
-use crate::domain::events::EventBus;
-use crate::domain::file_change::repo::FileChangeRepository;
 use crate::domain::settings::store::SettingsStore;
 
 /// The workspace and the session whose path rules a tool call reloads.
 pub struct ToolContext {
     pub session_id: SessionId,
-    /// The workspace this session belongs to, the `file_changed` subject.
-    pub workspace_id: WorkspaceId,
     pub root: PathBuf,
     pub sessions: Arc<ChatSessionService>,
-    pub file_changes: Arc<dyn FileChangeRepository>,
     /// Capped shell streams. Absent in tests that do not compress.
     pub originals: Option<Arc<dyn crate::agent::compress::OriginalStore>>,
     /// Live settings. Each path-filter and sandbox build reads
     /// `path_allow_read` and `path_allow_write` from here. Absent in tests.
     pub settings: Option<Arc<dyn SettingsStore>>,
-    /// The event bus. An edit tool announces the path it wrote here. Absent in
-    /// tests that do not publish.
-    pub events: Option<Arc<EventBus>>,
 }
 
 impl ToolContext {
@@ -224,11 +216,6 @@ pub fn display_path(path: &ResolvedPath) -> String {
     } else {
         path.relative.clone()
     }
-}
-
-#[cfg(feature = "read-tools")]
-pub fn denied(path: &ResolvedPath) -> ToolError {
-    ToolError::Failed(format!("path is not allowed: {}", display_path(path)))
 }
 
 async fn setting_text(settings: &Arc<dyn SettingsStore>, key: &str) -> String {

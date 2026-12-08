@@ -3,8 +3,8 @@
 //! One process per home directory used to be the rule, enforced by an advisory
 //! lock the terminal took for its whole life. That refused too much: two
 //! terminals in one workspace could not coexist. This module is the replacement.
-//! A lock covers one value — a chat session, a workspace file, the startup work,
-//! the settings files — and it is taken when that value is touched rather than
+//! A lock covers one value — a chat session, the startup work, the settings
+//! files — and it is taken when that value is touched rather than
 //! when the process starts.
 //!
 //! # Two scopes, one lock
@@ -22,9 +22,9 @@
 //! # What waits, and what does not
 //!
 //! Ownership refuses at once ([`Wait::None`]): the holder is usually mid-turn, so
-//! waiting only delays a refusal that is already decided. Edits wait
-//! ([`Wait::UpTo`]) up to [`LOCK_TIMEOUT`], because contention there is short and
-//! losing a race to another process should not fail a turn.
+//! waiting only delays a refusal that is already decided. Startup and settings
+//! writes wait ([`Wait::UpTo`]) up to [`LOCK_TIMEOUT`], because contention there
+//! is short and losing a race to another process should not fail.
 //!
 //! No lock expires on a timer. The operating system drops a file lock when the
 //! owning descriptor closes, including on `kill -9`, so there is no heartbeat, no
@@ -35,11 +35,11 @@ use std::time::{Duration, Instant};
 
 use robi_core::ids::SessionId;
 
-/// How long an edit waits for a lock another process holds.
+/// How long a bounded wait lasts for a lock another process holds.
 ///
-/// Ten seconds, the same order as the connection pool's `busy_timeout`. A tool
-/// that loses a race to another process waits this out instead of failing a turn
-/// over a write that was going to take milliseconds.
+/// Ten seconds, the same order as the connection pool's `busy_timeout`. A writer
+/// that loses a race to another process waits this out instead of failing over
+/// work that was going to take milliseconds.
 pub const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How often a bounded wait retries while the lock is held.
@@ -50,8 +50,6 @@ pub const RETRY_INTERVAL: Duration = Duration::from_millis(50);
 pub enum Resource {
     /// One chat session, covering its row, its transcript, and its `blobs.redb`.
     Session(SessionId),
-    /// One workspace file, for the length of a read-modify-write.
-    Path(PathBuf),
     /// The work `build_app_state` does before a front end exists: migrations,
     /// blob evacuation, the session prune, and the turn-display reconcile.
     Startup,
@@ -60,19 +58,13 @@ pub enum Resource {
 }
 
 impl Resource {
-    /// The resource for a workspace file.
-    pub fn path(path: impl Into<PathBuf>) -> Self {
-        Self::Path(path.into())
-    }
-
     /// How the resource reads in a refusal, after "held by another process".
     ///
     /// A session is named by the caller, which has the title. This is the
-    /// fallback: a path, or a word for the two singletons.
+    /// fallback: a word for the two singletons.
     pub fn describe(&self) -> String {
         match self {
             Self::Session(id) => format!("chat {id}"),
-            Self::Path(path) => path.display().to_string(),
             Self::Startup => "startup".to_owned(),
             Self::Settings => "the settings files".to_owned(),
         }
@@ -341,23 +333,9 @@ pub fn lock_path(settings_dir: &Path, resource: &Resource) -> PathBuf {
     let root = settings_dir.join("locks");
     match resource {
         Resource::Session(id) => root.join("sessions").join(format!("{id}.lock")),
-        Resource::Path(path) => root.join("paths").join(format!("{}.lock", path_key(path))),
         Resource::Startup => root.join("startup.lock"),
         Resource::Settings => root.join("settings.lock"),
     }
-}
-
-/// A stable file name for an absolute path.
-///
-/// Hashed rather than escaped: a path is bounded by nothing the filesystem
-/// accepts, and a hash of the absolute path is unique enough that two different
-/// paths cannot collide in practice.
-pub fn path_key(path: &Path) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(path.to_string_lossy().as_bytes());
-    let digest = hasher.finalize();
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]
@@ -417,7 +395,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_edit_waits_out_the_window_then_refuses() {
-        let resource = Resource::path("/workspace/src/lib.rs");
+        let resource = Resource::Settings;
         let locks = SelectiveLocks {
             held: vec![resource.clone()],
         };
@@ -432,7 +410,7 @@ mod tests {
             elapsed < wait + RETRY_INTERVAL * 4,
             "and no longer: {elapsed:?}"
         );
-        assert!(error.message().contains("src/lib.rs"), "{error}");
+        assert!(error.message().contains("settings files"), "{error}");
     }
 
     #[tokio::test]
@@ -470,20 +448,11 @@ mod tests {
     }
 
     #[test]
-    fn a_path_key_is_stable_and_distinct() {
-        let a = path_key(Path::new("/workspace/src/lib.rs"));
-        assert_eq!(a, path_key(Path::new("/workspace/src/lib.rs")));
-        assert_ne!(a, path_key(Path::new("/workspace/src/main.rs")));
-        assert_eq!(a.len(), 64);
-    }
-
-    #[test]
     fn a_refusal_names_the_resource_and_the_pid() {
-        let resource = Resource::path("/workspace/README.md");
-        let error = LeaseError::held(&resource, LeaseHolder::new(991, Scope::Turn));
+        let error = LeaseError::held(&Resource::Settings, LeaseHolder::new(991, Scope::Turn));
         assert_eq!(
             error.message(),
-            "/workspace/README.md is held by another process (turn 991)"
+            "the settings files is held by another process (turn 991)"
         );
     }
 }

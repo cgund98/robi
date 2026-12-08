@@ -12,7 +12,7 @@ with `sandbox_mechanism = "container"`.
 The tool contract, its arguments, and its approval rules are in
 [shell-tool.md](shell-tool.md). The output pipeline that collapses a long log is
 in [shell-output.md](../compression/shell-output.md). Path rules and the file
-floor are in [read-tools.md](read-tools.md).
+floor are in [path-rules.md](path-rules.md).
 
 ## What this page does not cover
 
@@ -22,7 +22,7 @@ floor are in [read-tools.md](read-tools.md).
 | The bubblewrap and Seatbelt profiles | [shell-tool.md](shell-tool.md). Both stay and both keep working |
 | What the image installs | `resources/docker/agent-base.Dockerfile`, versioned with the repository |
 | Settings for other subsystems | [persistence.md](../persistence/persistence.md), which owns the store |
-| Session grants and the path filter for file tools | [read-tools.md](read-tools.md) |
+| Session grants and the path filter for file tools | [path-rules.md](path-rules.md) |
 | Keeping more than 256 KiB of a command's output | A later change to the compressor. See [Output and retrieve](#output-and-retrieve) |
 | Remote or multi-tenant execution | Later. This container runs on the user's machine and trusts that machine |
 

@@ -13,7 +13,7 @@ and its failure modes. It is the design doc for **M0** in the
 | Topic | Where it belongs |
 |---|---|
 | Provider wire formats, SSE parsing, retries, the delta enum's full definition | `docs/src/design/providers/providers-streaming.md` (M1) |
-| Which paths need approval, grants, the policy floor | [read-tools.md](../tools/read-tools.md), [approvals](../../concepts/approvals.md) |
+| Which paths need approval, grants, the policy floor | [path-rules.md](../tools/path-rules.md), [approvals](../../concepts/approvals.md) |
 | Store schema, migrations, how a session is listed and resumed | `docs/src/design/persistence/persistence.md` (M2) |
 | Who may call `user_input`, and how a newer instruction interrupts a running one | [chat-runtime.md](../shell/chat-runtime.md) (M2) |
 | UI event stream: CloudEvents envelope, fan-out, SSE | [events-sse.md](../shell/events-sse.md) (M2) |

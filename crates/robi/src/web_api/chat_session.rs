@@ -565,15 +565,9 @@ mod tests {
                 store: Arc::new(MemorySettingsStore::new()) as Arc<dyn SettingsStore>,
             }),
             event_bus: Arc::new(EventBus::new()),
-            file_changes: Arc::new(
-                crate::adapters::file_change::repo::SqliteFileChangeRepository::new(Arc::clone(
-                    &pool,
-                )),
-            ),
             mcp: None,
             originals: Arc::new(crate::agent::compress::MemoryOriginals::default()),
             image_source: Arc::new(crate::adapters::chat_image_store::MemoryImageStore::new()),
-            docs_edits: Arc::new(crate::agent::docs::DocsEditCache::default()),
             locks: Arc::new(crate::domain::chat_session::lease::MemoryLocks::new()),
         }
     }
