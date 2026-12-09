@@ -342,6 +342,72 @@ pub struct Worktree {
     pub message: Option<String>,
     /// When the current phase began. `None` when no phase is set.
     pub phase_started_at: Option<DateTime<Utc>>,
+    /// The merge the user started and has not finished or aborted. Kept on the
+    /// row so a merge that stopped for a conflict lands where the user asked,
+    /// after a restart too. `None` when no merge is running.
+    pub merge: Option<MergeRequest>,
+}
+
+/// How a merge lands the session branch on its target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeStrategy {
+    /// A `--no-ff` merge commit on the target.
+    Merge,
+    /// One commit on the target with the session's changes.
+    Squash,
+    /// The session's commits replayed on the target, then a fast-forward. The
+    /// default: a linear history with the agent's commits kept.
+    #[default]
+    Rebase,
+}
+
+impl MergeStrategy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::Squash => "squash",
+            Self::Rebase => "rebase",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "merge" => Ok(Self::Merge),
+            "squash" => Ok(Self::Squash),
+            "rebase" => Ok(Self::Rebase),
+            _ => Err(format!(
+                "unknown merge strategy: {value}. Use merge, squash, or rebase"
+            )),
+        }
+    }
+}
+
+/// What the user chose in the merge dialog, stored for the whole merge.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MergeRequest {
+    /// The local branch the work lands on, for example `main` or
+    /// `feature/ENG-123`.
+    pub target: String,
+    /// The commit a new target branch starts from. `None` when the target
+    /// existed when the merge started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// What `from` was picked as, for the message: `main`, or the base ref.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_label: Option<String>,
+    pub strategy: MergeStrategy,
+    /// The commit message for `merge` and `squash`.
+    pub message: String,
+    /// Remove the tree once the merge lands.
+    pub remove: bool,
+    /// The target commit the tree integrated, set once that step is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integrated: Option<String>,
+    /// What `[worktrees.merge] check` printed when it failed, until a fix
+    /// passes or the user lands anyway.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_failed: Option<String>,
 }
 
 impl Worktree {
@@ -356,6 +422,7 @@ impl Worktree {
             setup_phase: None,
             message: Some(reason.into()),
             phase_started_at: None,
+            merge: None,
         }
     }
 }
@@ -371,8 +438,13 @@ pub enum WorktreeState {
     Ready,
     /// A setup command failed. The turn waits for retry or a decision.
     SetupFailed,
-    /// The worktree was removed. The row is read only for its history.
+    /// The tree was removed from disk and the chat kept. The branch may still
+    /// exist, with a snapshot of the uncommitted work beside it. The next send
+    /// makes the tree again.
     Removed,
+    /// The work landed on a target branch and the tree was removed. The next
+    /// send makes a new tree, on a new branch, from that target.
+    Merged,
     /// The session will never have one: not a git repository, a subdirectory of
     /// one, or submodules. The session works in the workspace root, as before.
     #[default]
@@ -387,6 +459,7 @@ impl WorktreeState {
             Self::Ready => "ready",
             Self::SetupFailed => "setup_failed",
             Self::Removed => "removed",
+            Self::Merged => "merged",
             Self::Root => "root",
         }
     }
@@ -398,6 +471,7 @@ impl WorktreeState {
             "ready" => Ok(Self::Ready),
             "setup_failed" => Ok(Self::SetupFailed),
             "removed" => Ok(Self::Removed),
+            "merged" => Ok(Self::Merged),
             "root" => Ok(Self::Root),
             _ => Err(format!("unknown worktree state: {value}")),
         }
@@ -410,9 +484,15 @@ impl WorktreeState {
 
     /// Whether this state counts against `worktree_max_per_workspace`.
     ///
-    /// A removed worktree holds no disk, and a `root` session never had one.
+    /// A removed or merged worktree holds no disk, and a `root` session never
+    /// had one.
     pub fn holds_a_worktree(self) -> bool {
-        !matches!(self, Self::Removed | Self::Root)
+        !matches!(self, Self::Removed | Self::Merged | Self::Root)
+    }
+
+    /// A tree that is off disk but that the next send makes again.
+    pub fn is_parked(self) -> bool {
+        matches!(self, Self::Removed | Self::Merged)
     }
 }
 

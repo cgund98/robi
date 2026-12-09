@@ -23,6 +23,7 @@ pub mod models;
 pub mod settings;
 pub mod state;
 pub mod workspace;
+pub mod worktree;
 
 pub fn router(state: AppState) -> Router {
     let router = Router::new()
@@ -30,6 +31,7 @@ pub fn router(state: AppState) -> Router {
         .with_state(state.clone())
         .merge(workspace::router(state.clone()))
         .merge(chat_session::router(state.clone()))
+        .merge(worktree::router(state.clone()))
         .merge(chat_message::router(state.clone()))
         .merge(settings::router(state.clone()))
         .merge(models::router(state.clone()))
@@ -104,6 +106,16 @@ async fn health_check() -> &'static str {
         chat_session::delete_chat_session,
         chat_session::get_worktree,
         chat_session::decide_worktree,
+        worktree::list_worktrees,
+        worktree::remove_orphan,
+        worktree::remove_worktree,
+        worktree::commit_worktree,
+        worktree::preview_merge,
+        worktree::start_merge,
+        worktree::continue_merge,
+        worktree::abort_merge,
+        worktree::take_side,
+        worktree::ask_agent,
         chat_message::submit_instruction,
         chat_message::list_chat_messages,
         chat_message::get_chat_message,
@@ -133,6 +145,18 @@ async fn health_check() -> &'static str {
         chat_session::WorktreeBody,
         chat_session::WorktreeDetail,
         chat_session::WorktreeDecision,
+        worktree::WorktreeListBody,
+        worktree::WorktreeEntryBody,
+        worktree::OrphanBody,
+        worktree::RemovedWorktree,
+        worktree::CommitWorktree,
+        worktree::StartMerge,
+        worktree::ContinueMerge,
+        worktree::TakeSide,
+        worktree::AskAgent,
+        worktree::MergeStatusBody,
+        worktree::MergeBranchBody,
+        worktree::MergePreviewBody,
         chat_session::ModelConfigBody,
         chat_session::ModeOverrideBody,
         chat_session::ModelConfigPatch,

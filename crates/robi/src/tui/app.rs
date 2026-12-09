@@ -19,7 +19,7 @@
 //! subscriber falls behind (`make_room` in `domain/events`), so a transcript
 //! rendered from deltas would silently lose tokens.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -31,6 +31,7 @@ use robi_core::message::{Message, ToolCall};
 
 use crate::adapters::model_source::{EffectiveChoice, ModeDefaults};
 use crate::agent::providers::ModelInfo;
+use crate::agent::worktree::merge::{Ask, MergeStatus, Side};
 use crate::domain::chat_message::attachment::{MAX_ATTACHMENTS, MAX_TEXT_TOTAL_BYTES};
 use crate::domain::chat_message::runtime::SubmitOutcome;
 use std::sync::Arc;
@@ -56,12 +57,13 @@ use crate::tui::state::audit::AuditLog;
 use crate::tui::state::completion::{Completion, SkillEntry};
 use crate::tui::state::composer::Attachment;
 use crate::tui::state::composer::Composer;
-use crate::tui::state::confirm::{Confirm, Target};
+use crate::tui::state::confirm::{Confirm, SessionTree, Target};
 use crate::tui::state::detail::Detail;
 use crate::tui::state::facts::Facts;
 use crate::tui::state::help::HelpView;
 use crate::tui::state::landing::Greeting;
 use crate::tui::state::manage::ManageView;
+use crate::tui::state::merge::{self as merge_state, MergeView};
 use crate::tui::state::models::Picker;
 use crate::tui::state::prompt::{Prompt, PromptKind};
 use crate::tui::state::sessions::{self, Mark, SessionsView};
@@ -72,6 +74,7 @@ use crate::tui::state::status::Status;
 use crate::tui::state::transcript::{pending_calls, Transcript};
 use crate::tui::state::workspaces::{self, Screen, WorkspacesView, RECENT_LIMIT};
 use crate::tui::state::worktree::{self as worktree_view, Card, WorktreeView};
+use crate::tui::state::worktrees::{Row as WorktreeRow, WorktreesView};
 use crate::tui::state::{Focus, Mode, Notice, Phase};
 use crate::tui::view;
 
@@ -217,10 +220,6 @@ pub struct App {
     worktree: WorktreeView,
     /// Sessions whose "no worktree" reason was already shown once.
     root_noted: BTreeSet<SessionId>,
-    /// Instructions the runtime holds until the session's worktree is ready,
-    /// with the user-message count at the time. Dropped when that session's
-    /// turn starts; the transcript keeps drawing it until the message is stored.
-    held: HashMap<SessionId, (String, usize)>,
     /// A rename the service has not answered yet, so a refusal can reopen the
     /// field with the title that was typed.
     pending_rename: Option<(SessionId, String)>,
@@ -274,6 +273,10 @@ pub struct App {
     settings_generation: u64,
     /// The MCP config paths, read when the MCP section is first opened.
     mcp_config: Option<McpPaths>,
+    /// The `/worktrees` view: the list as last read and its selection.
+    worktrees: WorktreesView,
+    /// The merge view, while it is open.
+    merge: Option<MergeView>,
 }
 
 impl App {
@@ -323,7 +326,6 @@ impl App {
             running: BTreeSet::new(),
             worktree: WorktreeView::default(),
             root_noted: BTreeSet::new(),
-            held: HashMap::new(),
             pending_rename: None,
             workspaces_generation: 0,
             sessions_generation: 0,
@@ -351,6 +353,8 @@ impl App {
             audit: AuditLog::new(),
             settings_generation: 0,
             mcp_config: None,
+            worktrees: WorktreesView::default(),
+            merge: None,
         }
     }
 
@@ -650,6 +654,18 @@ impl App {
         let worktree = session.worktree.as_ref()?;
         let detail = self.worktree.detail(session.id);
         match worktree_view::card(Some(worktree))? {
+            Card::Merge => {
+                let request = worktree.merge.as_ref()?;
+                Some((
+                    Card::Merge,
+                    worktree_view::merge_lines(
+                        request,
+                        self.worktree.merge(session.id),
+                        self.worktree.merge_selected(),
+                        &worktree.path,
+                    ),
+                ))
+            }
             Card::Approval => Some((Card::Approval, worktree_view::approval_lines(detail))),
             Card::Failed => Some((
                 Card::Failed,
@@ -659,6 +675,28 @@ impl App {
                 ),
             )),
         }
+    }
+
+    /// The `/worktrees` view's state.
+    pub fn worktrees_view(&self) -> &WorktreesView {
+        &self.worktrees
+    }
+
+    /// Whether the `/worktrees` view is on the stack.
+    pub fn worktrees_open(&self) -> bool {
+        self.modes.contains(&Mode::Worktrees)
+    }
+
+    /// The merge view, while it is open.
+    pub fn merge_view(&self) -> Option<&MergeView> {
+        self.merge
+            .as_ref()
+            .filter(|_| self.modes.contains(&Mode::Merge))
+    }
+
+    /// The clock the worktree rows measure idle time against.
+    pub fn worktree_now(&self) -> chrono::DateTime<chrono::Utc> {
+        self.worktree.now()
     }
 
     /// Rows the composer band takes: the field, or the worktree card in its place.
@@ -896,6 +934,14 @@ impl App {
                 self.reconcile_manage();
             }
             Mode::Settings => self.settings.editor_insert(&one_line(text)),
+            Mode::Merge => {
+                let ticks = self.ticks;
+                if let Some(merge) = self.merge.as_mut() {
+                    if merge.insert_text(&one_line(text)) {
+                        merge.schedule(ticks, merge_state::PREVIEW_DELAY_TICKS);
+                    }
+                }
+            }
             Mode::Chat if self.focus.is_composer() && !self.composer.sending() => {
                 self.composer.insert_text(&pasted_lines(text));
                 self.refresh_completion();
@@ -937,6 +983,21 @@ impl App {
                 _ => self.settings.editor_input(&key),
             }
             return;
+        }
+        // The merge card's file selection takes the arrows while the card is in
+        // the composer's place: there is no field under it for them to move in.
+        if self.mode() == Mode::Chat
+            && self.focus.is_composer()
+            && key.modifiers.is_empty()
+            && matches!(key.code, KeyCode::Up | KeyCode::Down)
+        {
+            if let (Some((Card::Merge, _)), Some(session)) =
+                (self.worktree_card(), self.view.open_session_id)
+            {
+                let delta = if key.code == KeyCode::Up { -1 } else { 1 };
+                self.worktree.select_merge_file(session, delta);
+                return;
+            }
         }
         match keys::command(self.mode(), self.focus, &key) {
             Some(Command::Quit) => self.quit_or_refuse(),
@@ -1000,6 +1061,43 @@ impl App {
             Some(Command::CloseHelp) => self.close_help(),
             Some(Command::CompleteAccept) => self.accept_completion(),
             Some(Command::CompleteDismiss) => self.dismiss_completion(),
+            Some(Command::CloseWorktrees) => self.close_worktrees(),
+            Some(Command::WorktreeMerge) => self.merge_selected_worktree(),
+            Some(Command::WorktreeCopyPath) => self.show_worktree_path(),
+            Some(Command::MergeSubmit) => self.merge_submit(),
+            Some(Command::CloseMerge) => self.close_merge(),
+            Some(Command::MergeComplete) => {
+                let ticks = self.ticks;
+                if let Some(merge) = self.merge.as_mut() {
+                    if merge.complete() {
+                        merge.schedule(ticks, merge_state::PREVIEW_DELAY_TICKS);
+                    }
+                }
+            }
+            Some(Command::MergeField) => {
+                if let Some(merge) = self.merge.as_mut() {
+                    merge.switch_field();
+                }
+            }
+            Some(Command::MergeToggleFrom) => {
+                let ticks = self.ticks;
+                if let Some(merge) = self.merge.as_mut() {
+                    merge.toggle_from();
+                    merge.schedule(ticks, 0);
+                }
+                self.issue_merge_preview();
+            }
+            Some(Command::MergeCycleStrategy) => {
+                if let Some(merge) = self.merge.as_mut() {
+                    merge.cycle_strategy();
+                }
+            }
+            Some(Command::MergeToggleRemove) => {
+                if let Some(merge) = self.merge.as_mut() {
+                    merge.toggle_remove();
+                }
+            }
+            Some(Command::MergeCommit) => self.merge_commit(),
             None => self.unclaimed(key),
         }
     }
@@ -1118,6 +1216,14 @@ impl App {
                 self.reconcile_manage();
             }
             Mode::Settings => self.settings_input(&key),
+            Mode::Merge => {
+                let ticks = self.ticks;
+                if let Some(merge) = self.merge.as_mut() {
+                    if merge.input(&key) {
+                        merge.schedule(ticks, merge_state::PREVIEW_DELAY_TICKS);
+                    }
+                }
+            }
             Mode::Chat if self.focus.is_composer() && self.worktree_key(&key) => {}
             Mode::Chat if self.focus.is_composer() && !self.composer.sending() => {
                 self.composer.input(&key);
@@ -1149,10 +1255,13 @@ impl App {
     /// `Esc` (or `Ctrl-C`) is the documented interrupt. So this refuses and
     /// says so.
     fn submit(&mut self) {
-        if self.worktree_card().is_some() {
+        if let Some((card, _)) = self.worktree_card() {
             // The field is behind the card; a send now would only replace the
             // held message without the reader seeing what they sent.
-            self.notice = Some(Notice::info("decide the worktree setup first"));
+            self.notice = Some(Notice::info(match card {
+                Card::Merge => "finish or abort the merge first",
+                Card::Approval | Card::Failed => "decide the worktree setup first",
+            }));
             return;
         }
         if self.composer.is_blank() {
@@ -1261,6 +1370,8 @@ impl App {
             BuiltIn::Attach => self.attach(run.argument),
             BuiltIn::Detach => self.detach(run.argument),
             BuiltIn::Open => self.open_file(run.argument),
+            BuiltIn::Worktrees => self.open_worktrees(),
+            BuiltIn::Merge => self.merge_open_session(run.argument),
         }
         // `verdict` enforces `Arg::Required` and rejects a surplus word on
         // `Arg::None`; the arms above take the argument `None` or `Some`.
@@ -2001,6 +2112,14 @@ impl App {
             self.close_manage();
             return;
         }
+        if self.mode() == Mode::Merge {
+            self.close_merge();
+            return;
+        }
+        if self.mode() == Mode::Worktrees {
+            self.close_worktrees();
+            return;
+        }
         // The three views that own the frame close the way their own `Esc` does.
         // Before this branch they fell through to `quit`, which the keyboard
         // table never promised: `Ctrl-C` closes an overlay, and reading the help
@@ -2468,6 +2587,46 @@ impl App {
         self.enter(Mode::Prompt);
     }
 
+    /// What a delete of `session` removes on disk, or `None` with no tree.
+    fn session_tree(&self, session: SessionId) -> Option<SessionTree> {
+        let worktree = self
+            .sessions
+            .iter()
+            .find(|row| row.id == session)?
+            .worktree
+            .as_ref()
+            .filter(|worktree| worktree.state.holds_a_worktree())?;
+        Some(SessionTree {
+            branch: worktree.branch.clone(),
+            counts: self
+                .worktree
+                .detail(session)
+                .map(|detail| (detail.commits, detail.uncommitted)),
+        })
+    }
+
+    /// Put fresh worktree counts into an open delete question for `session`.
+    fn refresh_delete_confirm(&mut self, session: SessionId) {
+        let Some(confirm) = &self.confirm else {
+            return;
+        };
+        if confirm.target != Target::DeleteSession(session) {
+            return;
+        }
+        let Some(row) = self.sessions.iter().find(|row| row.id == session) else {
+            return;
+        };
+        let title = sessions::display_title(row).to_owned();
+        let running = self.is_running(session);
+        let tree = self.session_tree(session);
+        self.confirm = Some(Confirm::delete_session(
+            session,
+            &title,
+            running,
+            tree.as_ref(),
+        ));
+    }
+
     /// `Ctrl-D` or `Del`: ask before removing the selected row.
     fn delete_selected(&mut self) {
         match self.mode() {
@@ -2478,8 +2637,18 @@ impl App {
                 let title = sessions::display_title(session).to_owned();
                 let id = session.id;
                 let running = self.is_running(id);
-                self.confirm = Some(Confirm::delete_session(id, &title, running));
+                let has_tree = session
+                    .worktree
+                    .as_ref()
+                    .is_some_and(|worktree| worktree.state.holds_a_worktree());
+                let tree = self.session_tree(id);
+                self.confirm = Some(Confirm::delete_session(id, &title, running, tree.as_ref()));
                 self.enter(Mode::Confirm);
+                // The counts change while the agent works: read them now, and
+                // the question gains them when they land.
+                if has_tree {
+                    self.actions.push(Action::LoadWorktree { session: id });
+                }
             }
             Mode::Manage => {
                 let Some(workspace) = self.manage_selected() else {
@@ -2490,6 +2659,7 @@ impl App {
                 self.confirm = Some(Confirm::delete_workspace(id, &name));
                 self.enter(Mode::Confirm);
             }
+            Mode::Worktrees => self.remove_selected_worktree(),
             _ => {}
         }
     }
@@ -2512,6 +2682,12 @@ impl App {
             Target::McpTrust { workspace, enable } => {
                 self.actions
                     .push(Action::SetMcpProjectTrust { workspace, enable });
+            }
+            Target::RemoveWorktree(session) => {
+                self.actions.push(Action::RemoveWorktree { session });
+            }
+            Target::RemoveOrphan { workspace, name } => {
+                self.actions.push(Action::RemoveOrphan { workspace, name });
             }
         }
     }
@@ -2570,6 +2746,20 @@ impl App {
                     self.focus = Focus::Composer;
                 }
             }
+            Mode::Worktrees => match self.worktrees.selected_row() {
+                Some(WorktreeRow::Entry(entry)) => {
+                    let id = entry.session;
+                    self.leave_mode(Mode::Worktrees);
+                    self.open_from_list(id);
+                    self.focus = Focus::Composer;
+                }
+                Some(WorktreeRow::Orphan(_)) => {
+                    self.notice = Some(Notice::info(
+                        "a leftover directory has no chat \u{2014} x removes it",
+                    ));
+                }
+                None => {}
+            },
             _ => {}
         }
     }
@@ -2653,6 +2843,7 @@ impl App {
                 self.manage.select(delta, rows);
             }
             Mode::Models => self.list_move_models(delta),
+            Mode::Worktrees => self.worktrees.select(delta),
             Mode::Settings => {
                 let rows = self.settings_rows().len();
                 self.settings.select(delta, rows);
@@ -2688,6 +2879,7 @@ impl App {
                 self.manage.select(delta * LIST_PAGE as isize, rows);
             }
             Mode::Models => self.list_move_models(delta * LIST_PAGE as isize),
+            Mode::Worktrees => self.worktrees.select(delta * LIST_PAGE as isize),
             Mode::Settings => {
                 let rows = self.settings_rows().len();
                 self.settings.page(delta, rows, LIST_PAGE);
@@ -2835,6 +3027,7 @@ impl App {
         // dots advance whether or not a turn is running.
         self.ticks = self.ticks.wrapping_add(1);
         self.worktree.tick(chrono::Utc::now());
+        self.issue_merge_preview();
         if self.status.due() {
             self.actions.push(Action::Probe);
         }
@@ -2857,6 +3050,9 @@ impl App {
         match envelope.event_type.as_str() {
             SESSION_CREATED | SESSION_UPDATED | SESSION_DELETED => {
                 self.load_sessions();
+                if self.worktrees_open() {
+                    self.load_worktrees();
+                }
                 return;
             }
             SESSION_WORKTREE => {
@@ -2914,7 +3110,6 @@ impl App {
                 match envelope.event_type.as_str() {
                     TURN_STARTED => {
                         self.running.insert(other);
-                        self.held.remove(&other);
                     }
                     TURN_FINISHED => {
                         self.running.remove(&other);
@@ -2927,9 +3122,6 @@ impl App {
 
         match envelope.event_type.as_str() {
             TURN_STARTED => {
-                // The held text is running now. The transcript keeps its copy
-                // until the stored message replaces it, so nothing flickers.
-                self.held.remove(&open);
                 self.activity.start(Phase::Thinking);
                 // The overlay's mark must not wait for a list read.
                 self.running.insert(open);
@@ -2966,6 +3158,14 @@ impl App {
                     self.sync_reason_label();
                 } else {
                     self.close_approval();
+                    // A turn that answered the merge card's request may have
+                    // resolved the conflict; the card reads git again.
+                    if self
+                        .open_worktree()
+                        .is_some_and(|worktree| worktree.merge.is_some())
+                    {
+                        self.actions.push(Action::LoadMergeStatus { session: open });
+                    }
                     // On the transcript, not the strip: the reload below is a
                     // read that succeeds, and a successful read clears the
                     // strip, so a failure put there was gone in the same frame.
@@ -3139,15 +3339,110 @@ impl App {
             }
             ActionOutcome::WorktreeDetail { session, detail } => {
                 self.worktree.set_detail(session, *detail);
+                self.refresh_delete_confirm(session);
             }
             ActionOutcome::WorktreeDecided { .. } => {
                 // The row's next update moves the card or the strip on.
             }
             ActionOutcome::WorktreeFailed { session, message } => {
-                if Some(session) == self.view.open_session_id {
+                if let Some(merge) = self.merge.as_mut().filter(|merge| merge.session == session) {
+                    merge.busy = false;
+                    merge.error = Some(message.clone());
+                }
+                // The two worktree views cover the strip, so their failures go
+                // in the line they draw.
+                if Some(session) == self.view.open_session_id
+                    || self.worktrees_open()
+                    || self.merge_view().is_some()
+                {
                     self.notice = Some(Notice::error(message.clone()));
                 }
                 self.status.set_error(message);
+            }
+            ActionOutcome::WorktreeRefused { message } => {
+                self.notice = Some(Notice::error(message));
+            }
+            ActionOutcome::Worktrees {
+                workspace,
+                generation,
+                list,
+            } => {
+                if self.worktrees.set(workspace, generation, *list) {
+                    self.status.clear_error();
+                }
+            }
+            ActionOutcome::WorktreeRemoved {
+                session,
+                uncommitted,
+            } => {
+                let _ = session;
+                self.notice = Some(Notice::info(match uncommitted {
+                    0 => "worktree removed; the chat and branch are kept".to_owned(),
+                    1 => {
+                        "worktree removed; 1 uncommitted file is saved for the next send".to_owned()
+                    }
+                    count => format!(
+                        "worktree removed; {count} uncommitted files are saved for the next send"
+                    ),
+                }));
+                self.load_sessions();
+                self.load_worktrees();
+            }
+            ActionOutcome::OrphanRemoved { name } => {
+                self.notice = Some(Notice::info(format!("removed {name}")));
+                self.load_worktrees();
+            }
+            ActionOutcome::MergePreview {
+                session,
+                generation,
+                preview,
+            } => {
+                if let Some(merge) = self.merge.as_mut().filter(|merge| merge.session == session) {
+                    merge.set_preview(generation, *preview);
+                }
+            }
+            ActionOutcome::MergePreviewFailed {
+                session,
+                generation,
+                message,
+            } => {
+                if let Some(merge) = self.merge.as_mut().filter(|merge| merge.session == session) {
+                    merge.preview_failed(generation, message);
+                }
+            }
+            ActionOutcome::MergeRead { session, status } => match status {
+                MergeStatus::Idle | MergeStatus::Merged { .. } => {
+                    self.worktree.clear_merge(session)
+                }
+                status => self.worktree.set_merge(session, status),
+            },
+            ActionOutcome::MergeStatus { session, status } => self.on_merge_step(session, status),
+            ActionOutcome::TreeCommitted { session } => {
+                self.notice = Some(Notice::info("committed the tree's changes"));
+                let ticks = self.ticks;
+                if let Some(merge) = self.merge.as_mut().filter(|merge| merge.session == session) {
+                    merge.busy = false;
+                    merge.schedule(ticks, 0);
+                }
+                self.issue_merge_preview();
+            }
+            ActionOutcome::MergeAsked { session, outcome } => {
+                self.notice = Some(Notice::info(match outcome {
+                    SubmitOutcome::Accepted => {
+                        if Some(session) == self.view.open_session_id {
+                            self.activity.start(Phase::Thinking);
+                        }
+                        self.running.insert(session);
+                        "asked the agent; the card reads git again when its turn ends"
+                    }
+                    SubmitOutcome::Held => "the request is held until the worktree is ready",
+                    SubmitOutcome::AwaitingApproval => {
+                        "nothing was sent \u{2014} the turn is waiting for approval"
+                    }
+                }));
+                if Some(session) == self.view.open_session_id {
+                    self.reload(session);
+                }
             }
             ActionOutcome::Transcript {
                 session,
@@ -3202,11 +3497,11 @@ impl App {
                         ));
                     }
                     SubmitOutcome::Held => {
-                        // Taken, but no turn starts until the worktree is ready:
-                        // the transcript shows the text and the setup, or the
-                        // card replaces the field, and the text starts after.
-                        let text = self.composer.take_sent(Some(session));
-                        self.hold(session, text);
+                        // Stored, but no turn starts until the worktree is
+                        // ready: the transcript shows it above the setup, or the
+                        // card replaces the field, and the turn starts after.
+                        self.composer.take_sent(Some(session));
+                        self.hold(session);
                         self.activity.idle();
                         self.notice =
                             Some(Notice::info("message held until the worktree is ready"));
@@ -3379,8 +3674,8 @@ impl App {
                         ));
                     }
                     Some(SubmitOutcome::Held) => {
-                        let text = self.composer.take_sent(None);
-                        self.hold(id, text);
+                        self.composer.take_sent(None);
+                        self.hold(id);
                         self.activity.idle();
                         self.notice =
                             Some(Notice::info("message held until the worktree is ready"));
@@ -3753,27 +4048,14 @@ impl App {
             worktree_view::setup_item(session.worktree.as_ref()?, self.worktree.step(session.id))
         });
         self.transcript.set_worktree_setup(item);
-        if let Some(held) = self
-            .view
-            .open_session_id
-            .and_then(|id| self.held.get(&id).cloned())
-        {
-            self.transcript.set_held(Some(held));
-        }
     }
 
-    /// Keep a held instruction for `session` and draw it while it is open. A
-    /// second send while it waits replaces it, as the runtime does.
-    fn hold(&mut self, session: SessionId, text: String) {
-        if text.trim().is_empty() {
-            return;
+    /// A send the runtime stored while the worktree is made: read it back so
+    /// the transcript shows it above the setup card.
+    fn hold(&mut self, session: SessionId) {
+        if self.view.open_session_id == Some(session) {
+            self.reload(session);
         }
-        let users = if self.view.open_session_id == Some(session) {
-            self.transcript.user_count()
-        } else {
-            0
-        };
-        self.held.insert(session, (text, users));
         self.sync_worktree_setup();
     }
 
@@ -3792,6 +4074,11 @@ impl App {
         let Some(worktree) = session.worktree.clone() else {
             return;
         };
+        if worktree.merge.is_some() && worktree.state.holds_a_worktree() {
+            // A row that changed may be a merge that moved on; the card reads
+            // where it stands from git rather than from the row.
+            self.actions.push(Action::LoadMergeStatus { session: id });
+        }
         match worktree.state {
             WorktreeState::AwaitingSetup | WorktreeState::SetupFailed => {
                 if !self.worktree.has_detail_for(id, worktree.state) {
@@ -3823,6 +4110,10 @@ impl App {
         {
             return false;
         }
+        if card == Card::Merge {
+            self.merge_card_key(session, key.code);
+            return true;
+        }
         let action = match (card, key.code) {
             (Card::Approval, KeyCode::Char('a')) => "approve",
             (Card::Approval, KeyCode::Char('s')) => "skip",
@@ -3836,6 +4127,316 @@ impl App {
         self.actions
             .push(Action::DecideWorktree { session, action });
         true
+    }
+
+    // -- Worktrees and merging ----------------------------------------------
+
+    /// `/worktrees`: every tree in the active workspace.
+    fn open_worktrees(&mut self) {
+        let Some(workspace) = self.view.active_workspace_id else {
+            self.notice = Some(Notice::info("open a workspace first"));
+            return;
+        };
+        self.confirm = None;
+        self.leave_mode(Mode::Sessions);
+        self.leave_mode(Mode::Workspaces);
+        self.leave_mode(Mode::Manage);
+        self.worktrees.open(workspace);
+        self.enter(Mode::Worktrees);
+        self.load_worktrees();
+    }
+
+    fn close_worktrees(&mut self) {
+        self.confirm = None;
+        self.leave_mode(Mode::Worktrees);
+        self.focus = Focus::Composer;
+    }
+
+    /// Read the list again, while the view is up.
+    fn load_worktrees(&mut self) {
+        if !self.worktrees_open() {
+            return;
+        }
+        let Some(workspace) = self.worktrees.workspace() else {
+            return;
+        };
+        let generation = self.worktrees.next_generation();
+        self.actions.push(Action::LoadWorktrees {
+            workspace,
+            generation,
+        });
+    }
+
+    /// `x` in the list: ask before taking a tree off disk, or a leftover away.
+    fn remove_selected_worktree(&mut self) {
+        let confirm = match self.worktrees.selected_row() {
+            Some(WorktreeRow::Entry(entry)) => {
+                if !entry.worktree.state.holds_a_worktree() {
+                    self.notice = Some(Notice::info(
+                        "this tree is already off disk; the next message recreates it",
+                    ));
+                    return;
+                }
+                let title = entry.title.as_deref().unwrap_or(sessions::UNTITLED);
+                Confirm::remove_worktree(
+                    entry.session,
+                    title,
+                    &entry.worktree.branch,
+                    entry.uncommitted,
+                )
+            }
+            Some(WorktreeRow::Orphan(orphan)) => {
+                let Some(workspace) = self.worktrees.workspace() else {
+                    return;
+                };
+                Confirm::remove_orphan(workspace, &orphan.name, &orphan.path)
+            }
+            None => return,
+        };
+        self.confirm = Some(confirm);
+        self.enter(Mode::Confirm);
+    }
+
+    /// `y` in the list. The terminal has no clipboard of its own, so the path
+    /// goes in the footer, where the terminal's selection can take it.
+    fn show_worktree_path(&mut self) {
+        let path = match self.worktrees.selected_row() {
+            Some(WorktreeRow::Entry(entry)) => entry.worktree.path.clone(),
+            Some(WorktreeRow::Orphan(orphan)) => orphan.path.clone(),
+            None => return,
+        };
+        self.notice = Some(Notice::info(path));
+    }
+
+    /// `m` in the list: the merge view for the selected tree.
+    fn merge_selected_worktree(&mut self) {
+        let Some(WorktreeRow::Entry(entry)) = self.worktrees.selected_row() else {
+            self.notice = Some(Notice::info("a leftover directory has no branch to merge"));
+            return;
+        };
+        let session = entry.session;
+        let title = entry
+            .title
+            .clone()
+            .unwrap_or_else(|| sessions::UNTITLED.to_owned());
+        let worktree = entry.worktree.clone();
+        self.open_merge(session, &title, &worktree, None);
+    }
+
+    /// `/merge [branch]`: the merge view for the open chat.
+    fn merge_open_session(&mut self, target: Option<String>) {
+        let Some(session) = self.open_session().filter(|_| !self.landing()) else {
+            self.notice = Some(Notice::info("open a chat with a worktree to merge it"));
+            return;
+        };
+        let Some(worktree) = session.worktree.clone() else {
+            self.notice = Some(Notice::info("this chat has no worktree to merge"));
+            return;
+        };
+        let id = session.id;
+        let title = sessions::display_title(session).to_owned();
+        self.open_merge(id, &title, &worktree, target);
+    }
+
+    fn open_merge(
+        &mut self,
+        session: SessionId,
+        title: &str,
+        worktree: &crate::domain::chat_session::model::Worktree,
+        target: Option<String>,
+    ) {
+        use crate::domain::chat_session::model::WorktreeState;
+        if worktree.merge.is_some() {
+            self.notice = Some(Notice::info(
+                "a merge is already running in this chat \u{2014} its card is in place of the composer",
+            ));
+            return;
+        }
+        if worktree.state != WorktreeState::Ready {
+            self.notice = Some(Notice::info(match worktree.state {
+                WorktreeState::Removed | WorktreeState::Merged => {
+                    "the tree is off disk; send a message to recreate it, then merge"
+                }
+                WorktreeState::Root => "this chat has no worktree to merge",
+                _ => "the worktree is not ready; finish its setup first",
+            }));
+            return;
+        }
+        let mut view = MergeView::new(
+            session,
+            title,
+            &worktree.branch,
+            target.map(|target| target.trim().to_owned()),
+        );
+        view.schedule(self.ticks, 0);
+        self.merge = Some(view);
+        self.confirm = None;
+        self.enter(Mode::Merge);
+        self.notice = None;
+        self.issue_merge_preview();
+    }
+
+    fn close_merge(&mut self) {
+        self.merge = None;
+        self.leave_mode(Mode::Merge);
+        if !self.worktrees_open() {
+            self.focus = Focus::Composer;
+        }
+    }
+
+    /// Issue the merge view's preview read once its delay has passed.
+    fn issue_merge_preview(&mut self) {
+        let ticks = self.ticks;
+        let Some(merge) = self.merge.as_mut() else {
+            return;
+        };
+        if let Some((target, from, generation)) = merge.take_due(ticks) {
+            let session = merge.session;
+            self.actions.push(Action::LoadMergePreview {
+                session,
+                target,
+                from,
+                generation,
+            });
+        }
+    }
+
+    /// `Enter` in the merge view.
+    fn merge_submit(&mut self) {
+        let Some(merge) = self.merge.as_mut() else {
+            return;
+        };
+        match merge.options() {
+            Err(reason) => {
+                merge.error = Some(reason.clone());
+                self.notice = Some(Notice::error(reason));
+            }
+            Ok(options) => {
+                merge.busy = true;
+                merge.error = None;
+                self.notice = Some(Notice::info("merging\u{2026}"));
+                self.actions.push(Action::MergeStart {
+                    session: merge.session,
+                    options,
+                });
+            }
+        }
+    }
+
+    /// `Ctrl-K` in the merge view: commit what the tree has uncommitted.
+    fn merge_commit(&mut self) {
+        let Some(merge) = self.merge.as_mut() else {
+            return;
+        };
+        if merge.busy {
+            return;
+        }
+        if merge
+            .current_preview()
+            .is_none_or(|preview| preview.tree_dirty.is_empty())
+        {
+            self.notice = Some(Notice::info("nothing in the tree is uncommitted"));
+            return;
+        }
+        let message = merge.commit_message();
+        if message.is_empty() {
+            self.notice = Some(Notice::error("write a commit message"));
+            return;
+        }
+        merge.busy = true;
+        self.actions.push(Action::CommitTree {
+            session: merge.session,
+            message,
+        });
+    }
+
+    /// A merge start or a card step came back.
+    ///
+    /// A landed merge says where it went and closes the view. Anything else
+    /// stops in the tree, so the reader goes to the chat, where the card is.
+    fn on_merge_step(&mut self, session: SessionId, status: MergeStatus) {
+        let from_view = self
+            .merge
+            .as_ref()
+            .is_some_and(|merge| merge.session == session && merge.busy);
+        if let Some(merge) = self.merge.as_mut().filter(|merge| merge.session == session) {
+            merge.busy = false;
+        }
+        match &status {
+            MergeStatus::Merged { .. } => {
+                self.worktree.clear_merge(session);
+                self.notice = merge_state::merged_notice(&status).map(Notice::info);
+                if from_view {
+                    self.close_merge();
+                }
+            }
+            MergeStatus::Idle => {
+                self.worktree.clear_merge(session);
+                self.notice = Some(Notice::info("merge aborted; the tree is as it was"));
+            }
+            _ => {
+                self.worktree.set_merge(session, status);
+                if from_view {
+                    self.close_merge();
+                    self.leave_mode(Mode::Worktrees);
+                    self.open_from_list(session);
+                    self.focus = Focus::Composer;
+                    self.notice = Some(Notice::info("the merge stopped; its card is below"));
+                }
+            }
+        }
+        self.load_sessions();
+        self.load_worktrees();
+    }
+
+    /// A key on the merge card. Every key is the card's: the field is hidden.
+    fn merge_card_key(&mut self, session: SessionId, code: KeyCode) {
+        let status = self.worktree.merge(session).cloned();
+        let action = match (&status, code) {
+            (_, KeyCode::Char('x')) => Action::MergeAbort { session },
+            (Some(MergeStatus::Conflicted { .. }), KeyCode::Char('a')) => Action::MergeAsk {
+                session,
+                ask: Ask::Resolve,
+            },
+            (Some(MergeStatus::CheckFailed { .. }), KeyCode::Char('a')) => Action::MergeAsk {
+                session,
+                ask: Ask::Fix,
+            },
+            (Some(MergeStatus::CheckFailed { .. }), KeyCode::Char('l')) => Action::MergeContinue {
+                session,
+                land_anyway: true,
+            },
+            (
+                Some(
+                    MergeStatus::Conflicted { .. }
+                    | MergeStatus::CheckFailed { .. }
+                    | MergeStatus::HostBlocked { .. }
+                    | MergeStatus::Integrated,
+                ),
+                KeyCode::Char('c'),
+            ) => Action::MergeContinue {
+                session,
+                land_anyway: false,
+            },
+            (Some(MergeStatus::Conflicted { .. }), KeyCode::Char(letter @ ('o' | 't'))) => {
+                let Some(path) = self.worktree.selected_conflict(session) else {
+                    self.notice = Some(Notice::info("no conflicted file is selected"));
+                    return;
+                };
+                Action::MergeSide {
+                    session,
+                    path: path.to_owned(),
+                    side: if letter == 'o' {
+                        Side::Session
+                    } else {
+                        Side::Target
+                    },
+                }
+            }
+            _ => return,
+        };
+        self.notice = None;
+        self.actions.push(action);
     }
 
     fn select_session(&mut self, id: Option<SessionId>) {

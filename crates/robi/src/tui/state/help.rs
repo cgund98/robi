@@ -158,6 +158,54 @@ pub static SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        title: "Worktrees",
+        entries: &[
+            entry(
+                "m",
+                "worktrees: merge the selected tree",
+                Command::WorktreeMerge,
+            ),
+            entry(
+                "x  Del",
+                "worktrees: remove the tree, keep the chat",
+                Command::DeleteSelected,
+            ),
+            entry(
+                "y",
+                "worktrees: show the tree's path",
+                Command::WorktreeCopyPath,
+            ),
+            entry("Esc", "worktrees, merge: back", Command::CloseWorktrees),
+            entry("Enter", "merge: land the branch", Command::MergeSubmit),
+            entry(
+                "Tab",
+                "merge: complete the target branch",
+                Command::MergeComplete,
+            ),
+            entry("Up  Down", "merge: the other field", Command::MergeField),
+            entry(
+                "Ctrl-F",
+                "merge: a new branch starts from the host or the base",
+                Command::MergeToggleFrom,
+            ),
+            entry(
+                "Ctrl-S",
+                "merge: merge, squash, or rebase",
+                Command::MergeCycleStrategy,
+            ),
+            entry(
+                "Ctrl-R",
+                "merge: remove the tree when done, or keep it",
+                Command::MergeToggleRemove,
+            ),
+            entry(
+                "Ctrl-K",
+                "merge: commit the tree's uncommitted files",
+                Command::MergeCommit,
+            ),
+        ],
+    },
+    Section {
         title: "Leaving",
         entries: &[
             entry("q", "quit, idle and from the transcript", Command::Quit),
@@ -211,7 +259,6 @@ pub fn section_of(command: Command) -> &'static [&'static str] {
         | Command::NewSession
         | Command::NewWorkspace
         | Command::RenameSession
-        | Command::DeleteSelected
         | Command::OpenModels
         | Command::OpenHelp
         | Command::CloseHelp
@@ -233,6 +280,19 @@ pub fn section_of(command: Command) -> &'static [&'static str] {
         | Command::CompleteAccept
         | Command::CompleteDismiss
         | Command::DetachLast => &["Composing"],
+        // `Ctrl-D` in a list, `x` in the worktrees view: one command, two homes.
+        Command::DeleteSelected => &["Overlays and views", "Worktrees"],
+        Command::CloseWorktrees
+        | Command::WorktreeMerge
+        | Command::WorktreeCopyPath
+        | Command::MergeSubmit
+        | Command::CloseMerge
+        | Command::MergeComplete
+        | Command::MergeField
+        | Command::MergeToggleFrom
+        | Command::MergeCycleStrategy
+        | Command::MergeToggleRemove
+        | Command::MergeCommit => &["Worktrees"],
         Command::Quit => &["Leaving"],
     }
 }

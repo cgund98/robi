@@ -27,6 +27,8 @@ export function mountStore<T extends object>(
 
 export type ErrorReporter = {
   reportError: (message: string, sessionId?: string | null) => void
+  /** Audit log only, for an error the caller draws itself. Falls back to `reportError`. */
+  recordError?: (message: string) => void
 }
 
 export type ActiveWorkspace = {

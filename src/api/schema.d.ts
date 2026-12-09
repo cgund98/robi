@@ -148,6 +148,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat_sessions/{id}/worktree/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["commit_worktree"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/worktree/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["preview_merge"];
+        put?: never;
+        post: operations["start_merge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/worktree/merge/abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["abort_merge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/worktree/merge/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ask_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/worktree/merge/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["continue_merge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/worktree/merge/side": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["take_side"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/worktree/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["remove_worktree"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/stream": {
         parameters: {
             query?: never;
@@ -372,6 +484,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{id}/worktrees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_worktrees"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{id}/worktrees/orphans/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_orphan"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -386,6 +530,10 @@ export interface components {
              *     waits for the session's worktree to be made, approved, or retried.
              */
             status: string;
+        };
+        AskAgent: {
+            /** @description `resolve` (conflict markers) or `fix` (a failed merge check). */
+            ask: string;
         };
         CatalogModel: {
             /**
@@ -512,8 +660,16 @@ export interface components {
             /** Format: int64 */
             output: number;
         };
+        /** @description A commit message for every change in the tree. */
+        CommitWorktree: {
+            message: string;
+        };
         CompactingAgent: {
             status: string;
+        };
+        ContinueMerge: {
+            /** @description Land even though `[worktrees.merge] check` failed. */
+            land_anyway?: boolean | null;
         };
         CreateChatSession: {
             /** @description `ask`, `plan`, or `agent`. Omitted starts in agent mode. */
@@ -527,6 +683,12 @@ export interface components {
              */
             title?: string | null;
             workspace_id: string;
+            /**
+             * @description `false` makes the session work in the workspace root even when
+             *     `.robi/sandbox.toml` has a `[worktrees]` table: no tree is made and none
+             *     counts against the cap. `true` or omitted follows the table.
+             */
+            worktree?: boolean | null;
         };
         CreateWorkspace: {
             /** @description Absolute or relative directory. Stored as its canonical path. */
@@ -587,6 +749,67 @@ export interface components {
             /** Format: int32 */
             tool_count: number;
         };
+        /** @description One local branch for the target picker. */
+        MergeBranchBody: {
+            /** @description Where it is checked out, if anywhere. */
+            checked_out_at?: string | null;
+            /** @description The main checkout has it checked out. */
+            is_host: boolean;
+            name: string;
+        };
+        /** @description What merging into a target would do. */
+        MergePreviewBody: {
+            /** @description The session's own start, for the **Start from** choice. */
+            base_label: string;
+            branches: components["schemas"]["MergeBranchBody"][];
+            checked_out_at?: string | null;
+            commits: number;
+            conflicts: string[];
+            files: number;
+            /** @description For a new target: where it starts. */
+            from_label?: string | null;
+            /** @description The workspace has a `[worktrees.merge] check`. */
+            has_check: boolean;
+            host_branch?: string | null;
+            host_dirty: string[];
+            /** @description The merge already running in the session, if any. */
+            merge: components["schemas"]["MergeStatusBody"];
+            message: string;
+            session_branch: string;
+            /** @description `merge`, `squash`, or `rebase`: the stored merge's, else the setting. */
+            strategy: string;
+            /**
+             * @description The resolved target. Empty when the main checkout is detached and none
+             *     was named.
+             */
+            target: string;
+            /** @description Why the target is refused. */
+            target_refusal?: string | null;
+            /** @description `host`, `existing`, `new`, or `refused`. */
+            target_status: string;
+            tree_dirty: string[];
+            /** @description Why merging cannot run on this machine, such as a git older than 2.38. */
+            unavailable?: string | null;
+        };
+        /** @description Where a merge stands. */
+        MergeStatusBody: {
+            commit?: string | null;
+            /** @description Conflicting paths, or the host's uncommitted paths that block landing. */
+            files: string[];
+            /** @description Why a check failed or the host refused. */
+            message?: string | null;
+            /** @description For `merged`: the command to push the target, when it has no upstream. */
+            push_command?: string | null;
+            /** @description For a rebase that stopped: the commit it stopped on and the count. */
+            rebase_step?: number | null;
+            rebase_total?: number | null;
+            /** @description For `merged`: whether the tree was removed. */
+            removed?: boolean | null;
+            /** @description `idle`, `conflicted`, `check_failed`, `host_blocked`, `integrated`, or `merged`. */
+            status: string;
+            /** @description For `merged`: the target branch and the commit it now points at. */
+            target?: string | null;
+        };
         /** @description Model and effort for one mode. Absent keys inherit the setting. */
         ModeOverrideBody: {
             model?: string | null;
@@ -625,6 +848,24 @@ export interface components {
             /** @description Workspace-relative path. `..` and a path that resolves outside the root are refused. */
             path: string;
         };
+        /** @description A directory under `.robi/worktrees` that no session's tree accounts for. */
+        OrphanBody: {
+            /** @description Only git's record is left; the directory is gone. */
+            missing: boolean;
+            name: string;
+            path: string;
+            /** @description Git still lists it as a worktree. */
+            registered: boolean;
+        };
+        /** @description What a removal saved. */
+        RemovedWorktree: {
+            /**
+             * @description The commit under `refs/robi/snapshots/<session id>` holding the
+             *     uncommitted work. Null when there was none.
+             */
+            snapshot?: string | null;
+            uncommitted: number;
+        };
         SetSetting: {
             /**
              * @description When true, the value is written to the secrets file and later reads
@@ -648,6 +889,25 @@ export interface components {
             /** @description `user` or `project`. */
             scope: string;
         };
+        /** @description The merge dialog's choices. */
+        StartMerge: {
+            /** @description For a new target: `host` (default) or `base`. */
+            from?: string | null;
+            /** @description The commit message. Default: the session title. */
+            message?: string | null;
+            /** @description Remove the tree once the merge lands. Default `true`. */
+            remove?: boolean | null;
+            /**
+             * @description `merge`, `squash`, or `rebase`. Default: `worktree_merge_strategy`,
+             *     which is `rebase` unless changed.
+             */
+            strategy?: string | null;
+            /**
+             * @description The local branch to land on. Default: the one the main checkout has
+             *     checked out. A name that does not exist is created at landing.
+             */
+            target?: string | null;
+        };
         StoppedAgent: {
             status: string;
         };
@@ -658,6 +918,12 @@ export interface components {
              */
             files?: components["schemas"]["FileAttachmentInput"][];
             instruction: string;
+        };
+        TakeSide: {
+            /** @description The conflicting path, relative to the tree. */
+            path: string;
+            /** @description `session` or `target`. */
+            side: string;
         };
         ToolOriginal: {
             /** Format: int64 */
@@ -709,9 +975,13 @@ export interface components {
             base_ref: string;
             /** @description The branch, for example `robi/0193ab12`. */
             branch: string;
+            /** @description The branch a merge that is running lands on. Null when none runs. */
+            merge_target?: string | null;
             /**
-             * @description The failure for `setup_failed`, the reason for `root`, or a skipped-step
-             *     note for `ready`. Null otherwise.
+             * @description The failure for `setup_failed`, the reason for `root`, a note for
+             *     `ready` (a skipped step, a tree made again, a merge that kept the tree),
+             *     how `removed` happened, or `merged into <branch> at <sha>`. Null
+             *     otherwise.
              */
             message?: string | null;
             /** @description Absolute path of the worktree directory. */
@@ -723,7 +993,10 @@ export interface components {
              *     failed. Null otherwise.
              */
             setup_phase?: string | null;
-            /** @description `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`, or `root`. */
+            /**
+             * @description `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`,
+             *     `merged`, or `root`.
+             */
             state: string;
         };
         /** @description One of `approve`, `skip`, `retry`, or `continue_without_setup`. */
@@ -764,9 +1037,55 @@ export interface components {
             sandbox_setup: boolean;
             /** @description `create`, `host`, or `sandbox` while a setup step runs or after it failed. */
             setup_phase?: string | null;
-            /** @description `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`, or `root`. */
+            /**
+             * @description `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`,
+             *     `merged`, or `root`.
+             */
             state: string;
             uncommitted: number;
+        };
+        /** @description One session's worktree in the list. */
+        WorktreeEntryBody: {
+            /** @description Commits the host branch has that this branch does not. Null when unknown. */
+            behind?: number | null;
+            /** @description Commits on the branch beyond its base. Null when unknown. */
+            commits?: number | null;
+            /** @description `merge`, `rebase`, or `cherry_pick` when git is mid-operation in the tree. */
+            in_progress?: string | null;
+            /** @description The latest of `last_used_at` and the tree's own commits and staging. RFC 3339. */
+            last_active_at: string;
+            /** @description RFC 3339. */
+            last_used_at: string;
+            /** @description The directory exists and is a git worktree. */
+            on_disk: boolean;
+            /** @description When the idle job removes the tree, RFC 3339. Null when it never will. */
+            prune_at?: string | null;
+            session_id: string;
+            title?: string | null;
+            /** @description Uncommitted paths. Null when unknown or off disk. */
+            uncommitted?: number | null;
+            worktree: components["schemas"]["WorktreeBody"];
+        };
+        /** @description Every worktree in a workspace. */
+        WorktreeListBody: {
+            /** @description The workspace has a `[worktrees]` table, or has trees or leftovers. */
+            enabled: boolean;
+            /** @description The branch the main checkout has checked out. Null when detached. */
+            host_branch?: string | null;
+            /**
+             * Format: int32
+             * @description `worktree_idle_days`. `0` means idle trees are kept.
+             */
+            idle_days: number;
+            /**
+             * Format: int32
+             * @description `worktree_max_per_workspace`.
+             */
+            max: number;
+            orphans: components["schemas"]["OrphanBody"][];
+            /** @description Trees that count against `max`. */
+            used: number;
+            worktrees: components["schemas"]["WorktreeEntryBody"][];
         };
     };
     responses: never;
@@ -1175,6 +1494,286 @@ export interface operations {
             };
             /** @description The session has no worktree */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    commit_worktree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommitWorktree"];
+            };
+        };
+        responses: {
+            /** @description Every change in the tree was committed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorktreeDetail"];
+                };
+            };
+            /** @description A turn is running, or git is mid-merge */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    preview_merge: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The branch to merge into. Default: the branch the main checkout has
+                 *     checked out.
+                 */
+                target?: string | null;
+                /** @description For a new branch: `host` (default) or `base`. */
+                from?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What merging into the target would do */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergePreviewBody"];
+                };
+            };
+            /** @description The session has no ready worktree */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    start_merge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartMerge"];
+            };
+        };
+        responses: {
+            /** @description How far the merge got */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeStatusBody"];
+                };
+            };
+            /** @description Unknown strategy or start point */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The merge cannot start: a refused target, uncommitted work, a running turn */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    abort_merge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tree is back as it was; nothing landed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeStatusBody"];
+                };
+            };
+            /** @description A turn is running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ask_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskAgent"];
+            };
+        };
+        responses: {
+            /** @description The instruction was sent to the session as a user message */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nothing to resolve or fix, or a turn is running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    continue_merge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContinueMerge"];
+            };
+        };
+        responses: {
+            /** @description How far the merge got */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeStatusBody"];
+                };
+            };
+            /** @description No merge is running, or a turn is */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    take_side: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakeSide"];
+            };
+        };
+        responses: {
+            /** @description The file now holds one side whole */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeStatusBody"];
+                };
+            };
+            /** @description Unknown side, or the file is not in conflict */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_worktree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tree is off disk; the chat and branch are kept */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedWorktree"];
+                };
+            };
+            /** @description A turn, a setup, or a merge is running */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1680,6 +2279,73 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SkillEntry"][];
                 };
+            };
+        };
+    };
+    list_worktrees: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every session worktree in the workspace and the leftover directories */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorktreeListBody"];
+                };
+            };
+            /** @description Workspace not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_orphan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace id */
+                id: string;
+                /** @description The directory's name under .robi/worktrees */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The directory and git's record of it are gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a single directory name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No leftover directory of that name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

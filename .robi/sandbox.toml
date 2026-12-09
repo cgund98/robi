@@ -17,12 +17,12 @@
 # Narrower than the global defaults, which apply when a key is absent. A value
 # out of range refuses the shell command rather than clamping.
 
-memory_mb = 8192
-pids_limit = 1024
+# memory_mb = 8192
+# pids_limit = 1024
 
 # Container image and runtime. Defaults are `robi/agent:0.1.0` and `runsc`.
-image = "robi/agent:0.1.0"
-runtime = "runsc"
+# image = "robi/agent:0.1.0"
+# runtime = "runc"
 
 # --- Services ----------------------------------------------------------------
 #
@@ -65,7 +65,7 @@ runtime = "runsc"
 # Files copied from the workspace root into each new worktree before any setup
 # runs. Literal relative paths: no patterns, nothing outside the workspace,
 # nothing under `.git`.
-# include = ["config/dev.toml"]
+include = [".robi/plans"]
 
 # The ref the branch starts from, resolved in the main checkout.
 base = "HEAD"
@@ -99,7 +99,7 @@ timeout_seconds = 300
 # `network` says. Put the installs and codegen here: their scripts run confined
 # instead of as you.
 [worktrees.sandbox]
-setup = ["pnpm install --frozen-lockfile", "cargo fetch"]
+# setup = ["pnpm install --frozen-lockfile", "cargo fetch"]
 # `deny` for a project whose setup downloads nothing.
 network = "unrestricted"
 timeout_seconds = 900

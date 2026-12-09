@@ -31,6 +31,10 @@ timeout_seconds = 300
 setup = ["pnpm install --frozen-lockfile"]
 network = "unrestricted"
 timeout_seconds = 900
+
+[worktrees.merge]
+check = ["pnpm test"]
+network = "deny"
 ```
 
 | Field | Default | Meaning |
@@ -42,6 +46,8 @@ timeout_seconds = 900
 | `host.setup`, `host.teardown` | none | Commands run on the host, as the user, outside every sandbox. |
 | `sandbox.setup` | none | Commands run in the session's sandbox. |
 | `sandbox.network` | `unrestricted` | `deny` for a setup that downloads nothing. |
+| `merge.check` | none | Commands run in the session's sandbox after the target is merged into the tree and before it lands. A failure stops the merge. |
+| `merge.network`, `merge.timeout_seconds` | `unrestricted`, the sandbox default | As for `sandbox`. |
 
 A `setup` or `teardown` is either an array of strings, each run with `/bin/sh -c`,
 or one string naming a script path relative to the workspace root. The first
@@ -62,6 +68,8 @@ and checks it, with `deny_unknown_fields` on each sub-table.
 | `worktree_branch_prefix` | `robi/` | A prefix `git check-ref-format --branch` accepts once a name is appended. |
 | `worktree_max_per_workspace` | `8` | 1 to 64. |
 | `worktree_host_setup` | `on` | `off` refuses every host section on this machine and never runs its teardown. |
+| `worktree_idle_days` | `14` | 0 to 365. `0` turns the idle job off. |
+| `worktree_merge_strategy` | `rebase` | `merge`, `squash`, or `rebase`: what the merge dialog starts on. |
 
 `worktree_setup_grants` is a fourth stored key but not a setting: it is not in
 `known_setting`, so the HTTP routes cannot read or write it. Only the approval
@@ -70,6 +78,11 @@ route adds a digest, which is why a checked-in setup cannot approve itself.
 ## Lifecycle
 
 ### Making the tree
+
+A session created with `worktree: false` never reaches the steps below. Create
+stores a `root` record with the reason "Worktree turned off for this session",
+the gate reads `root` and runs the turn in the workspace root, and the session
+holds no slot against `max_worktrees`.
 
 A send to a session in a workspace with `[worktrees]` returns before the tree
 exists. `submit` runs a fast gate, `Worktrees::begin`, and answers `Held` (HTTP
@@ -80,8 +93,9 @@ exists. `submit` runs a fast gate, `Worktrees::begin`, and answers `Held` (HTTP
 2. A workspace that is not a git repository root, sits inside another repository,
    or declares submodules stores state `root` with a `message` naming the reason,
    once. No later send retries.
-3. Check `worktree_max_per_workspace`. Over it: the submit is refused with a
-   sentence naming the least recently used session that has a worktree.
+3. Check `worktree_max_per_workspace`. Over it: the submit is refused (`409`)
+   with a sentence naming the least recently used session that has a worktree,
+   by its title, and the setting and its limit of 64.
 4. Write the row: path, branch, state `preparing`, phase `create`.
 
 The slow part, `Worktrees::build`, runs on a background task that holds the
@@ -96,10 +110,17 @@ session's turn lease:
 4. Copy `include`, run the host setup, then the sandbox setup, and move to `ready`
    or `setup_failed`.
 
-The held instruction waits in the runtime slot. A second send while it waits
-replaces it. When the build reaches `ready`, the runtime starts that turn.
-Approving, skipping, retrying, or continuing starts the build again, or the turn
-when nothing is left to run. A build that fails keeps the instruction held.
+A held instruction is stored in the transcript before `submit` answers, so a
+failed setup, a refusal, or a stopped process never loses it. The runtime slot
+keeps only a marker that a turn is owed. A second send while it waits is stored
+too, and one turn answers both. When the build reaches `ready`, the runtime starts
+that turn with `Agent::run_stored_input`, which runs from the stored message and
+appends nothing. Approving, skipping, retrying, or continuing starts the build
+again, or the turn when nothing is left to run. A build that fails leaves the
+turn owed.
+
+For `Build`, the session's `Turn` lease is taken before the message is stored,
+so a chat another process drives is refused with nothing written.
 
 `include` is copied after the approval, not before: it is repository code choosing
 which of the user's files to copy.
@@ -118,9 +139,11 @@ field. The full output of every command goes to `<worktree>.log`, beside the tre
 which `GET /worktree` returns as `log_path`.
 
 On startup, a row left in `preparing` by a process that stopped is marked
-`setup_failed` with a message saying so. The held instruction lived in that
-process's memory, so the message asks the user to send it again. A row
-whose turn lease another live process holds is left alone.
+`setup_failed` with a message saying so. The instruction is already stored, so
+the message asks for a retry. With no marker in the slot after a restart, a
+retry or approval that reaches `ready` runs the turn when the transcript's last
+message is an unanswered user message. A row whose turn lease another live
+process holds is left alone.
 
 ### Where the trees live
 
@@ -150,8 +173,8 @@ rename does not rename the branch.
 
 `include`, both setups, and `teardown` come from whoever wrote the repository, so
 they need the user's approval, recorded by one digest. The digest covers the
-workspace root, `include`, `pass_env`, every command, and the contents of any
-script file one names. Pulling a commit that edits the setup therefore asks
+workspace root, `include`, `pass_env`, every command including `merge.check`,
+and the contents of any script file one names. Pulling a commit that edits the setup therefore asks
 again.
 
 The host half runs as the user: it can read everything the user can, including
@@ -165,6 +188,16 @@ Both setups receive `ROBI_ROOT_PATH`, `ROBI_WORKTREE_PATH`, `ROBI_BRANCH`,
 inherited: secret-named variables from the parent are dropped, except the names in
 `pass_env`.
 
+## Which sandbox.toml applies
+
+A tree has its own `.robi/sandbox.toml`, the one in the commit it was cut from.
+The container values (`image`, `runtime`, `memory_mb`, `network`, and the rest)
+are read from the workspace root's copy instead, for the session's commands and
+for the sandbox setup. An uncommitted edit there applies to every session, and
+an agent that edits the file inside its tree does not change its own sandbox.
+`[worktrees]` is read from the workspace root too. `[files]` is still read from
+the session's root.
+
 ## Protected files
 
 A worktree holds tracked files and nothing else. Every file added after it is made
@@ -176,15 +209,153 @@ still applies, and the `.git` write deny does not change.
 The `[files]` allow lists and `sandbox_project_files` matter only for sessions in
 the workspace root; inside a worktree there is nothing for them to open.
 
-## Ending the work
+## Seeing the trees
 
-The user opens the worktree folder, runs and reviews the change there, then
-commits and pushes the branch and opens a PR. Robi does not merge into the main
-checkout.
+`GET /api/v1/workspaces/{id}/worktrees` lists every session in the workspace
+whose row holds a tree, plus removed sessions whose branch still exists. Each
+entry carries the state, whether the directory is on disk, uncommitted and
+committed counts, how far the branch is behind the main checkout's branch, any
+merge or rebase git has in progress there, and when the idle job will remove it.
+`used` counts the rows that hold a slot: `preparing`, `awaiting_setup`, `ready`,
+and `setup_failed`. Removed and merged rows hold none.
+
+The list also names leftovers: directories under `.robi/worktrees` that no row
+points at, and `git worktree list` entries there whose directory is gone.
+`DELETE .../worktrees/orphans/{name}` removes one; the name must be a single path
+component.
+
+The web shell reaches the list from the **Worktrees** row under **Search** in the
+sidebar, which shows `used/max` and turns to the warning colour at the cap. The
+terminal reaches it with `/worktrees`. The cap refusal names both.
+
+## Removing a tree
+
+`POST /chat_sessions/{id}/worktree/remove` takes the tree off disk and keeps the
+chat and the branch. Before removing, robi saves uncommitted work, untracked
+files included, as a commit under `refs/robi/snapshots/<session id>`. The commit
+is built with a temporary index, so neither the branch nor the tree's own index
+moves. Then the teardown runs as it does on delete, `git worktree remove --force`
+drops the directory, and the row becomes `removed`.
+
+The route refuses while this process runs a turn on the session or builds its
+tree, while a merge is stored on the row, and while git is mid-merge in the tree.
+Another process's turn is caught by the `Turn` lease.
+
+## Making a tree again
+
+Making a tree, the first time or again, first drops the session's sandbox
+container. A container mounts the tree's directory when it is created and does
+not follow a new directory at the same path. Removing a tree drops it too.
+
+A send to a `removed` or `merged` session, or to a `ready` one whose directory is
+gone, goes through the build path again. The cap is checked first, because a
+removed tree holds no slot. The tree is made from, in order:
+
+1. the session's branch, when it still exists;
+2. the recorded base commit, on a new branch of the same name;
+3. the table's `base`.
+
+After the tree is back, a snapshot ref is cherry-picked without committing, then
+deleted. robi prefixes the held message with a `[robi]` line saying what was
+restored or lost, so both the user and the model see it. The same sentence is the
+row's message, shown above the composer, until that held turn starts; then
+robi clears it from the row, and the transcript keeps it.
+
+The shell tool refuses a call whose session root is missing, with a message
+saying a send makes it again. It does not recreate the tree mid-turn, because
+that would run setup inside a tool call.
+
+## Merging
+
+The merge dialog lands the session's branch on a local branch. The target
+defaults to the branch the main checkout has checked out. A name that does not
+exist is created at landing, from the main checkout's `HEAD` or from the
+session's own base. Refused: the session's own branch, a name
+`git check-ref-format --branch` rejects, a remote-tracking name, a branch checked
+out in another worktree, and a detached main checkout with no name given.
+Merging needs git 2.38 or later, for `merge-tree --write-tree`.
+
+`GET .../worktree/merge?target=&from=` previews without touching a tree: the
+conflicting files from `merge-tree`, the files and commits that would land,
+uncommitted files in the session's tree, and uncommitted files in the main
+checkout that the merge would touch.
+
+`POST .../worktree/merge` stores the choice on the row as `worktree_merge` JSON,
+takes the workspace's merge lease, and runs:
+
+1. **Refuse uncommitted work.** The dialog's **Commit them** button calls
+   `POST .../worktree/commit`, which commits every change in the tree as robi.
+2. **Integrate.** In the session's tree, `git merge --no-ff` the target tip, or
+   `git rebase` onto it for the rebase strategy. Conflicts stop here, in the
+   session's tree, never in the main checkout.
+3. **Check.** Run `[worktrees.merge] check` in the session's sandbox, under the
+   same approval digest as the setups.
+4. **Land.** When the target is checked out in the main checkout: refuse if git
+   is mid-operation there or if any uncommitted file there is one the merge
+   changes; otherwise `git merge` (or `--squash` and commit, or `--ff-only` after
+   a rebase) there. When the target is checked out nowhere: build the commit with
+   `commit-tree` and move the ref with `update-ref`, giving the old value (or the
+   zero id for a new branch) so a concurrent move fails. A target that moved
+   since step 2 is integrated again, up to three rounds.
+5. **Finish.** With **Remove the worktree when done** on (the default), the tree
+   is removed, the branch is deleted with `-D` (after a squash or rebase it is
+   not an ancestor, but its work has landed), and the row becomes `merged` with
+   the message `merged into <target> at <sha7>`. A later send starts a new tree
+   from the target. With it off, the tree is reset to the landed commit, which
+   changes no file, so a second merge brings only new work.
+
+Robi never pushes. When the target has no upstream, the result carries
+`git push -u <remote> <target>` for the user to run.
+
+The agent's sandbox cannot write the tree's git directory, which lives under the
+main checkout's `.git`. So robi does every `git add`, commit, and continue; the
+agent only edits files. It can read git: the container sandbox mounts the main
+`.git` read-only at its host path, so the tree's `gitdir:` pointer resolves and
+`git status`, `log`, and `diff` work. What the user can do when a merge stops:
+
+| Where it stopped | Actions |
+|---|---|
+| Conflicts in the tree | **Ask the agent to resolve** sends an instruction naming the files. **Keep the session's** or **Keep the target's** for one file. **Continue** stages files with no markers left and finishes git's step. **Abort** runs `git merge --abort` or `git rebase --abort`. |
+| `[worktrees.merge] check` failed | **Ask the agent to fix**. **Continue** commits what changed and runs the check again. **Land anyway** skips it. **Abort**. |
+| The main checkout refused | Commit or stash the named files there, then **Continue**. **Abort**. |
+
+A stop the user acts on (a conflict, a failed check, a refusal from the main
+checkout) keeps the merge stored for the card. An error that ends the start, such
+as another merge holding the workspace or a git failure, aborts git's step and
+clears the stored merge, so a retry is not refused as already running. The merge
+dialog stays open while its own request runs and reads the merge that request
+stored as its own.
+
+Whether git is mid-merge is read from the tree every time (`MERGE_HEAD`,
+`rebase-merge`, `rebase-apply`, `CHERRY_PICK_HEAD`), so a merge the user finished
+or aborted in a terminal is seen as it is. The stored row only records what the
+user chose. Every merge route refuses while the session is running a turn.
+
+The routes that change a tree or a branch (remove, commit, removing a leftover,
+and every merge step) run the step in a spawned task and wait for it. Axum drops
+a handler when its connection closes, so without the task a page reload could
+stop a merge after it landed and before the row said so: the branch moved and
+the tree gone, with the row still `ready` and the merge stored.
+
+## Idle trees
+
+A job removes trees left idle for `worktree_idle_days`, keeping their chats. A
+tree's last activity is the latest of the row's `last_used_at` and the
+modification times of the tree's git `index` and `logs/HEAD`, so a user who
+commits in the folder by hand keeps it alive. The job runs five minutes after
+start and every six hours after that, under the `worktree-prune` lease so one
+process takes each pass. It skips busy sessions, trees being prepared, trees
+with a stored merge, and trees git is mid-operation in. A removal goes through
+the same path as the remove route, snapshot included, and the row's message says
+how many days it was idle.
+
+At startup each process also runs `git worktree prune` in every workspace with a
+`[worktrees]` table.
 
 Deleting the session removes the tree. The teardown runs first, and only when the
 current digest is approved and the host setup ran. A branch with commits beyond
-the base is kept and the delete result says so.
+the base is kept and the delete result says so. Deleting a removed or merged
+session deletes its snapshot ref as well.
 
 ## Status
 
@@ -194,8 +365,10 @@ rename, host and sandbox setup with the digest approval and the four decisions,
 teardown, removal on delete, the stored failure message and setup log, the
 progress event, the startup sweep, the branch in the terminal header and the
 window bar, and the transcript setup card and the approval and failure cards in both front ends.
+Also shipped: the worktrees list, removal with a snapshot, making a tree again,
+merging with the conflict card, the idle job, and the session list mark.
 
-Not yet: the session list mark, the prompt block, and the floor-scope change that
+Not yet: pushing after a merge, per-workspace idle days, the prompt block, and the floor-scope change that
 reopening the workspace patterns inside a worktree requires under Seatbelt,
 bubblewrap, and the container.
 

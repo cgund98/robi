@@ -35,6 +35,10 @@ pub enum ShellAccess {
     ReadWrite,
 }
 
+/// The error a shell call gets when the session's root is gone from disk.
+const MISSING_ROOT: &str =
+    "the session's worktree is missing from disk; ask the user to send a message to recreate it";
+
 const READ_WRITE_DESCRIPTION: &str = "Run a command in the workspace. The command is sandboxed: it can read and write the workspace, and it cannot read the home directory, secret files, or the network. cwd must stay inside the workspace. Set read_paths or write_paths when it needs one or two paths outside the workspace. Set unsandboxed to true when it needs the home directory, a logged-in CLI, or more than a few outside paths. Set network to unrestricted when it needs the network. Those calls wait for approval. If the sandbox blocks a path, call shell again with that path in read_paths or write_paths, or with unsandboxed set to true.";
 
 const READ_ONLY_DESCRIPTION: &str = "Run a command in the workspace, read-only. The command is sandboxed: it can read the workspace, and it cannot write the workspace or .git, read the home directory, or reach the network. cwd must stay inside the workspace. There is no write_paths and no unsandboxed in this mode: a command that writes a file fails inside the sandbox, so ask the user to switch to Agent if a change is needed. git status, git diff, git log, grep, sed, find, and cat all work. Build and test commands write to target/ and are refused; verify in Agent mode.";
@@ -239,6 +243,18 @@ impl Tool for Shell {
                 }
             }
         }
+        // A session's worktree deleted under a running session leaves its root
+        // missing. The next send makes it again; recreating inside a tool call
+        // would run setup mid-turn.
+        let root_exists = {
+            let root = self.ctx.root.clone();
+            crate::agent::blocking::call(move || root.is_dir())
+                .await
+                .unwrap_or(true)
+        };
+        if !root_exists {
+            return Err(ToolError::Failed(MISSING_ROOT.into()));
+        }
         let cwd = match &args.cwd {
             Some(cwd) => self.working_dir(cwd)?,
             None => self.ctx.root.clone(),
@@ -426,6 +442,7 @@ impl Tool for Shell {
                 == crate::domain::settings::keys::PROJECT_FILES_ON;
             request
                 .with_settings(self.ctx.settings.as_deref(), project_files_on)
+                .with_project_dir(&self.ctx.workspace_root)
                 .with_mechanism(mechanism)
                 .with_registry(crate::agent::sandbox::container::Registry::global())
         };

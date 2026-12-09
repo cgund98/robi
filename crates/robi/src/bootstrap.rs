@@ -262,6 +262,7 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
                     sessions: Arc::clone(&chat_session_service),
                     settings: Some(Arc::clone(&settings)),
                     home,
+                    notes: Default::default(),
                 })
             });
     if let Some(worktrees) = &worktrees {
@@ -313,6 +314,14 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
     // Removes a sandbox container that nothing has run in for a while. On the
     // runtime that serves the API, so it ends with the process.
     crate::agent::sandbox::container::reaper::spawn();
+    // Removes worktrees left idle past `worktree_idle_days`, keeping their chats.
+    // Whichever process runs takes the pass; the job ends with the process.
+    if let Some(worktrees) = &worktrees_for_sweep {
+        crate::agent::worktree::lifecycle::spawn_idle_job(
+            Arc::clone(worktrees),
+            Arc::clone(&runtime) as Arc<dyn crate::domain::chat_message::runtime::ChatRuntime>,
+        );
+    }
     Ok(AppState {
         workspace_service: Arc::new(WorkspaceService {
             repository: workspaces,

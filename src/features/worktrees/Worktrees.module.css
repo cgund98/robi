@@ -1,0 +1,406 @@
+/* Above the chat panel's layers (the composer and tray sit at 1 to 3) and the
+   file peek (30, 31): the dialogs are portalled to <body>, where z-index: auto
+   paints beneath any positioned layer with a positive z-index. */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgb(0 0 0 / 0.55);
+}
+
+.panel {
+  position: fixed;
+  z-index: 41;
+  top: 10vh;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  width: min(40rem, calc(100vw - 2rem));
+  max-height: 80vh;
+  padding: var(--space-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  color: var(--ink);
+  transform: translateX(-50%);
+  font-size: 13px;
+}
+
+.panelSmall {
+  composes: panel;
+  top: 50%;
+  width: min(26rem, calc(100vw - 2rem));
+  transform: translate(-50%, -50%);
+}
+
+.panel:focus,
+.panelSmall:focus {
+  outline: none;
+}
+
+.heading {
+  margin: 0 0 var(--space-1);
+  color: var(--ink-strong);
+  font-size: 15px;
+  font-weight: 560;
+}
+
+.subhead {
+  margin: 0 0 var(--space-3);
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.scroll {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.sectionLabel {
+  margin: var(--space-4) 0 var(--space-2);
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+}
+
+.row:hover {
+  background: var(--bg-surface-hover);
+}
+
+.rowMain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.rowTitle {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--ink-strong);
+}
+
+.rowTitleText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branch,
+.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.branch {
+  color: var(--ink);
+}
+
+.meta {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.note {
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: 12px;
+}
+
+.tag,
+.tagWarn {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-active);
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.tagWarn {
+  color: var(--warn);
+}
+
+.rowActions {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-1);
+}
+
+.empty {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--ink-faint);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.button,
+.primary,
+.danger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled),
+.danger:hover:not(:disabled) {
+  background: var(--bg-surface-active);
+  color: var(--ink);
+}
+
+.primary {
+  background: var(--accent);
+  color: var(--bg-canvas);
+}
+
+.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 82%, white);
+}
+
+.danger {
+  color: var(--danger);
+}
+
+.danger:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.button:disabled,
+.primary:disabled,
+.danger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.body {
+  margin: 0 0 var(--space-2);
+  line-height: 1.5;
+}
+
+.body code,
+.field code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.error {
+  margin: var(--space-2) 0 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.warning {
+  margin: var(--space-2) 0 0;
+  color: var(--warn);
+  font-size: 12px;
+}
+
+/* Merge dialog */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-3);
+}
+
+.label {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.input {
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--bg-surface-active);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.input:focus {
+  border-color: var(--ink-faint);
+}
+
+.status {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.statusRefused {
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.choice input {
+  accent-color: var(--accent);
+}
+
+.hint {
+  color: var(--ink-faint);
+  font-size: 12px;
+}
+
+.files {
+  max-height: 8em;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.inline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.inline .input {
+  flex: 1;
+}
+
+.result {
+  margin: var(--space-2) 0 0;
+  color: var(--success);
+}
+
+.command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.command code {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* The merge dialog's two steps. The one to act on is drawn plain; the other is
+   reduced to its header in faint ink. */
+.section,
+.sectionMuted {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+}
+
+.sectionMuted {
+  color: var(--ink-faint);
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--ink-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sectionMuted .sectionHeader {
+  color: var(--ink-faint);
+}
+
+.sectionMeta {
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.sectionMuted .sectionMeta {
+  color: var(--ink-faint);
+}
+
+.section > :not(.sectionHeader):first-of-type,
+.sectionRow {
+  margin-top: var(--space-2);
+}
+
+/* One row: a bold label in a fixed column, then the radios. */
+.optionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.optionLabel {
+  flex: 0 0 6rem;
+  color: var(--ink-strong);
+  font-size: 12px;
+  font-weight: 600;
+}

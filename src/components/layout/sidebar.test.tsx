@@ -5,6 +5,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatSession } from '../../api/sessions'
 import { Sidebar } from './Sidebar'
 import { patchWorkspaces } from '../../state/workspaceStore'
+import { patchWorktrees, worktrees } from '../../state/worktreeStore'
+import type { WorktreeList } from '../../api/worktrees'
+
+function worktreeList(patch: Partial<WorktreeList> = {}): WorktreeList {
+  return {
+    enabled: true,
+    max: 8,
+    used: 5,
+    idle_days: 14,
+    host_branch: 'main',
+    worktrees: [],
+    orphans: [],
+    ...patch
+  }
+}
+
+function worktreesRow(container: HTMLElement): HTMLButtonElement | undefined {
+  return [...container.querySelectorAll<HTMLButtonElement>('aside button')].find((button) =>
+    button.textContent?.includes('Worktrees')
+  )
+}
 
 type Row = Partial<ChatSession> & { id: string; title: string }
 
@@ -13,7 +34,8 @@ function session(overrides: Row): ChatSession {
     id: overrides.id,
     title: overrides.title,
     has_pending_agent: overrides.has_pending_agent ?? false,
-    turn_display: overrides.turn_display ?? 'idle'
+    turn_display: overrides.turn_display ?? 'idle',
+    worktree: overrides.worktree ?? null
   } as ChatSession
 }
 
@@ -39,6 +61,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   patchWorkspaces({ workspaces: [], activeWorkspaceId: null })
+  patchWorktrees({ list: null, workspaceId: null, listOpen: false })
 })
 
 function mount(props: Partial<Parameters<typeof Sidebar>[0]> = {}) {
@@ -68,7 +91,9 @@ function mount(props: Partial<Parameters<typeof Sidebar>[0]> = {}) {
 
 function rowTitles(container: HTMLElement): string[] {
   return [...container.querySelectorAll('li > button')].map(
-    (button) => button.querySelector('span:last-child')?.textContent ?? ''
+    (button) =>
+      [...button.querySelectorAll('span')].find((span) => !span.hasAttribute('aria-hidden'))
+        ?.textContent ?? ''
   )
 }
 
@@ -198,6 +223,74 @@ describe('Sidebar', () => {
     ]
     expect(buttons.length).toBeGreaterThan(0)
     expect(buttons.every((button) => button.disabled)).toBe(true)
+    dispose()
+  })
+
+  it('hides the Worktrees row unless the workspace uses worktrees', () => {
+    patchWorktrees({ list: worktreeList({ enabled: false }), workspaceId: 'w1' })
+    const { container, dispose } = mount()
+    expect(worktreesRow(container)).toBeUndefined()
+    dispose()
+  })
+
+  it('shows the Worktrees row between Search and Workspaces with its count', () => {
+    patchWorktrees({ list: worktreeList(), workspaceId: 'w1' })
+    const { container, dispose } = mount()
+    const labels = [...container.querySelectorAll('aside > button')].map((button) =>
+      button.textContent?.replace(/\d+\/\d+$/, '').trim()
+    )
+    const search = labels.indexOf('Search')
+    expect(labels[search + 1]).toBe('Worktrees')
+    expect(labels[search + 2]).toBe('Workspaces')
+    const count = container.querySelector('[data-testid="worktree-count"]')
+    expect(count?.textContent).toBe('5/8')
+    expect(count?.hasAttribute('data-full')).toBe(false)
+    dispose()
+  })
+
+  it('uses the warning tone at the cap and opens the dialog', () => {
+    patchWorktrees({ list: worktreeList({ used: 8 }), workspaceId: 'w1' })
+    const { container, dispose } = mount()
+    const count = container.querySelector('[data-testid="worktree-count"]')
+    expect(count?.textContent).toBe('8/8')
+    expect(count?.getAttribute('data-full')).toBe('true')
+    worktreesRow(container)!.click()
+    expect(worktrees.listOpen).toBe(true)
+    dispose()
+  })
+
+  it('ignores a list read for another workspace', () => {
+    patchWorktrees({ list: worktreeList(), workspaceId: 'w2' })
+    const { container, dispose } = mount()
+    expect(worktreesRow(container)).toBeUndefined()
+    dispose()
+  })
+
+  it('marks a session that holds a worktree, dim once removed', () => {
+    const tree = {
+      path: '/work/.robi/worktrees/a',
+      branch: 'robi/fix-a',
+      base: '0'.repeat(40),
+      base_ref: 'HEAD',
+      state: 'ready'
+    }
+    const { container, dispose } = mount({
+      sessions: [
+        session({ id: 's1', title: 'Fix the parser', worktree: tree }),
+        session({
+          id: 's2',
+          title: 'Render the top bar',
+          worktree: { ...tree, branch: 'robi/fix-b', state: 'removed' }
+        }),
+        session({ id: 's3', title: 'Write the docs' })
+      ]
+    })
+    const rows = [...container.querySelectorAll<HTMLButtonElement>('li > button')]
+    expect(rows[0]!.querySelector('[data-testid="session-tree-mark"]')).not.toBeNull()
+    expect(rows[0]!.title).toContain('robi/fix-a')
+    expect(rows[1]!.querySelector('[data-testid="session-tree-mark"]')).not.toBeNull()
+    expect(rows[1]!.title).toContain('robi/fix-b (worktree removed)')
+    expect(rows[2]!.querySelector('[data-testid="session-tree-mark"]')).toBeNull()
     dispose()
   })
 })

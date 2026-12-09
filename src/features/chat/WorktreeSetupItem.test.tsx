@@ -49,6 +49,16 @@ describe('WorktreeSetupItem', () => {
     expect(text).toContain('$pnpm install(1/2)')
   })
 
+  it('says a tree is being made again', () => {
+    const container = mount(() => (
+      <WorktreeSetupItem
+        sessionId="s-again"
+        worktree={{ ...preparing('create'), message: 'recreating the worktree' }}
+      />
+    ))
+    expect(container.textContent ?? '').toContain('Recreating worktree ·')
+  })
+
   it('leaves out a command from the phase before', () => {
     noteWorktreeStep('s-old', {
       phase: 'host',

@@ -14,8 +14,9 @@ use chrono::{DateTime, Utc};
 use robi_core::ids::SessionId;
 use serde_json::Value;
 
+use crate::agent::worktree::merge::MergeStatus;
 use crate::agent::worktree::Detail;
-use crate::domain::chat_session::model::{SetupPhase, Worktree, WorktreeState};
+use crate::domain::chat_session::model::{MergeRequest, SetupPhase, Worktree, WorktreeState};
 
 /// The tallest the card may be. A long failure keeps its last lines, which is
 /// where a tool prints the error.
@@ -36,6 +37,10 @@ pub struct Step {
 pub struct WorktreeView {
     steps: HashMap<SessionId, Step>,
     details: HashMap<SessionId, Detail>,
+    /// Where each running merge stands, as the last read or step reported it.
+    merges: HashMap<SessionId, MergeStatus>,
+    /// The conflicted file the merge card's keys act on.
+    merge_selected: usize,
     /// The last clock reading, taken on each tick. The view never reads the
     /// clock itself.
     now: Option<DateTime<Utc>>,
@@ -79,7 +84,11 @@ impl WorktreeView {
     pub fn reconcile<'a>(&mut self, rows: impl Iterator<Item = (SessionId, Option<&'a Worktree>)>) {
         let mut preparing = Vec::new();
         let mut carded = Vec::new();
+        let mut merging = Vec::new();
         for (id, worktree) in rows {
+            if worktree.is_some_and(|worktree| worktree.merge.is_some()) {
+                merging.push(id);
+            }
             match worktree.map(|worktree| worktree.state) {
                 Some(WorktreeState::Preparing) => preparing.push(id),
                 Some(WorktreeState::AwaitingSetup) | Some(WorktreeState::SetupFailed) => {
@@ -90,6 +99,60 @@ impl WorktreeView {
         }
         self.steps.retain(|id, _| preparing.contains(id));
         self.details.retain(|id, _| carded.contains(id));
+        self.merges.retain(|id, _| merging.contains(id));
+    }
+
+    /// Keep a merge status. A read that says `integrated` does not hide a
+    /// refusal from the main checkout: only a step reports that one, and it
+    /// still stands until the next step.
+    pub fn set_merge(&mut self, session: SessionId, status: MergeStatus) {
+        let keep = matches!(status, MergeStatus::Integrated)
+            && matches!(
+                self.merges.get(&session),
+                Some(MergeStatus::HostBlocked { .. })
+            );
+        if !keep {
+            self.merges.insert(session, status);
+        }
+        self.clamp_merge_selection(session);
+    }
+
+    pub fn clear_merge(&mut self, session: SessionId) {
+        self.merges.remove(&session);
+        self.merge_selected = 0;
+    }
+
+    pub fn merge(&self, session: SessionId) -> Option<&MergeStatus> {
+        self.merges.get(&session)
+    }
+
+    pub fn merge_selected(&self) -> usize {
+        self.merge_selected
+    }
+
+    /// Move the card's file selection, clamped to the conflicted files.
+    pub fn select_merge_file(&mut self, session: SessionId, delta: isize) {
+        let files = conflicted(self.merges.get(&session)).len();
+        if files == 0 {
+            self.merge_selected = 0;
+            return;
+        }
+        self.merge_selected =
+            (self.merge_selected as isize + delta).clamp(0, files as isize - 1) as usize;
+    }
+
+    /// The conflicted file under the card's selection.
+    pub fn selected_conflict(&self, session: SessionId) -> Option<&str> {
+        conflicted(self.merges.get(&session))
+            .get(self.merge_selected)
+            .map(String::as_str)
+    }
+
+    fn clamp_merge_selection(&mut self, session: SessionId) {
+        let files = conflicted(self.merges.get(&session)).len();
+        if self.merge_selected >= files {
+            self.merge_selected = files.saturating_sub(1);
+        }
     }
 
     pub fn step(&self, session: SessionId) -> Option<&Step> {
@@ -147,11 +210,20 @@ fn current_step<'a>(worktree: &Worktree, step: Option<&'a Step>) -> Option<&'a S
     step.filter(|step| Some(step.phase.as_str()) == phase)
 }
 
+/// Whether the tree being made existed before and is being made again.
+fn recreating(worktree: &Worktree) -> bool {
+    worktree.message.as_deref() == Some(crate::agent::worktree::service::RECREATING)
+}
+
 /// The status strip's line while a session's worktree is being made:
 /// `Setting up worktree · 0:42`. The phase and the command are the
 /// transcript's setup card; the strip keeps the clock, as it does for a turn.
 pub fn status_line(worktree: &Worktree, step: Option<&Step>, now: DateTime<Utc>) -> String {
-    let mut parts = vec!["Setting up worktree".to_owned()];
+    let mut parts = vec![if recreating(worktree) {
+        "Recreating worktree".to_owned()
+    } else {
+        "Setting up worktree".to_owned()
+    }];
     let from = worktree
         .phase_started_at
         .or_else(|| current_step(worktree, step).map(|step| step.started_at));
@@ -180,7 +252,12 @@ pub fn setup_item(worktree: &Worktree, step: Option<&Step>) -> Option<SetupItem>
     let step = current_step(worktree, step);
     Some(SetupItem {
         heading: format!(
-            "Running worktree setup \u{b7} {}",
+            "{} \u{b7} {}",
+            if recreating(worktree) {
+                "Recreating worktree"
+            } else {
+                "Running worktree setup"
+            },
             phase_label(worktree.setup_phase)
         ),
         command: step.map(|step| step.command.clone()),
@@ -195,10 +272,17 @@ pub fn setup_item(worktree: &Worktree, step: Option<&Step>) -> Option<SetupItem>
 pub enum Card {
     Approval,
     Failed,
+    /// A merge is running in the tree: conflicts, a failed check, a refusal
+    /// from the main checkout, or a result waiting to land.
+    Merge,
 }
 
 pub fn card(worktree: Option<&Worktree>) -> Option<Card> {
-    match worktree?.state {
+    let worktree = worktree?;
+    if worktree.merge.is_some() && worktree.state.holds_a_worktree() {
+        return Some(Card::Merge);
+    }
+    match worktree.state {
         WorktreeState::AwaitingSetup => Some(Card::Approval),
         WorktreeState::SetupFailed => Some(Card::Failed),
         _ => None,
@@ -307,6 +391,106 @@ pub fn failure_lines(worktree: &Worktree, log_path: Option<&str>) -> Vec<CardLin
     cap(lines)
 }
 
+fn conflicted(status: Option<&MergeStatus>) -> &[String] {
+    match status {
+        Some(MergeStatus::Conflicted { files, .. }) => files,
+        _ => &[],
+    }
+}
+
+/// The merge card's lines, for the status the last read or step reported.
+///
+/// `selected` is the conflicted file the keys act on; it is marked with `›`.
+pub fn merge_lines(
+    request: &MergeRequest,
+    status: Option<&MergeStatus>,
+    selected: usize,
+    tree: &str,
+) -> Vec<CardLine> {
+    let target = &request.target;
+    let mut lines = Vec::new();
+    match status {
+        Some(MergeStatus::Conflicted { files, rebase }) => {
+            let mut title = format!("Merge conflict \u{b7} into {target}");
+            if let Some((step, total)) = rebase {
+                title.push_str(&format!(" \u{b7} commit {step} of {total}"));
+            }
+            lines.push(CardLine::Title(title));
+            if files.is_empty() {
+                lines.push(CardLine::Output(
+                    "no file is still conflicted; c finishes the merge".to_owned(),
+                ));
+            }
+            for (index, file) in files.iter().enumerate() {
+                let mark = if index == selected { "\u{203a} " } else { "  " };
+                lines.push(CardLine::Output(format!("{mark}{file}")));
+            }
+            lines.push(CardLine::Field("tree", tree.to_owned()));
+            lines.push(CardLine::Keys(
+                "a ask the agent \u{b7} c continue \u{b7} o keep the session's \u{b7} \
+                 t keep the target's \u{b7} x abort"
+                    .to_owned(),
+            ));
+        }
+        Some(MergeStatus::CheckFailed { message }) => {
+            lines.push(CardLine::Title(format!(
+                "Merge check failed \u{b7} into {target}"
+            )));
+            for row in message.lines() {
+                lines.push(CardLine::Output(row.to_owned()));
+            }
+            lines.push(CardLine::Keys(
+                "a ask the agent to fix \u{b7} c check again \u{b7} l land anyway \u{b7} x abort"
+                    .to_owned(),
+            ));
+        }
+        Some(MergeStatus::HostBlocked { message, files }) => {
+            lines.push(CardLine::Title(format!(
+                "The main checkout blocks the merge \u{b7} into {target}"
+            )));
+            for row in message.lines() {
+                lines.push(CardLine::Output(row.to_owned()));
+            }
+            for file in files {
+                lines.push(CardLine::Output(format!("  {file}")));
+            }
+            lines.push(CardLine::Keys("c continue \u{b7} x abort".to_owned()));
+        }
+        Some(MergeStatus::Integrated) => {
+            lines.push(CardLine::Title(format!("Ready to land on {target}")));
+            lines.push(CardLine::Output(format!(
+                "{target} is merged into the tree; continue lands it"
+            )));
+            lines.push(CardLine::Keys("c continue \u{b7} x abort".to_owned()));
+        }
+        Some(MergeStatus::Merged { .. }) | Some(MergeStatus::Idle) | None => {
+            lines.push(CardLine::Title(format!("Merging into {target}")));
+            lines.push(CardLine::Field(
+                "",
+                "reading the merge state\u{2026}".to_owned(),
+            ));
+            lines.push(CardLine::Keys("x abort".to_owned()));
+        }
+    }
+    cap_merge(lines, selected)
+}
+
+/// Keep the title, the keys, and the rows around the selection.
+fn cap_merge(lines: Vec<CardLine>, selected: usize) -> Vec<CardLine> {
+    if lines.len() <= MAX_CARD_ROWS {
+        return lines;
+    }
+    let mut lines = lines;
+    let title = lines.remove(0);
+    let keys = lines.pop();
+    let room = MAX_CARD_ROWS - 2;
+    let start = selected.saturating_sub(room / 2).min(lines.len() - room);
+    let mut out = vec![title];
+    out.extend(lines.into_iter().skip(start).take(room));
+    out.extend(keys);
+    out
+}
+
 /// Keep the title and the last lines, so the keys and the end of the output
 /// stay on screen.
 fn cap(mut lines: Vec<CardLine>) -> Vec<CardLine> {
@@ -335,6 +519,7 @@ mod tests {
             setup_phase: phase,
             message: None,
             phase_started_at: Some(at("2026-12-08T10:00:00Z")),
+            merge: None,
         }
     }
 
@@ -383,6 +568,21 @@ mod tests {
             setup_item(&ready, None),
             None,
             "only while it is being made"
+        );
+    }
+
+    #[test]
+    fn a_tree_made_again_says_it_is_recreating() {
+        let mut row = worktree(WorktreeState::Preparing, Some(SetupPhase::Create));
+        row.message = Some(crate::agent::worktree::service::RECREATING.to_owned());
+        assert_eq!(
+            setup_item(&row, None).unwrap().heading,
+            "Recreating worktree \u{b7} creating the worktree"
+        );
+        row.message = None;
+        assert_eq!(
+            setup_item(&row, None).unwrap().heading,
+            "Running worktree setup \u{b7} creating the worktree"
         );
     }
 

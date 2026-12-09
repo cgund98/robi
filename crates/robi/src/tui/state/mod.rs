@@ -21,6 +21,7 @@ pub mod help;
 pub mod landing;
 pub mod manage;
 pub mod markdown;
+pub mod merge;
 pub mod models;
 pub mod prompt;
 pub mod sessions;
@@ -30,6 +31,7 @@ pub mod tool_card;
 pub mod transcript;
 pub mod workspaces;
 pub mod worktree;
+pub mod worktrees;
 
 /// Which surface owns the keyboard. Exactly one at a time.
 ///
@@ -58,6 +60,12 @@ pub enum Mode {
     /// Every workspace, filtered, with remove. A dedicated view, not a screen of
     /// the switcher: managing is a place the reader stays.
     Manage,
+    /// Every session worktree in the workspace, and the leftover directories.
+    /// A dedicated view with no field, so its actions are letters.
+    Worktrees,
+    /// Landing one session's branch: the target and message fields and the
+    /// toggles. A dedicated view, opened by `/merge` or `m` in the list.
+    Merge,
     /// The path the process was started on has no workspace, and neither answer
     /// has been given yet.
     WorkspaceMissing,

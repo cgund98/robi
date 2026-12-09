@@ -144,3 +144,89 @@ describe('Composer clear shortcut', () => {
     expect(dialog()).toBeNull()
   })
 })
+
+describe('Composer on the greeting', () => {
+  it('keeps the text in the field while the first send is out', async () => {
+    let answer: (sent: boolean) => void = () => {}
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    dispose = render(
+      () => (
+        <Composer
+          disabled={false}
+          placement="welcome"
+          onSubmit={() => new Promise<boolean>((resolve) => (answer = resolve))}
+          models={[]}
+          mode="agent"
+          modelId={null}
+          effort={null}
+          defaultModelId="stub-model"
+          defaultEffort={null}
+          onModeChange={() => {}}
+          onModelChange={() => {}}
+          onEffortChange={() => {}}
+          messages={[]}
+          draftKey="greeting-send"
+        />
+      ),
+      container
+    )
+    const field = container.querySelector('textarea')!
+    field.value = 'fix the login form'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+
+    container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click()
+    expect(field.value).toBe('fix the login form')
+    expect(readComposerDraft('greeting-send')).toBe('fix the login form')
+
+    answer(false)
+    await Promise.resolve()
+    expect(field.value).toBe('fix the login form')
+  })
+})
+
+describe('the worktree switch', () => {
+  function mountWelcome(toggle?: { on: boolean; onToggle: (on: boolean) => void }) {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    dispose = render(
+      () => (
+        <Composer
+          disabled={false}
+          placement="welcome"
+          onSubmit={async () => true}
+          models={[]}
+          mode="agent"
+          modelId={null}
+          effort={null}
+          defaultModelId="stub-model"
+          defaultEffort={null}
+          onModeChange={() => {}}
+          onModelChange={() => {}}
+          onEffortChange={() => {}}
+          messages={[]}
+          draftKey="worktree-switch"
+          worktreeToggle={toggle}
+        />
+      ),
+      container
+    )
+    return container
+  }
+
+  it('sits just left of the attach button and reports the flip', () => {
+    const flips: boolean[] = []
+    const container = mountWelcome({ on: true, onToggle: (on) => flips.push(on) })
+    const toggle = container.querySelector<HTMLButtonElement>('[data-testid="worktree-toggle"]')!
+    expect(toggle.getAttribute('role')).toBe('switch')
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(toggle.nextElementSibling?.getAttribute('aria-label')).toBe('Attach a file')
+    toggle.click()
+    expect(flips).toEqual([false])
+  })
+
+  it('is not shown when the workspace has no worktrees', () => {
+    const container = mountWelcome(undefined)
+    expect(container.querySelector('[data-testid="worktree-toggle"]')).toBeNull()
+  })
+})

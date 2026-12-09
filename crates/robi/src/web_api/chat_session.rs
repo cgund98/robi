@@ -22,6 +22,10 @@ use crate::{
     web_api::state::AppState,
 };
 
+/// The `root` reason for a session created with `worktree: false`.
+pub const WORKTREE_OFF: &str =
+    "Worktree turned off for this session. It works in the workspace root";
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route(
@@ -67,10 +71,25 @@ pub async fn create_chat_session(
                 .unwrap_or_default(),
         })
         .await?;
+    // Stored before the first send, so the gate reads `root` and never makes a
+    // tree. Nothing else needs it: a root session runs where any session
+    // without a table runs.
+    let session = if payload.worktree == Some(false) {
+        state
+            .chat_session_service
+            .set_worktree(
+                session.id,
+                crate::domain::chat_session::model::Worktree::root(WORKTREE_OFF.to_owned()),
+            )
+            .await?
+    } else {
+        session
+    };
     tracing::info!(
         session = %session.id,
         workspace = %session.workspace_id,
         mode = session.mode.as_str(),
+        worktree_off = payload.worktree == Some(false),
         "chat session created"
     );
     let running = running_sessions(&state).await;
@@ -260,7 +279,8 @@ pub struct WorktreeDetail {
     pub branch: String,
     pub base: String,
     pub base_ref: String,
-    /// `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`, or `root`.
+    /// `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`,
+    /// `merged`, or `root`.
     pub state: String,
     /// `create`, `host`, or `sandbox` while a setup step runs or after it failed.
     pub setup_phase: Option<String>,
@@ -385,6 +405,11 @@ pub struct CreateChatSession {
     /// Per-mode session overrides. Omitted keys inherit that mode's setting.
     #[serde(default)]
     pub model_config: Option<ModelConfigBody>,
+    /// `false` makes the session work in the workspace root even when
+    /// `.robi/sandbox.toml` has a `[worktrees]` table: no tree is made and none
+    /// counts against the cap. `true` or omitted follows the table.
+    #[serde(default)]
+    pub worktree: Option<bool>,
 }
 
 /// Model and effort for one mode. Absent keys inherit the setting.
@@ -575,16 +600,21 @@ pub struct WorktreeBody {
     pub base: String,
     /// What the table's `base` said, for display: `HEAD`, `origin/main`.
     pub base_ref: String,
-    /// `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`, or `root`.
+    /// `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`,
+    /// `merged`, or `root`.
     pub state: String,
     /// `create`, `host`, or `sandbox` while a setup step runs or after it
     /// failed. Null otherwise.
     pub setup_phase: Option<String>,
-    /// The failure for `setup_failed`, the reason for `root`, or a skipped-step
-    /// note for `ready`. Null otherwise.
+    /// The failure for `setup_failed`, the reason for `root`, a note for
+    /// `ready` (a skipped step, a tree made again, a merge that kept the tree),
+    /// how `removed` happened, or `merged into <branch> at <sha>`. Null
+    /// otherwise.
     pub message: Option<String>,
     /// When the current phase began, RFC 3339. Null when no phase is set.
     pub phase_started_at: Option<String>,
+    /// The branch a merge that is running lands on. Null when none runs.
+    pub merge_target: Option<String>,
 }
 
 impl From<crate::domain::chat_session::model::Worktree> for WorktreeBody {
@@ -598,6 +628,7 @@ impl From<crate::domain::chat_session::model::Worktree> for WorktreeBody {
             setup_phase: worktree.setup_phase.map(|phase| phase.as_str().to_owned()),
             message: worktree.message,
             phase_started_at: worktree.phase_started_at.map(|time| time.to_rfc3339()),
+            merge_target: worktree.merge.map(|merge| merge.target),
         }
     }
 }
@@ -751,6 +782,46 @@ mod tests {
             image_source: Arc::new(crate::adapters::chat_image_store::MemoryImageStore::new()),
             locks: Arc::new(crate::domain::chat_session::lease::MemoryLocks::new()),
             worktrees: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn worktree_false_creates_a_session_in_the_workspace_root() {
+        use super::{create_chat_session, CreateChatSession, WORKTREE_OFF};
+        use axum::Json;
+
+        let state = state_with(Arc::new(RecordingRuntime::new())).await;
+        let root = std::env::temp_dir().join(format!("robi-wt-off-{}", Uuid::now_v7().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let workspace = state
+            .workspace_service
+            .open_workspace(root.to_str().unwrap())
+            .await
+            .unwrap();
+        let create = |worktree: Option<bool>| CreateChatSession {
+            workspace_id: workspace.workspace.id.to_string(),
+            title: None,
+            mode: None,
+            model_config: None,
+            worktree,
+        };
+
+        let (_, Json(off)) = create_chat_session(State(state.clone()), Json(create(Some(false))))
+            .await
+            .unwrap();
+        let worktree = off.worktree.expect("a root record");
+        assert_eq!(worktree.state, "root");
+        assert_eq!(worktree.message.as_deref(), Some(WORKTREE_OFF));
+
+        for follows_the_table in [None, Some(true)] {
+            let (_, Json(on)) =
+                create_chat_session(State(state.clone()), Json(create(follows_the_table)))
+                    .await
+                    .unwrap();
+            assert!(
+                on.worktree.is_none(),
+                "{follows_the_table:?} wrote a worktree"
+            );
         }
     }
 

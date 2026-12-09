@@ -16,6 +16,8 @@ vi.mock('../api/sessions', async (importOriginal) => {
   return {
     ...actual,
     listSessions: vi.fn(async () => []),
+    createSession: vi.fn(),
+    deleteSession: vi.fn(async () => undefined),
     getSession: vi.fn(async (id: string) => ({
       id,
       workspace_id: 'w',
@@ -43,9 +45,10 @@ import {
   stopSession,
   submitInstruction
 } from '../api/messages'
-import { getSession, listSessions } from '../api/sessions'
+import { ApiError, createSession, deleteSession, getSession, listSessions } from '../api/sessions'
 import type { ChatSession } from '../api/sessions'
 import { chat, FAILED_TURN_TEXT, patchChat } from './chatStore'
+import { errors } from './errorLog'
 import { patchWorkspaces } from './workspaceStore'
 
 function row(id: string, turnDisplay: string): ChatSession {
@@ -373,14 +376,20 @@ describe('a send held for the worktree', () => {
     vi.mocked(submitInstruction).mockReset()
   })
 
-  it('keeps the echo and starts no turn', async () => {
+  it('shows the stored message and starts no turn', async () => {
     vi.mocked(submitInstruction).mockResolvedValueOnce('held')
+    vi.mocked(listMessages).mockResolvedValueOnce([
+      { id: 'm1', role: 'user', content: 'fix the login form' }
+    ] as never[])
 
     expect(await chat.sendInstruction('fix the login form')).toBe(true)
 
     expect(chat.busy).toBe(false)
     expect(chat.phaseBySession.s1 ?? 'idle').toBe('idle')
-    expect(chat.pendingEcho?.text).toBe('fix the login form')
+    expect(chat.messagesBySession.s1?.map((message) => message.content)).toEqual([
+      'fix the login form'
+    ])
+    expect(chat.pendingEcho).toBeNull()
   })
 })
 
@@ -401,5 +410,107 @@ describe('a worktree change on the session row', () => {
     await chat.refreshSession('s1')
 
     expect(chat.sessions[0].worktree?.state).toBe('awaiting_setup')
+  })
+})
+
+describe('a first send the server refuses', () => {
+  it('takes the empty chat back and shows the reason on the greeting', async () => {
+    patchWorkspaces({ activeWorkspaceId: 'w' })
+    patchChat({
+      activeSessionId: null,
+      draftSelected: true,
+      sessions: [],
+      busy: false,
+      draftMode: 'plan',
+      draftError: null
+    })
+    vi.mocked(createSession).mockResolvedValueOnce(row('s-new', 'idle'))
+    vi.mocked(submitInstruction).mockRejectedValueOnce(
+      new ApiError(409, 'this workspace already has 8 worktrees')
+    )
+
+    expect(await chat.sendInstruction('hello')).toBe(false)
+
+    expect(deleteSession).toHaveBeenCalledWith('s-new')
+    expect(chat.sessions.map((session) => session.id)).not.toContain('s-new')
+    expect(chat.draftSelected).toBe(true)
+    expect(chat.activeSessionId).toBeNull()
+    expect(chat.draftMode).toBe('plan')
+    expect(chat.draftError).toContain('8 worktrees')
+    const logged = errors.entries.find((entry) => entry.message.includes('8 worktrees'))
+    expect(logged?.open).toBe(false)
+  })
+})
+
+describe('a first send from the greeting', () => {
+  beforeEach(() => {
+    patchWorkspaces({ activeWorkspaceId: 'w' })
+    patchChat({
+      activeSessionId: null,
+      draftSelected: true,
+      sessions: [row('s0', 'idle')],
+      busy: false,
+      draftError: null,
+      phaseBySession: {},
+      pendingEcho: null
+    })
+    vi.mocked(submitInstruction).mockReset()
+  })
+
+  it('sends worktree: false only when the remembered switch is off', async () => {
+    vi.mocked(createSession).mockReset()
+    vi.mocked(submitInstruction).mockResolvedValue('accepted')
+
+    chat.setDraftWorktree(false)
+    expect(localStorage.getItem('robi.newChatWorktree')).toBe('off')
+    vi.mocked(createSession).mockResolvedValueOnce(row('s-off', 'idle'))
+    await chat.sendInstruction('in the root')
+    expect(vi.mocked(createSession).mock.calls[0][2]).toMatchObject({ worktree: false })
+    // The next new chat keeps the choice.
+    chat.selectDraft()
+    expect(chat.draftWorktree).toBe(false)
+
+    chat.setDraftWorktree(true)
+    patchChat({ activeSessionId: null, draftSelected: true, busy: false })
+    vi.mocked(createSession).mockResolvedValueOnce(row('s-on', 'idle'))
+    await chat.sendInstruction('in a tree')
+    expect(vi.mocked(createSession).mock.calls[1][2]).not.toHaveProperty('worktree')
+  })
+
+  it('stays on the greeting until the server takes the message', async () => {
+    vi.mocked(createSession).mockResolvedValueOnce(row('s-new', 'idle'))
+    let answer: (status: 'accepted') => void = () => {}
+    vi.mocked(submitInstruction).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve))
+    )
+
+    const sending = chat.sendInstruction('hello')
+    await vi.waitFor(() => expect(submitInstruction).toHaveBeenCalled())
+    expect(chat.draftSelected).toBe(true)
+    expect(chat.activeSessionId).toBeNull()
+    expect(chat.busy).toBe(true)
+
+    answer('accepted')
+    expect(await sending).toBe(true)
+    expect(chat.draftSelected).toBe(false)
+    expect(chat.activeSessionId).toBe('s-new')
+    expect(chat.busy).toBe(false)
+  })
+
+  it('leaves the reader in a chat they opened while it was sent', async () => {
+    vi.mocked(createSession).mockResolvedValueOnce(row('s-new', 'idle'))
+    let answer: (status: 'accepted') => void = () => {}
+    vi.mocked(submitInstruction).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve))
+    )
+
+    const sending = chat.sendInstruction('hello')
+    await vi.waitFor(() => expect(submitInstruction).toHaveBeenCalled())
+    await chat.selectSession('s0')
+    answer('accepted')
+    expect(await sending).toBe(true)
+
+    expect(chat.activeSessionId).toBe('s0')
+    expect(chat.sessions.map((session) => session.id)).toContain('s-new')
   })
 })

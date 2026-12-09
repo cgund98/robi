@@ -37,7 +37,9 @@ export const SETTING_KEYS = {
   sandboxCpus: 'sandbox_cpus',
   sandboxPidsLimit: 'sandbox_pids_limit',
   sandboxProjectFiles: 'sandbox_project_files',
-  sandboxNetwork: 'sandbox_network'
+  sandboxNetwork: 'sandbox_network',
+  worktreeIdleDays: 'worktree_idle_days',
+  worktreeMergeStrategy: 'worktree_merge_strategy'
 } as const
 
 export type SettingView = {

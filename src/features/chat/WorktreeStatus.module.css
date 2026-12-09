@@ -124,3 +124,41 @@
   color: var(--danger);
   font-size: 12px;
 }
+
+.titleSuccess {
+  margin: 0 0 var(--space-2);
+  color: var(--success);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* The merge card's conflicting paths, each with its keep-a-side buttons. */
+.files {
+  list-style: none;
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fileRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.filePath {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.lede code,
+.note code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}

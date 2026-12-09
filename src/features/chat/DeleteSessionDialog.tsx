@@ -1,17 +1,39 @@
 import { Dialog } from '@kobalte/core/dialog'
-import { Show } from 'solid-js'
+import { createResource, Show } from 'solid-js'
 
+import { getWorktree, type Worktree } from '../../api/sessions'
 import styles from './DeleteSessionDialog.module.css'
+
+/** States with a tree on disk that the delete removes. */
+const HOLDS_A_TREE = new Set(['preparing', 'awaiting_setup', 'ready', 'setup_failed'])
+
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`
+}
 
 export function DeleteSessionDialog(props: {
   open: boolean
   title: string
+  /** The session's id and worktree row, to say what the delete removes. */
+  sessionId?: string
+  worktree?: Worktree | null
   running: boolean
   busy: boolean
   error: string | null
   onCancel: () => void
   onDelete: () => void
 }) {
+  const hasTree = () =>
+    Boolean(
+      props.open && props.sessionId && props.worktree && HOLDS_A_TREE.has(props.worktree.state)
+    )
+  // Read on open: the counts change while the agent works, so the row's copy
+  // would be stale. A failed read leaves the plain notice.
+  const [detail] = createResource(
+    () => (hasTree() ? props.sessionId : null),
+    (id) => getWorktree(id).catch(() => null)
+  )
+
   function keepOpen(event: Event) {
     if (props.busy) {
       event.preventDefault()
@@ -38,6 +60,31 @@ export function DeleteSessionDialog(props: {
           <p class={styles.body}>
             Delete <span class={styles.name}>“{props.title}”</span>? This cannot be undone.
           </p>
+          <Show when={hasTree() && props.worktree}>
+            {(worktree) => (
+              <>
+                <Show when={(detail()?.uncommitted ?? 0) > 0}>
+                  <p class={styles.warning} role="alert">
+                    {plural(detail()?.uncommitted ?? 0, 'uncommitted file', 'uncommitted files')} in
+                    its worktree will be lost.
+                  </p>
+                </Show>
+                <p class={styles.running}>
+                  <Show
+                    when={(detail()?.commits ?? 0) > 0}
+                    fallback={
+                      <>
+                        Its worktree and branch <code>{worktree().branch}</code> are removed.
+                      </>
+                    }
+                  >
+                    Its worktree is removed. Branch <code>{worktree().branch}</code> has{' '}
+                    {plural(detail()?.commits ?? 0, 'commit', 'commits')} and is kept.
+                  </Show>
+                </p>
+              </>
+            )}
+          </Show>
           <Show when={props.running}>
             <p class={styles.running}>A running turn will be stopped.</p>
           </Show>

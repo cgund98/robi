@@ -5467,10 +5467,62 @@ fn with_worktree(app: &mut App, state: WorktreeState, phase: Option<SetupPhase>)
         setup_phase: phase,
         message: None,
         phase_started_at: None,
+        merge: None,
     });
     let id = updated.id;
     app.update(Msg::Done(ActionOutcome::SessionUpdated(Box::new(updated))));
     id
+}
+
+#[test]
+fn deleting_a_session_with_a_worktree_warns_about_uncommitted_files() {
+    let mut app = with_messages(100, 24, vec![Message::user("hi")]);
+    let session = with_worktree(&mut app, WorktreeState::Ready, None);
+    app.take_actions();
+
+    press(&mut app, ctrl(KeyCode::Char('s')));
+    press(&mut app, ctrl(KeyCode::Char('d')));
+    assert_eq!(
+        app.confirm().and_then(|confirm| confirm.detail.as_deref()),
+        Some("its worktree and branch robi/fix-login-0193ab12 are removed")
+    );
+    let worktree = app
+        .open_session()
+        .and_then(|row| row.worktree.clone())
+        .unwrap();
+    assert!(
+        app.take_actions()
+            .iter()
+            .any(|action| matches!(action, Action::LoadWorktree { session: s } if *s == session)),
+        "the question reads the worktree's counts"
+    );
+
+    app.update(Msg::Done(ActionOutcome::WorktreeDetail {
+        session,
+        detail: Box::new(crate::agent::worktree::Detail {
+            worktree,
+            include: Vec::new(),
+            pass_env: Vec::new(),
+            host_setup: false,
+            sandbox_setup: false,
+            host_setup_enabled: true,
+            host_commands: Vec::new(),
+            host_teardown: Vec::new(),
+            sandbox_commands: Vec::new(),
+            sandbox_network: None,
+            approved: true,
+            log_path: None,
+            uncommitted: 3,
+            commits: 0,
+        }),
+    }));
+    assert_eq!(
+        app.confirm().and_then(|confirm| confirm.detail.as_deref()),
+        Some(
+            "3 uncommitted files in its worktree will be lost; \
+             its worktree and branch robi/fix-login-0193ab12 are removed"
+        )
+    );
 }
 
 #[test]
@@ -5510,7 +5562,7 @@ fn a_held_send_clears_the_field_without_starting_a_turn() {
 }
 
 #[test]
-fn a_held_send_shows_above_the_setup_card_until_it_is_stored() {
+fn a_held_send_is_read_back_and_shows_above_the_setup_card() {
     let mut app = with_messages(100, 30, vec![Message::user("first")]);
     let session = with_worktree(&mut app, WorktreeState::Preparing, Some(SetupPhase::Create));
     type_text(&mut app, "fix the login form");
@@ -5520,34 +5572,27 @@ fn a_held_send_shows_above_the_setup_card_until_it_is_stored() {
         session,
         outcome: SubmitOutcome::Held,
     }));
-
-    let shown = screen(&app, 100, 30);
-    let held = shown
-        .find("fix the login form")
-        .expect("the held text is in the transcript");
-    let setup = shown
-        .find("Running worktree setup")
-        .expect("the setup card");
-    assert!(held < setup, "the text sits above the setup card:\n{shown}");
-
-    // The turn starts, then the stored message arrives: one copy, not two.
-    app.update(Msg::Agent(turn_started(session)));
-    assert!(
-        screen(&app, 100, 30).contains("fix the login form"),
-        "no gap before it is stored"
-    );
-    app.update(Msg::Agent(finished(session)));
+    // The runtime stored the message before it answered, so the transcript
+    // reads it back rather than drawing a copy of its own. `land` needs the
+    // reload the held send asked for.
     land(
         &mut app,
         session,
         vec![Message::user("first"), Message::user("fix the login form")],
     );
-    assert_eq!(app.transcript().held(), None);
-    assert_eq!(
-        screen(&app, 100, 30).matches("fix the login form").count(),
-        1,
-        "the stored message replaced the held copy"
+
+    let shown = screen(&app, 100, 30);
+    let sent = shown
+        .find("fix the login form")
+        .expect("the stored message is in the transcript");
+    let setup = shown
+        .find("Running worktree setup")
+        .expect("the setup card");
+    assert!(
+        sent < setup,
+        "the message sits above the setup card:\n{shown}"
     );
+    assert_eq!(shown.matches("fix the login form").count(), 1, "{shown}");
 }
 
 #[test]
@@ -5609,6 +5654,7 @@ fn a_failed_setup_replaces_the_field_with_its_card_and_keys() {
             "`cp .env.example .env` exited with 1\n\ncp: .env.example: No such file".into(),
         ),
         phase_started_at: None,
+        merge: None,
     });
     let session = updated.id;
     app.update(Msg::Done(ActionOutcome::SessionUpdated(Box::new(updated))));
@@ -5668,4 +5714,624 @@ fn an_unapproved_setup_is_approved_with_a() {
 
 fn screen_of(app: &App) -> String {
     screen(app, 100, 24)
+}
+
+// -- Worktrees, merging, and the merge card ---------------------------------
+
+/// Type a `/` line and run it: the menu is dismissed first, so `Enter` sends
+/// the line as typed rather than accepting a completion.
+fn run_line(app: &mut App, text: &str) {
+    type_text(app, text);
+    if app.mode() == Mode::Complete {
+        press(app, key(KeyCode::Esc));
+    }
+    press(app, key(KeyCode::Enter));
+}
+
+fn tree(branch: &str, state: WorktreeState) -> Worktree {
+    Worktree {
+        path: format!("/workspace/robi/.robi/worktrees/{branch}"),
+        branch: branch.into(),
+        base: "0".repeat(40),
+        base_ref: "HEAD".into(),
+        state,
+        setup_phase: None,
+        message: None,
+        phase_started_at: None,
+        merge: None,
+    }
+}
+
+fn entry(
+    session: SessionId,
+    title: &str,
+    worktree: Worktree,
+) -> crate::agent::worktree::WorktreeEntry {
+    let now = Utc::now();
+    crate::agent::worktree::WorktreeEntry {
+        session,
+        title: Some(title.into()),
+        worktree,
+        last_used_at: now,
+        last_active_at: now - chrono::Duration::days(3),
+        on_disk: true,
+        uncommitted: Some(4),
+        commits: Some(3),
+        behind: Some(12),
+        in_progress: None,
+        prune_at: Some(now + chrono::Duration::days(11) - chrono::Duration::minutes(1)),
+    }
+}
+
+/// Open `/worktrees` and land a list: the open session's ready tree, a removed
+/// one, and a leftover directory.
+fn worktrees_open(app: &mut App, workspace: WorkspaceId, session: SessionId) {
+    run_line(app, "/worktrees");
+    assert_eq!(app.mode(), Mode::Worktrees);
+    let generation = app
+        .take_actions()
+        .into_iter()
+        .find_map(|action| match action {
+            Action::LoadWorktrees {
+                workspace: w,
+                generation,
+            } if w == workspace => Some(generation),
+            _ => None,
+        })
+        .expect("the view reads the list");
+    let mut removed = entry(
+        SessionId::new(),
+        "old work",
+        tree("robi/old-0193ab99", WorktreeState::Removed),
+    );
+    removed.on_disk = false;
+    removed.uncommitted = None;
+    removed.prune_at = None;
+    app.update(Msg::Done(ActionOutcome::Worktrees {
+        workspace,
+        generation,
+        list: Box::new(crate::agent::worktree::WorktreeList {
+            enabled: true,
+            max: 8,
+            used: 1,
+            idle_days: 14,
+            host_branch: Some("main".into()),
+            entries: vec![
+                entry(
+                    session,
+                    "fix the login",
+                    tree("robi/fix-login-0193ab12", WorktreeState::Ready),
+                ),
+                removed,
+            ],
+            orphans: vec![crate::agent::worktree::Orphan {
+                name: "0193dead".into(),
+                path: "/workspace/robi/.robi/worktrees/0193dead".into(),
+                registered: false,
+                missing: false,
+            }],
+        }),
+    }));
+}
+
+#[test]
+fn slash_worktrees_lists_the_trees_with_their_counts_and_the_leftovers() {
+    let (mut app, workspace, session) = booted(110, 24);
+    app.take_actions();
+    worktrees_open(&mut app, workspace, session);
+    let shown = screen(&app, 110, 24);
+    for needle in [
+        "worktrees \u{b7} 1/8 worktrees",
+        "idle trees removed after 14 days",
+        "fix the login",
+        "robi/fix-login-0193ab12",
+        "ready",
+        "idle 3 days \u{b7} removed in 11 days \u{b7} +3 commits \u{b7} 4 uncommitted \u{b7} 12 behind main",
+        "old work",
+        "removed",
+        "leftover directories",
+        "0193dead",
+    ] {
+        assert!(shown.contains(needle), "{needle:?} missing:\n{shown}");
+    }
+    assert!(
+        shown.contains("m merge"),
+        "the hint names the keys:\n{shown}"
+    );
+
+    // `y` shows the path where the terminal can select it.
+    press(&mut app, key(KeyCode::Char('y')));
+    assert_eq!(
+        app.notice().map(|notice| notice.text.as_str()),
+        Some("/workspace/robi/.robi/worktrees/robi/fix-login-0193ab12")
+    );
+
+    // Esc goes back to the chat.
+    press(&mut app, key(KeyCode::Esc));
+    assert_eq!(app.mode(), Mode::Chat);
+}
+
+#[test]
+fn x_in_the_worktrees_view_removes_a_tree_or_a_leftover_behind_a_question() {
+    let (mut app, workspace, session) = booted(110, 24);
+    app.take_actions();
+    worktrees_open(&mut app, workspace, session);
+
+    press(&mut app, key(KeyCode::Char('x')));
+    let confirm = app.confirm().expect("a question").clone();
+    assert_eq!(
+        confirm.target,
+        crate::tui::state::confirm::Target::RemoveWorktree(session)
+    );
+    assert_eq!(
+        confirm.detail.as_deref(),
+        Some(
+            "The chat and branch robi/fix-login-0193ab12 are kept. \
+             4 uncommitted files are saved and restored when you send again."
+        )
+    );
+    let shown = screen(&app, 110, 24);
+    assert!(
+        shown.contains("send again."),
+        "the whole detail wraps inside the panel:\n{shown}"
+    );
+    press(&mut app, key(KeyCode::Char('y')));
+    assert_eq!(app.take_actions(), vec![Action::RemoveWorktree { session }]);
+    assert_eq!(app.mode(), Mode::Worktrees, "the list stays up");
+
+    // A removed tree is not removed twice.
+    press(&mut app, key(KeyCode::Down));
+    press(&mut app, key(KeyCode::Char('x')));
+    assert!(app.confirm().is_none());
+
+    // The leftover directory is.
+    press(&mut app, key(KeyCode::Char('j')));
+    press(&mut app, key(KeyCode::Char('x')));
+    press(&mut app, key(KeyCode::Char('y')));
+    assert_eq!(
+        app.take_actions(),
+        vec![Action::RemoveOrphan {
+            workspace,
+            name: "0193dead".into()
+        }]
+    );
+
+    // The removal lands: the footer says what was kept, and the list rereads.
+    app.update(Msg::Done(ActionOutcome::WorktreeRemoved {
+        session,
+        uncommitted: 4,
+    }));
+    assert_eq!(
+        app.notice().map(|notice| notice.text.as_str()),
+        Some("worktree removed; 4 uncommitted files are saved for the next send")
+    );
+    assert!(app
+        .take_actions()
+        .iter()
+        .any(|action| matches!(action, Action::LoadWorktrees { .. })));
+}
+
+#[test]
+fn enter_in_the_worktrees_view_opens_the_session_and_m_opens_the_merge_view() {
+    let (mut app, workspace, session) = booted(110, 24);
+    app.take_actions();
+    worktrees_open(&mut app, workspace, session);
+
+    press(&mut app, key(KeyCode::Char('m')));
+    assert_eq!(app.mode(), Mode::Merge);
+    assert_eq!(
+        app.take_actions(),
+        vec![Action::LoadMergePreview {
+            session,
+            target: None,
+            from: crate::agent::worktree::merge::StartPoint::Host,
+            generation: 1,
+        }],
+        "an empty target asks for the host's branch"
+    );
+    press(&mut app, key(KeyCode::Esc));
+    assert_eq!(app.mode(), Mode::Worktrees, "Esc goes back to the list");
+
+    press(&mut app, key(KeyCode::Enter));
+    assert_eq!(app.mode(), Mode::Chat);
+    assert_eq!(app.open_session_id(), Some(session));
+}
+
+#[test]
+fn the_sessions_overlay_marks_a_session_that_holds_a_tree() {
+    let glyph = crate::tui::view::header::BRANCH_GLYPH;
+    let mut app = with_messages(100, 24, vec![Message::user("hi")]);
+    with_worktree(&mut app, WorktreeState::Ready, None);
+    press(&mut app, ctrl(KeyCode::Char('s')));
+    let shown = rows(&app, 100, 24);
+    let row = shown
+        .iter()
+        .find(|row| row.contains("a session"))
+        .expect("the row");
+    assert!(
+        row.contains(&format!("{glyph} robi/fix-login-0193ab12")),
+        "{row}"
+    );
+    assert_eq!(glyph_ink(&app), Some(crate::tui::theme::INK_MUTED));
+
+    // Removed: still named, faint.
+    press(&mut app, key(KeyCode::Esc));
+    with_worktree(&mut app, WorktreeState::Removed, None);
+    press(&mut app, ctrl(KeyCode::Char('s')));
+    assert_eq!(glyph_ink(&app), Some(crate::tui::theme::INK_FAINT));
+
+    // Root: no branch at all.
+    press(&mut app, key(KeyCode::Esc));
+    with_worktree(&mut app, WorktreeState::Root, None);
+    press(&mut app, ctrl(KeyCode::Char('s')));
+    assert!(!screen(&app, 100, 24).contains(glyph));
+}
+
+/// The ink of the branch glyph on the sessions overlay's row, 100x24.
+fn glyph_ink(app: &App) -> Option<ratatui::style::Color> {
+    let y = rows(app, 100, 24)
+        .iter()
+        .position(|row| row.contains("a session") && row.contains('\u{2502}'))
+        .expect("the overlay's row") as u16;
+    let backend = TestBackend::new(100, 24);
+    let mut terminal = Terminal::new(backend).expect("a test terminal");
+    terminal.draw(|frame| app.view(frame)).expect("a frame");
+    let buffer = terminal.backend().buffer();
+    (0..100)
+        .map(|x| &buffer[(x, y)])
+        .find(|cell| cell.symbol() == crate::tui::view::header::BRANCH_GLYPH)
+        .and_then(|cell| match cell.fg {
+            ratatui::style::Color::Reset => None,
+            color => Some(color),
+        })
+}
+
+#[test]
+fn the_header_keeps_a_removed_or_merged_branch_dim() {
+    let mut app = with_messages(80, 20, vec![Message::user("hi")]);
+    for state in [WorktreeState::Removed, WorktreeState::Merged] {
+        with_worktree(&mut app, state, None);
+        let shown = rows(&app, 80, 20);
+        let header = shown
+            .iter()
+            .find(|row| row.contains("robi \u{b7}"))
+            .expect("a header row");
+        assert!(header.ends_with("robi/fix-login-0193ab12"), "{header}");
+    }
+    with_worktree(&mut app, WorktreeState::Root, None);
+    assert!(!screen(&app, 80, 20).contains("robi/fix-login-0193ab12"));
+}
+
+fn preview(
+    target: &str,
+    status: crate::agent::worktree::merge::TargetStatus,
+) -> crate::agent::worktree::merge::MergePreview {
+    use crate::agent::worktree::merge::{BranchOption, MergePreview, MergeStatus};
+    MergePreview {
+        unavailable: None,
+        session_branch: "robi/fix-login-0193ab12".into(),
+        host_branch: Some("main".into()),
+        target: target.into(),
+        target_status: status,
+        checked_out_at: None,
+        from_label: None,
+        base_label: "origin/main at 4f1c2ab".into(),
+        branches: vec![
+            BranchOption {
+                name: "main".into(),
+                checked_out_at: Some("/workspace/robi".into()),
+                is_host: true,
+            },
+            BranchOption {
+                name: "feature/eng-123".into(),
+                checked_out_at: None,
+                is_host: false,
+            },
+        ],
+        conflicts: Vec::new(),
+        files: 5,
+        commits: 3,
+        tree_dirty: Vec::new(),
+        host_dirty: Vec::new(),
+        strategy: crate::domain::chat_session::model::MergeStrategy::Merge,
+        message: "Fix the login".into(),
+        has_check: false,
+        status: MergeStatus::Idle,
+    }
+}
+
+/// The last preview read the app asked for: `(target, from, generation)`.
+fn preview_read(
+    app: &mut App,
+) -> Option<(
+    Option<String>,
+    crate::agent::worktree::merge::StartPoint,
+    u64,
+)> {
+    app.take_actions()
+        .into_iter()
+        .filter_map(|action| match action {
+            Action::LoadMergePreview {
+                target,
+                from,
+                generation,
+                ..
+            } => Some((target, from, generation)),
+            _ => None,
+        })
+        .next_back()
+}
+
+#[test]
+fn the_merge_view_previews_toggles_and_merges() {
+    use crate::agent::worktree::merge::{MergeOptions, MergeStatus, StartPoint, TargetStatus};
+    use crate::domain::chat_session::model::MergeStrategy;
+    let mut app = with_messages(100, 30, vec![Message::user("hi")]);
+    let session = with_worktree(&mut app, WorktreeState::Ready, None);
+    app.take_actions();
+
+    run_line(&mut app, "/merge");
+    assert_eq!(app.mode(), Mode::Merge);
+    let (target, from, generation) = preview_read(&mut app).expect("a preview read");
+    assert_eq!((target, from), (None, StartPoint::Host));
+    app.update(Msg::Done(ActionOutcome::MergePreview {
+        session,
+        generation,
+        preview: Box::new(preview("main", TargetStatus::Host)),
+    }));
+    let shown = screen(&app, 100, 30);
+    assert!(
+        shown.contains("main \u{b7} checked out in the main checkout"),
+        "{shown}"
+    );
+    assert!(shown.contains("3 commits \u{b7} 5 files \u{b7} no conflicts"));
+    assert!(shown.contains("Enter merge into main"), "{shown}");
+
+    // Typing a new name waits for a pause before it reads.
+    for _ in 0..4 {
+        press(&mut app, key(KeyCode::Backspace));
+    }
+    type_text(&mut app, "feature/new");
+    assert_eq!(preview_read(&mut app), None, "no read per keystroke");
+    app.update(Msg::Tick);
+    app.update(Msg::Tick);
+    let (target, _, generation) = preview_read(&mut app).expect("the read after the pause");
+    assert_eq!(target.as_deref(), Some("feature/new"));
+    app.update(Msg::Done(ActionOutcome::MergePreview {
+        session,
+        generation,
+        preview: Box::new(preview("feature/new", TargetStatus::New)),
+    }));
+    let shown = screen(&app, 100, 30);
+    assert!(shown.contains("feature/new \u{b7} new branch"), "{shown}");
+    assert!(shown.contains("main (the main checkout)"), "{shown}");
+
+    // `Ctrl-F` moves the start point and reads again at once.
+    press(&mut app, ctrl(KeyCode::Char('f')));
+    let (_, from, generation) = preview_read(&mut app).expect("a read for the new start");
+    assert_eq!(from, StartPoint::Base);
+    let mut based = preview("feature/new", TargetStatus::New);
+    based.from_label = Some("origin/main at 4f1c2ab".into());
+    app.update(Msg::Done(ActionOutcome::MergePreview {
+        session,
+        generation,
+        preview: Box::new(based),
+    }));
+
+    press(&mut app, ctrl(KeyCode::Char('s')));
+    press(&mut app, ctrl(KeyCode::Char('r')));
+    let shown = screen(&app, 100, 30);
+    assert!(shown.contains("squash"), "{shown}");
+    assert!(shown.contains("keep the worktree"), "{shown}");
+
+    press(&mut app, key(KeyCode::Enter));
+    assert_eq!(
+        app.take_actions(),
+        vec![Action::MergeStart {
+            session,
+            options: MergeOptions {
+                target: Some("feature/new".into()),
+                from: StartPoint::Base,
+                strategy: MergeStrategy::Squash,
+                message: Some("Fix the login".into()),
+                remove: false,
+            },
+        }]
+    );
+
+    // It landed: the footer says where, and the view closes.
+    app.update(Msg::Done(ActionOutcome::MergeStatus {
+        session,
+        status: MergeStatus::Merged {
+            target: "feature/new".into(),
+            commit: "4f1c2ab9e0d1".into(),
+            push: Some("git push -u origin feature/new".into()),
+            removed: false,
+        },
+    }));
+    assert_eq!(app.mode(), Mode::Chat);
+    assert_eq!(
+        app.notice().map(|notice| notice.text.as_str()),
+        Some("merged into feature/new at 4f1c2ab; push it with `git push -u origin feature/new`")
+    );
+}
+
+#[test]
+fn tab_completes_the_target_and_a_dirty_tree_must_be_committed_first() {
+    use crate::agent::worktree::merge::TargetStatus;
+    let mut app = with_messages(100, 30, vec![Message::user("hi")]);
+    let session = with_worktree(&mut app, WorktreeState::Ready, None);
+    app.take_actions();
+    run_line(&mut app, "/merge feat");
+    let (target, _, generation) = preview_read(&mut app).expect("a read");
+    assert_eq!(
+        target.as_deref(),
+        Some("feat"),
+        "the argument fills the field"
+    );
+    let mut dirty = preview("feat", TargetStatus::New);
+    dirty.tree_dirty = vec!["src/app.rs".into()];
+    app.update(Msg::Done(ActionOutcome::MergePreview {
+        session,
+        generation,
+        preview: Box::new(dirty),
+    }));
+    assert!(screen(&app, 100, 30).contains("Ctrl-K commits them"));
+
+    press(&mut app, key(KeyCode::Enter));
+    assert!(app.take_actions().is_empty(), "Enter waits for the commit");
+    press(&mut app, ctrl(KeyCode::Char('k')));
+    assert_eq!(
+        app.take_actions(),
+        vec![Action::CommitTree {
+            session,
+            message: "Fix the login".into()
+        }]
+    );
+
+    press(&mut app, key(KeyCode::Tab));
+    assert!(
+        screen(&app, 100, 30).contains("feature/eng-123"),
+        "Tab took the branch that starts with what was typed"
+    );
+}
+
+fn merging(app: &mut App) -> SessionId {
+    use crate::domain::chat_session::model::{MergeRequest, MergeStrategy};
+    let mut updated = app.open_session().expect("a session").clone();
+    let mut worktree = tree("robi/fix-login-0193ab12", WorktreeState::Ready);
+    worktree.merge = Some(MergeRequest {
+        target: "main".into(),
+        from: None,
+        from_label: None,
+        strategy: MergeStrategy::Merge,
+        message: "Fix the login".into(),
+        remove: true,
+        integrated: None,
+        check_failed: None,
+    });
+    updated.worktree = Some(worktree);
+    let id = updated.id;
+    app.update(Msg::Done(ActionOutcome::SessionUpdated(Box::new(updated))));
+    id
+}
+
+#[test]
+fn a_conflicted_merge_shows_its_card_and_each_key_sends_its_step() {
+    use crate::agent::worktree::merge::{Ask, MergeStatus, Side};
+    let mut app = with_messages(100, 30, vec![Message::user("hi")]);
+    let session = merging(&mut app);
+    assert!(
+        app.take_actions()
+            .contains(&Action::LoadMergeStatus { session }),
+        "the card reads where the merge stands"
+    );
+    app.update(Msg::Done(ActionOutcome::MergeRead {
+        session,
+        status: MergeStatus::Conflicted {
+            files: vec!["src/a.rs".into(), "Cargo.lock".into()],
+            rebase: None,
+        },
+    }));
+    let shown = screen(&app, 100, 30);
+    assert!(shown.contains("Merge conflict \u{b7} into main"), "{shown}");
+    assert!(shown.contains("\u{203a} src/a.rs"), "{shown}");
+    assert!(shown.contains("a ask the agent"), "{shown}");
+
+    // A send is refused while the card is up.
+    press(&mut app, key(KeyCode::Enter));
+    assert_eq!(
+        app.notice().map(|notice| notice.text.as_str()),
+        Some("finish or abort the merge first")
+    );
+
+    press(&mut app, key(KeyCode::Down));
+    assert!(screen(&app, 100, 30).contains("\u{203a} Cargo.lock"));
+    for (letter, expected) in [
+        (
+            'o',
+            Action::MergeSide {
+                session,
+                path: "Cargo.lock".into(),
+                side: Side::Session,
+            },
+        ),
+        (
+            't',
+            Action::MergeSide {
+                session,
+                path: "Cargo.lock".into(),
+                side: Side::Target,
+            },
+        ),
+        (
+            'a',
+            Action::MergeAsk {
+                session,
+                ask: Ask::Resolve,
+            },
+        ),
+        (
+            'c',
+            Action::MergeContinue {
+                session,
+                land_anyway: false,
+            },
+        ),
+        ('x', Action::MergeAbort { session }),
+    ] {
+        press(&mut app, key(KeyCode::Char(letter)));
+        assert_eq!(app.take_actions(), vec![expected], "{letter}");
+    }
+    // Any other letter is the card's, and does nothing.
+    press(&mut app, key(KeyCode::Char('q')));
+    assert!(app.take_actions().is_empty());
+    assert!(app.composer().is_blank());
+
+    // An abort clears the card's state and says so.
+    app.update(Msg::Done(ActionOutcome::MergeStatus {
+        session,
+        status: MergeStatus::Idle,
+    }));
+    assert_eq!(
+        app.notice().map(|notice| notice.text.as_str()),
+        Some("merge aborted; the tree is as it was")
+    );
+}
+
+#[test]
+fn a_failed_check_offers_fix_and_land_anyway() {
+    use crate::agent::worktree::merge::{Ask, MergeStatus};
+    let mut app = with_messages(100, 30, vec![Message::user("hi")]);
+    let session = merging(&mut app);
+    app.take_actions();
+    app.update(Msg::Done(ActionOutcome::MergeRead {
+        session,
+        status: MergeStatus::CheckFailed {
+            message: "`cargo test` exited with 101".into(),
+        },
+    }));
+    let shown = screen(&app, 100, 30);
+    assert!(shown.contains("Merge check failed"), "{shown}");
+    assert!(shown.contains("l land anyway"), "{shown}");
+
+    press(&mut app, key(KeyCode::Char('a')));
+    assert_eq!(
+        app.take_actions(),
+        vec![Action::MergeAsk {
+            session,
+            ask: Ask::Fix
+        }]
+    );
+    press(&mut app, key(KeyCode::Char('l')));
+    assert_eq!(
+        app.take_actions(),
+        vec![Action::MergeContinue {
+            session,
+            land_anyway: true
+        }]
+    );
+    // `o` means nothing without a conflict.
+    press(&mut app, key(KeyCode::Char('o')));
+    assert!(app.take_actions().is_empty());
 }

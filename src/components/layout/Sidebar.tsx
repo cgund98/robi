@@ -1,5 +1,5 @@
 import { useNavigate } from '@solidjs/router'
-import { Cog, MagnifyingGlass, PencilSquare, Squares } from '../ui/icons'
+import { Cog, GitBranch, MagnifyingGlass, PencilSquare, Squares } from '../ui/icons'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 
 import { sessionDisplayTitle, type ChatSession } from '../../api/sessions'
@@ -8,6 +8,10 @@ import { sessionMark, type SessionMark } from './recents'
 import { SessionSearchDialog } from './SessionSearchDialog'
 import { WorkspaceSwitcher } from './WorkspaceSwitcher'
 import { workspaces } from '../../state/workspaceStore'
+import { worktrees } from '../../state/worktreeStore'
+
+/** Worktree states with a tree on disk, or on its way there. */
+const HOLDS_A_TREE = new Set(['preparing', 'awaiting_setup', 'ready', 'setup_failed'])
 
 /** Rows the column shows before it asks for a click. */
 const INITIAL_VISIBLE = 5
@@ -27,8 +31,8 @@ export type SidebarProps = {
 }
 
 /**
- * The permanent left column: the workspace, New chat, Search, Workspaces, and
- * the sessions in this workspace.
+ * The permanent left column: the workspace, New chat, Search, Worktrees (when
+ * the workspace uses them), Workspaces, and the sessions in this workspace.
  *
  * The list keeps the store's order, newest first. It starts at
  * `INITIAL_VISIBLE` rows and grows by `SHOW_MORE_STEP` each click. A selected
@@ -60,6 +64,14 @@ export function Sidebar(props: SidebarProps) {
   })
   const visible = createMemo(() => props.sessions.slice(0, shownCount()))
   const hiddenCount = () => props.sessions.length - visible().length
+  // Only for the open workspace, and only when it uses worktrees.
+  const worktreeCount = createMemo(() => {
+    const list = worktrees.list
+    if (!list?.enabled || worktrees.workspaceId !== workspaces.activeWorkspaceId) {
+      return null
+    }
+    return { used: list.used, max: list.max }
+  })
 
   return (
     <aside id="session-sidebar" class={styles.sidebar} aria-label="Sessions">
@@ -89,6 +101,30 @@ export function Sidebar(props: SidebarProps) {
         </span>
         Search
       </button>
+
+      <Show when={worktreeCount()}>
+        {(count) => (
+          <button
+            type="button"
+            class={styles.navLink}
+            disabled={props.disabled}
+            onClick={() => worktrees.openList()}
+            aria-label={`Worktrees, ${count().used} of ${count().max} in use`}
+          >
+            <span class={styles.navIcon} aria-hidden="true">
+              <GitBranch size={18} />
+            </span>
+            Worktrees
+            <span
+              class={`${styles.navCount} ${count().used >= count().max ? styles.navCountFull : ''}`}
+              data-testid="worktree-count"
+              data-full={count().used >= count().max ? 'true' : undefined}
+            >
+              {count().used}/{count().max}
+            </span>
+          </button>
+        )}
+      </Show>
 
       <button
         type="button"
@@ -167,6 +203,26 @@ function SessionRow(props: {
   onDelete: (id: string) => void
 }) {
   const title = () => sessionDisplayTitle(props.session)
+  const tree = () => {
+    const worktree = props.session.worktree
+    if (!worktree) {
+      return null
+    }
+    if (HOLDS_A_TREE.has(worktree.state)) {
+      return { branch: worktree.branch, removed: false }
+    }
+    if (worktree.state === 'removed') {
+      return { branch: worktree.branch, removed: true }
+    }
+    return null
+  }
+  const label = () => {
+    const branch = tree()
+    if (!branch) {
+      return title()
+    }
+    return `${title()}\n${branch.branch}${branch.removed ? ' (worktree removed)' : ''}`
+  }
 
   return (
     <li class={styles.sessionRow}>
@@ -176,10 +232,10 @@ function SessionRow(props: {
         onClick={() => props.onSelect(props.session.id)}
         title={
           props.mark === 'running'
-            ? `${title()} (running)`
+            ? `${label()} (running)`
             : props.mark === 'awaiting'
-              ? `${title()} (needs approval)`
-              : title()
+              ? `${label()} (needs approval)`
+              : label()
         }
         aria-label={
           props.mark === 'running'
@@ -193,6 +249,17 @@ function SessionRow(props: {
       >
         <Mark kind={props.mark} />
         <span class={styles.sessionTitle}>{title()}</span>
+        <Show when={tree()}>
+          {(branch) => (
+            <span
+              class={`${styles.treeMark} ${branch().removed ? styles.treeMarkRemoved : ''}`}
+              data-testid="session-tree-mark"
+              aria-hidden="true"
+            >
+              <GitBranch size={12} />
+            </span>
+          )}
+        </Show>
       </button>
       <div class={styles.sessionActions}>
         <button

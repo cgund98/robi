@@ -54,6 +54,7 @@ feature-specific behavior.
 | `chat` | Transcript, composer, tray, and the agent event hook |
 | `settings` | Settings routes |
 | `workspaces` | Workspace list |
+| `worktrees` | The worktrees list and the merge dialog |
 
 ## Removing a surface
 

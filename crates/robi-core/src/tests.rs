@@ -194,6 +194,27 @@ async fn a_single_turn_without_tools_completes() {
 }
 
 #[tokio::test]
+async fn a_stored_instruction_runs_without_a_second_copy() {
+    let model = StubModel::saying("hello");
+    let h = harness(model, vec![], LoopConfig::default());
+    h.store
+        .append(h.session, Message::user("held while the worktree was made"))
+        .await
+        .unwrap();
+
+    let outcome = h.agent.run_stored_input(h.session, no_cancel()).await;
+
+    assert_eq!(outcome, TurnOutcome::Complete);
+    assert_eq!(
+        h.projection(),
+        vec![
+            (Role::User, "held while the worktree was made".to_owned()),
+            (Role::Assistant, "hello".to_owned()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn the_mode_label_lands_on_the_user_message_and_nowhere_else() {
     let model = StubModel::saying("hello");
     let h = harness(model, vec![], LoopConfig::default());

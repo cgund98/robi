@@ -222,6 +222,24 @@ pub const WORKTREE_HOST_SETUP: &str = "worktree_host_setup";
 /// Written on the first read of [`WORKTREE_HOST_SETUP`].
 pub const DEFAULT_WORKTREE_HOST_SETUP: &str = "on";
 
+/// Days a worktree may sit idle before the idle job removes it, keeping the
+/// chat and the branch. Whole number, 0 to [`WORKTREE_IDLE_DAYS_LIMIT`]; `0`
+/// turns the job off. Not a secret. Default 14.
+pub const WORKTREE_IDLE_DAYS: &str = "worktree_idle_days";
+
+/// Written on the first read of [`WORKTREE_IDLE_DAYS`].
+pub const DEFAULT_WORKTREE_IDLE_DAYS: &str = "14";
+
+/// Inclusive upper bound for [`WORKTREE_IDLE_DAYS`].
+pub const WORKTREE_IDLE_DAYS_LIMIT: u32 = 365;
+
+/// The strategy the merge dialog starts on: `merge`, `squash`, or `rebase`.
+/// Not a secret. Default `rebase`.
+pub const WORKTREE_MERGE_STRATEGY: &str = "worktree_merge_strategy";
+
+/// Written on the first read of [`WORKTREE_MERGE_STRATEGY`].
+pub const DEFAULT_WORKTREE_MERGE_STRATEGY: &str = "rebase";
+
 /// The `[worktrees]` setup digests the user approved, space separated. Written
 /// only when the user approves the card: it is not a known setting, so the HTTP
 /// routes refuse it, and a configured command cannot approve its own setup.
@@ -274,7 +292,7 @@ pub const DEFAULT_SANDBOX_MECHANISM: &str = "os";
 pub const DEFAULT_SANDBOX_IMAGE: &str = "robi/agent:0.1.0";
 
 /// Written on the first read of [`SANDBOX_RUNTIME`].
-pub const DEFAULT_SANDBOX_RUNTIME: &str = "runsc";
+pub const DEFAULT_SANDBOX_RUNTIME: &str = "runc";
 
 /// Written on the first read of [`SANDBOX_MEMORY_MB`].
 pub const DEFAULT_SANDBOX_MEMORY_MB: &str = "4096";
@@ -440,6 +458,14 @@ pub fn known_setting(key: &str) -> Option<KnownSetting> {
         WORKTREE_HOST_SETUP => Some(KnownSetting {
             secret: false,
             default_value: Some(DEFAULT_WORKTREE_HOST_SETUP),
+        }),
+        WORKTREE_IDLE_DAYS => Some(KnownSetting {
+            secret: false,
+            default_value: Some(DEFAULT_WORKTREE_IDLE_DAYS),
+        }),
+        WORKTREE_MERGE_STRATEGY => Some(KnownSetting {
+            secret: false,
+            default_value: Some(DEFAULT_WORKTREE_MERGE_STRATEGY),
         }),
         _ => None,
     }

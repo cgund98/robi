@@ -9,6 +9,7 @@ vi.mock('../../api/sessions', async (importOriginal) => ({
 }))
 
 import { getWorktree } from '../../api/sessions'
+import { patchWorktrees, worktrees } from '../../state/worktreeStore'
 import { WorktreeChip } from './WorktreeChip'
 
 function worktree(patch: Partial<Worktree> = {}): Worktree {
@@ -65,7 +66,31 @@ afterEach(() => {
   mounted.splice(0).forEach((dispose) => dispose())
   document.body.innerHTML = ''
   vi.mocked(getWorktree).mockReset()
+  patchWorktrees({ listOpen: false, mergeSessionId: null })
 })
+
+function openMenu(container: HTMLElement): HTMLElement {
+  const trigger = container.querySelector<HTMLButtonElement>('[data-testid="worktree-chip"]')!
+  trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+  trigger.click()
+  return document.querySelector<HTMLElement>('[data-testid="worktree-menu"]')!
+}
+
+function choose(item: HTMLElement) {
+  item.dispatchEvent(
+    new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })
+  )
+  item.dispatchEvent(
+    new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' })
+  )
+  item.click()
+}
+
+function menuItem(menu: HTMLElement, label: string): HTMLElement | undefined {
+  return [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (item) => item.textContent?.trim() === label
+  )
+}
 
 describe('WorktreeChip', () => {
   it('names the branch while the session has a worktree', () => {
@@ -73,11 +98,19 @@ describe('WorktreeChip', () => {
     expect(container.textContent).toContain('robi/fix-login-0193ab12')
   })
 
-  it('shows nothing for a session in the workspace root', () => {
+  it('says "No worktree" for a session in the workspace root, the reason on hover', () => {
     const container = mount(() => (
       <WorktreeChip sessionId="s1" worktree={worktree({ state: 'root', message: 'no repo' })} />
     ))
     expect(container.querySelector('[data-testid="worktree-chip"]')).toBeNull()
+    const none = container.querySelector('[data-testid="worktree-none"]')!
+    expect(none.textContent).toBe('No worktree')
+    expect(none.getAttribute('title')).toBe('no repo')
+  })
+
+  it('shows nothing for a session with no worktree record', () => {
+    const container = mount(() => <WorktreeChip sessionId="s1" worktree={null} />)
+    expect(container.textContent).toBe('')
   })
 
   it('opens a menu with the path, base, and change counts', async () => {
@@ -100,5 +133,38 @@ describe('WorktreeChip', () => {
     )
     expect(copies).toEqual(['Copy branch', 'Copy path', 'Copy base commit', 'Copy setup log'])
     expect(getWorktree).toHaveBeenCalledWith('s1')
+  })
+
+  it('opens the worktrees list and the merge dialog from the menu', async () => {
+    vi.mocked(getWorktree).mockResolvedValue(detail)
+    const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
+    let menu = openMenu(container)
+    await settle()
+    choose(menuItem(menu, 'Merge…')!)
+    await settle()
+    expect(worktrees.mergeSessionId).toBe('s1')
+
+    menu = openMenu(container)
+    await settle()
+    choose(menuItem(menu, 'Worktrees…')!)
+    await settle()
+    expect(worktrees.listOpen).toBe(true)
+  })
+
+  it('dims a removed tree and explains it in the tooltip', async () => {
+    const container = mount(() => (
+      <WorktreeChip
+        sessionId="s1"
+        worktree={worktree({ state: 'removed', message: 'removed after 15 days idle' })}
+      />
+    ))
+    const trigger = container.querySelector<HTMLElement>('[data-testid="worktree-chip"]')!
+    expect(trigger.textContent).toContain('robi/fix-login-0193ab12')
+    expect(trigger.getAttribute('title')).toBe('removed after 15 days idle')
+    const menu = openMenu(container)
+    await settle()
+    expect(menuItem(menu, 'Merge…')).toBeUndefined()
+    expect(menuItem(menu, 'Worktrees…')).toBeDefined()
+    expect(getWorktree).not.toHaveBeenCalled()
   })
 })

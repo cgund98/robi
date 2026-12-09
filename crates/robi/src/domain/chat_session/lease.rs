@@ -33,7 +33,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use robi_core::ids::SessionId;
+use robi_core::ids::{SessionId, WorkspaceId};
 
 /// How long a bounded wait lasts for a lock another process holds.
 ///
@@ -55,6 +55,12 @@ pub enum Resource {
     Startup,
     /// A write to `config.toml` or `secrets.toml`.
     Settings,
+    /// Landing a session's work on a branch of this workspace. One merge at a
+    /// time per workspace, so two never race on the same target.
+    WorkspaceMerge(WorkspaceId),
+    /// One pass of the idle worktree job, across every workspace. Whichever
+    /// process takes it runs the pass; the others skip theirs.
+    WorktreePrune,
 }
 
 impl Resource {
@@ -67,6 +73,8 @@ impl Resource {
             Self::Session(id) => format!("chat {id}"),
             Self::Startup => "startup".to_owned(),
             Self::Settings => "the settings files".to_owned(),
+            Self::WorkspaceMerge(_) => "a merge in this workspace".to_owned(),
+            Self::WorktreePrune => "the idle worktree job".to_owned(),
         }
     }
 }
@@ -335,6 +343,8 @@ pub fn lock_path(settings_dir: &Path, resource: &Resource) -> PathBuf {
         Resource::Session(id) => root.join("sessions").join(format!("{id}.lock")),
         Resource::Startup => root.join("startup.lock"),
         Resource::Settings => root.join("settings.lock"),
+        Resource::WorkspaceMerge(id) => root.join("merges").join(format!("{id}.lock")),
+        Resource::WorktreePrune => root.join("worktree-prune.lock"),
     }
 }
 

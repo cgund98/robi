@@ -384,14 +384,9 @@ pub struct Transcript {
     /// was written. So it is held here until the next turn starts or the reader
     /// leaves the session, and a reload of the same session keeps it.
     turn_error: Option<String>,
-    /// The worktree setup the held instruction waits for, drawn as a card
+    /// The worktree setup the stored instruction waits for, drawn as a card
     /// after the last message while the session's tree is being made.
     worktree_setup: Option<SetupItem>,
-    /// An instruction the runtime holds until the worktree is ready, with the
-    /// number of user messages the transcript had when it was held. Drawn as a
-    /// user band after the last message until a newer user message is stored,
-    /// which is the held one arriving.
-    held: Option<(String, usize)>,
 }
 
 impl Transcript {
@@ -500,36 +495,12 @@ impl Transcript {
         self.worktree_setup.as_ref()
     }
 
-    /// Show, or with `None` drop, a held instruction as the last user band.
-    /// `users` is how many user messages were stored when it was held.
-    pub fn set_held(&mut self, held: Option<(String, usize)>) {
-        if self.held == held {
-            return;
-        }
-        self.held = held;
-        self.rebuild();
-    }
-
-    /// The held instruction, while it is still drawn.
-    pub fn held(&self) -> Option<&str> {
-        self.held.as_ref().map(|(text, _)| text.as_str())
-    }
-
-    /// User messages in the transcript, not counting compaction summaries.
-    pub fn user_count(&self) -> usize {
-        self.messages
-            .iter()
-            .filter(|message| message.role == Role::User && !message.compaction)
-            .count()
-    }
-
     /// Drop the messages, for a session switch.
     pub fn clear(&mut self) {
         self.messages.clear();
         self.rows.clear();
         self.turn_error = None;
         self.worktree_setup = None;
-        self.held = None;
         self.offset = 0;
         self.pinned = true;
         self.phase = Phase::Idle;
@@ -570,17 +541,6 @@ impl Transcript {
     fn rebuild(&mut self) {
         self.open_turn = self.last_turn_open();
         self.rows = build_rows_with_turns(&self.messages, self.width, &self.render, self.phase);
-        // The held text has been stored once a newer user message is here.
-        if self
-            .held
-            .as_ref()
-            .is_some_and(|(_, users)| self.user_count() > *users)
-        {
-            self.held = None;
-        }
-        if let Some((text, _)) = &self.held {
-            self.rows.extend(held_rows(text, usize::from(self.width)));
-        }
         if let Some(item) = &self.worktree_setup {
             self.rows
                 .extend(worktree_setup_rows(item, usize::from(self.width)));
@@ -954,18 +914,6 @@ fn turn_error_rows(error: &str, width: usize) -> Vec<Row> {
             .into_iter()
             .map(|line| Row::new(RowKind::TurnError, line)),
     );
-    rows
-}
-
-/// A held instruction: the same band a stored user message gets, without a
-/// block, since there is no stored message to act on yet.
-fn held_rows(text: &str, width: usize) -> Vec<Row> {
-    let inner = inner_width(width.max(8));
-    let mut rows = vec![Row::spacer(), Row::new(RowKind::User, band_line("", inner))];
-    for line in wrap_text(text, inner) {
-        rows.push(Row::new(RowKind::User, band_line(&line, inner)));
-    }
-    rows.push(Row::new(RowKind::User, band_line("", inner)));
     rows
 }
 

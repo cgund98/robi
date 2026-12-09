@@ -26,11 +26,22 @@ again while it is already open does nothing. While that draft is selected,
 **New chat** is the open state.
 
 The first send creates the session, then `POST /chat_sessions/{id}/messages`
-with `{ "instruction" }`. On `202` the shell selects that session, marks it
-thinking, and keeps a local echo of the user text until a fetched user message
-with that text is new in the list. If create succeeds and submit fails, the
-session stays and the draft text stays in the composer so the retry is only
-the message post.
+with `{ "instruction" }`. The greeting stays up until that post answers: the
+text stays in the field, read-only, and Send shows a spinner. On `202` the shell
+selects the session, marks it thinking when the status is `accepted`, keeps a
+local echo of the user text until a fetched user message with that text is new
+in the list, and reads the transcript once to catch frames that landed before
+the chat was open. If the reader opened another chat while the post was out,
+the new session is listed and they stay where they are. If the post fails, the
+shell deletes the empty session and the greeting keeps the text and its
+attachments.
+
+When the workspace list reports `enabled`, the greeting's composer shows a
+worktree switch (`role="switch"`, `data-testid worktree-toggle`) just left of
+the attach button. Off sends `worktree: false` on the create post; on sends
+nothing. The position is the store's `draftWorktree`, read from and written to
+localStorage under `robi.newChatWorktree`, so it holds across new chats and
+reloads. The docked composer of an existing chat does not show it.
 
 App load lists sessions and selects the most recent. An empty list opens the
 draft.
@@ -56,7 +67,11 @@ title is refused in the dialog and is not sent.
 The `×` on a session opens a delete confirm dialog, also a Radix dialog, in
 place of a native `window.confirm`. It names the session and says the delete
 cannot be undone. When that session's agent is running it adds a muted line,
-**A running turn will be stopped.** **Delete** sends `DELETE`; the server stops
+**A running turn will be stopped.** When the session has a worktree, the dialog
+reads `GET /worktree` on open and says what goes with it: a `--danger` line,
+**3 uncommitted files in its worktree will be lost.**, when there are any, then a
+muted line that the worktree and branch are removed, or that the branch is kept
+because it has commits. **Delete** sends `DELETE`; the server stops
 the running actor first, so the request can take a moment. While that request
 is in flight, **Delete** carries a spinner and both buttons are disabled, and
 Escape and an outside click do not close the dialog. A failure shows the error
@@ -95,7 +110,11 @@ refetches the session and the message list without taking the phase from
 `has_pending_agent`. The actor clears that flag after the event. A
 `turn_started` during the refetch stays **Thinking**. A reload while a turn
 is already running still restores the phase from `has_pending_agent`. A failed turn draws its message in `--danger` on a surface card under the last row of
-that session's transcript. It stays until the next instruction is sent for that
+that session's transcript. A send the server refuses, such as the worktree cap,
+draws its reason in the same place instead of the top banner, and goes on the
+error log without opening a notice. A refused first send from the new-chat page
+has no transcript to draw in, so the reason goes under the greeting's composer
+in `--danger` (`draftError`). The next send or opening a chat clears it. It stays until the next instruction is sent for that
 session. Because the message is stored per session, opening a chat whose turn failed
 later shows it. The message, and every other shell error, is also kept in memory and
 listed under Settings → Audit log until Robi restarts. That page also lists the last 250 API calls, newest first, 50 per page, with method, OpenAPI path, status, and duration. Clicking a row shows that response body. `GET /api/v1/health` is left out. An API response outside 2xx, and a request that throws, is written to the error list too,
@@ -278,7 +297,10 @@ receives `robi.agent.v1.transcript_compacted` refetches the message list.
 When the session has a worktree, the window bar shows a branch icon and the
 branch name at its right, left of the overflow. The name is muted while the tree
 is made or waits for approval, `--ink` when it is ready, and `--danger` when its
-setup failed. A session in the workspace root shows nothing there.
+setup failed. A session in the workspace root shows nothing there. After the
+tree is removed or merged, the branch stays in `--ink-faint`, and its tooltip is
+the row's message, such as `merged into main at 4f1c2ab`, or "Worktree removed;
+sending another message recreates it" when there is none.
 
 The branch, with a chevron after it that turns over while open, is the trigger of the **environment menu**, a Kobalte dropdown. It
 shows the state, then the branch, the path on disk, and the base as
@@ -288,7 +310,10 @@ uncommitted; the counts change as the agent works, and the setup log path once a
 log exists. A stored message (a failure, or a skipped step) follows in muted
 text. The branch, path, base, and log rows each end in a clipboard button that
 copies the value (the full base SHA for the base) and shows a check for a moment
-without closing the menu. **Open folder** sits below a rule in the desktop app.
+without closing the menu. Below a rule, **Worktrees…** opens the worktrees
+dialog, **Merge…** opens the merge dialog while the tree is `ready` and no merge
+runs, and **Open folder** follows in the desktop app. A removed or merged tree
+has no path row, no counts, and no **Merge…**.
 
 Above the composer:
 
@@ -297,8 +322,27 @@ Above the composer:
 - When setup failed, a card shows the phase, the stored message in a code block,
   the log path with **Copy path**, and **Continue without setup** and **Retry**.
   Continue is left out when the tree was never made.
-- When the session works in the workspace root for a reason, or a ready tree
-  skipped a step, that note in faint text.
+- When a ready tree skipped a step or was made again, that note in faint text.
+  A session in the workspace root shows nothing here: the window bar says
+  **No worktree** in place of the branch chip, with the reason as its tooltip.
+- While a merge runs (`merge_target` is set), a merge card. It reads the
+  status from `GET .../worktree/merge?target=<merge_target>` and again on each
+  `robi.session.v1.updated` frame for the session. Refusals show in `--danger`
+  under the buttons.
+  - `conflicted`: **Merge conflict**, with `· commit 2 of 5` during a rebase,
+    each file with **Keep the session's** and **Keep the target's**, the tree
+    path with **Copy path**, and **Abort**, **Continue**, and **Ask the agent to
+    resolve**. Asking posts `.../merge/ask` and says to click **Continue** once
+    the agent's turn ends.
+  - `check_failed`: the check output in a code block, with **Abort**, **Land
+    anyway**, **Continue**, and **Ask the agent to fix**.
+  - `host_blocked`: the reason and the main checkout's files, with **Abort**
+    and **Continue**.
+  - `integrated`: **Ready to land on main**, with **Abort** and **Continue**.
+
+  When an action from the card lands the merge, the card shows the target and
+  short commit, the push command when the target has no upstream, and
+  **Dismiss**.
 
 While the tree is made, the transcript ends with a setup card after the held
 instruction: a spinner, **Running worktree setup** and the phase, the time in
@@ -307,8 +351,9 @@ runs more than one. The command comes from the last `robi.session.v1.worktree`
 frame; a frame from an earlier phase is not shown. The card goes when the row
 leaves `preparing`.
 
-A send answered with `held` keeps the echo in the transcript and does not set
-the phase to **Thinking**: no turn runs until the tree is ready.
+A send answered with `held` reads the transcript back at once, since the server
+stored the message before it answered; the echo goes when the stored copy is
+there. The phase stays as it was: no turn runs until the tree is ready.
 
 Unsent text stays with the chat it was typed in. Switching sessions, or moving between the greeting card and the bottom field, restores that chat's draft. A successful send clears it. The new-chat draft is its own slot until the first send creates a row.
 
@@ -420,3 +465,73 @@ carries an absolute path and the server can mark it in-workspace or outside. In 
 browser the `<input>` yields only a name, so a picked file is treated as outside.
 The chip's tooltip names the workspace path, or says the file came from outside
 the workspace. See [file-attachments.md](file-attachments.md).
+
+## Worktrees dialog
+
+A **Worktrees** row sits in the sidebar between **Search** and **Workspaces**
+when `GET /workspaces/{id}/worktrees` says `enabled`. It has the branch icon and
+`used/max` at the right edge in `--ink-muted`, or `--warn` at the cap. The list
+is read when the workspace changes and when any session's worktree state
+changes. A session row whose worktree holds a tree shows a small branch mark
+after the title, `--ink-faint` once removed, and the branch is in the row's
+tooltip.
+
+The row, the chip's **Worktrees…**, and **Manage worktrees** under a send
+refused for the cap (any error naming `worktree_max_per_workspace`) open one
+Kobalte dialog. Its header reads `5 of 8 worktrees · Idle trees are removed
+after 14 days`, or `Idle trees are kept` when `worktree_idle_days` is `0`. Each
+row has the title (or `Untitled · <short id>`), the branch, the state with
+`idle 3 days` and `removed in 2 days`, and `+3 commits · 4 uncommitted · 12
+behind main`. Tags mark a **Missing** directory, a merge or rebase in progress,
+and a running merge. Removed and merged rows show their message. Actions are
+**Open session**, **Merge…** for a ready tree on disk, and **Remove…** for a
+tree that is not already removed or merged. Leftover directories follow with
+**Remove**. While open, each `robi.session.v1.updated` frame reads the list
+again, after a short pause.
+
+**Remove…** asks first: "The chat and branch `<branch>` are kept. 4 uncommitted
+files are saved and restored when you send again." **Remove worktree** posts
+`.../worktree/remove`; a refusal, such as a running turn, stays in the dialog.
+
+## Merge dialog
+
+The dialog has two sections, **Commit changes** and **Merge**, each a bordered
+box with its header. Only one is open at a time. When the tree has uncommitted
+files, **Commit changes** is open and **Merge** shows only its header, in
+`--ink-faint`, with "Commit the changes first". When the tree is clean,
+**Commit changes** shows only its header, faint, with "Nothing to commit", and
+**Merge** is open. A collapsed section has `aria-disabled="true"`.
+
+**Commit changes** lists the uncommitted files, a message field that starts at
+the preview's message, and **Commit**, which posts `.../worktree/commit` and
+previews again. The header names the count.
+
+**Merge** starts with **Target branch**: a text field with the local branches
+as suggestions, each labelled with where it is checked out, and it takes any
+name. It starts at the preview's target, the host's branch. Typing previews
+again 300 ms after the last key. The line under it reads `main · checked out in
+the main checkout`, `release/1.4 · exists, not checked out`, `feature/ENG-123 ·
+new branch`, or the refusal in `--danger`. A new name adds a **Start from** row:
+the host's branch or the session's base label. Then come the conflicts the
+preview expects, the main checkout's uncommitted files as a warning, the
+message (hidden for rebase), and **Remove the worktree when done**, checked.
+
+**Start from** is one row: a bold label in a fixed column, then the radios, as a
+`radiogroup` named by the label.
+
+The footer has **Cancel** and a split merge button. Its main half reads the
+strategy: **Rebase and merge**, **Create a merge commit**, or **Squash and
+merge**. The chevron on its right opens a menu of the three, each with a line
+saying what happens to the branch's commits on the target, and a check on the
+current one. Picking one changes the button and stores the choice under
+`robi.mergeStrategy` in `localStorage`. The stored choice wins over the
+preview's strategy, which is `worktree_merge_strategy` (rebase unless changed);
+an unknown stored value is ignored. The main half is off while the tree has
+uncommitted files, the preview is stale, the target is refused or empty,
+merging is unavailable, or a merge already runs. The chevron is off only while
+a merge request is in flight.
+
+A `merged` answer replaces the form with the target, the short commit, whether
+the tree was removed, and the push command with **Copy**. Robi does not push.
+Any other answer closes the dialog, and the merge card above the composer takes
+over.

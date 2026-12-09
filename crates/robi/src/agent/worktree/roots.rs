@@ -12,8 +12,8 @@ use crate::domain::chat_session::model::{Worktree, WorktreeState};
 /// Where the session's files are.
 ///
 /// A worktree that is being prepared, waiting for setup, failed, or ready is
-/// the session root. A removed one is not: its directory is gone, so the
-/// session falls back to the workspace root, which is also where a `root`
+/// the session root. A removed or merged one is not: its directory is gone, so
+/// the session falls back to the workspace root, which is also where a `root`
 /// session works.
 pub fn session_root(worktree: Option<&Worktree>, workspace_root: &Path) -> PathBuf {
     let Some(worktree) = worktree else {
@@ -27,7 +27,9 @@ pub fn session_root(worktree: Option<&Worktree>, workspace_root: &Path) -> PathB
         | WorktreeState::AwaitingSetup
         | WorktreeState::Ready
         | WorktreeState::SetupFailed => PathBuf::from(&worktree.path),
-        WorktreeState::Removed | WorktreeState::Root => workspace_root.to_path_buf(),
+        WorktreeState::Removed | WorktreeState::Merged | WorktreeState::Root => {
+            workspace_root.to_path_buf()
+        }
     }
 }
 
@@ -59,6 +61,7 @@ mod tests {
             setup_phase: None,
             message: None,
             phase_started_at: None,
+            merge: None,
         }
     }
 

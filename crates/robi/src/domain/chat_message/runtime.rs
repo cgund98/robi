@@ -75,4 +75,15 @@ pub trait ChatRuntime: Send + Sync {
         let _ = action;
         Err(ServiceError::NotFound(format!("{session} has no worktree")))
     }
+    /// Whether this process is running a turn on the session or building its
+    /// worktree. Removing or merging a tree waits for neither, so the routes
+    /// refuse while this is true.
+    async fn is_busy(&self, _session: SessionId) -> bool {
+        false
+    }
+
+    /// The sessions [`Self::is_busy`] would name, for the idle worktree job.
+    async fn busy_session_ids(&self) -> Vec<SessionId> {
+        self.running_session_ids().await
+    }
 }

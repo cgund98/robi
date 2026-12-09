@@ -9,6 +9,9 @@ import styles from './WorktreeSetupItem.module.css'
  * the command running now, and how long the phase has run. It sits after the
  * held instruction, which runs once the tree is ready.
  */
+/** The row's message while a tree that existed before is made again (`RECREATING` in the worktree service). */
+const RECREATING = 'recreating the worktree'
+
 export function WorktreeSetupItem(props: { sessionId: string; worktree: Worktree }) {
   const [now, setNow] = createSignal(Date.now())
   createEffect(() => {
@@ -27,7 +30,10 @@ export function WorktreeSetupItem(props: { sessionId: string; worktree: Worktree
     <li class={styles.card} role="status" data-testid="worktree-setup-item">
       <div class={styles.heading}>
         <span class={styles.spinner} aria-hidden="true" />
-        <span>Running worktree setup · {phaseLabel(props.worktree.setup_phase)}</span>
+        <span>
+          {props.worktree.message === RECREATING ? 'Recreating worktree' : 'Running worktree setup'}{' '}
+          · {phaseLabel(props.worktree.setup_phase)}
+        </span>
         <Show when={since()}>
           {(from) => <span class={styles.time}>{elapsed(from(), now())}</span>}
         </Show>

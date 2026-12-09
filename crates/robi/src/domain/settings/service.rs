@@ -153,6 +153,20 @@ impl SettingsService {
         if key == keys::WORKTREE_BRANCH_PREFIX {
             keys::validate_worktree_prefix(&value).map_err(ServiceError::BadRequest)?;
         }
+        if key == keys::WORKTREE_IDLE_DAYS
+            && !value
+                .parse::<u32>()
+                .is_ok_and(|days| days <= keys::WORKTREE_IDLE_DAYS_LIMIT)
+        {
+            return Err(ServiceError::BadRequest(format!(
+                "{key} must be a whole number from 0 to {}. 0 turns idle removal off",
+                keys::WORKTREE_IDLE_DAYS_LIMIT
+            )));
+        }
+        if key == keys::WORKTREE_MERGE_STRATEGY {
+            crate::domain::chat_session::model::MergeStrategy::parse(&value)
+                .map_err(ServiceError::BadRequest)?;
+        }
         if let Some(limit) = bounded_limit(key) {
             if keys::parse_bounded(Some(&value), 0, limit) == 0 {
                 return Err(ServiceError::BadRequest(format!(

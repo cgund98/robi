@@ -210,7 +210,7 @@ Base path `/api/v1`. One error body, `{ "error": "..." }`.
 so a symlink and its target are one workspace. `name` is the last path
 component. `GET /workspaces` orders by `created_at DESC, id DESC`.
 
-`POST` body for a chat session is `{ "workspace_id", "title"?, "mode"?, "model_config"? }`. Omitted, null, and `""` are stored
+`POST` body for a chat session is `{ "workspace_id", "title"?, "mode"?, "model_config"?, "worktree"? }`. Omitted, null, and `""` are stored
 as null. After a turn completes, the model writes a title when the column is
 still null. A title passed on create is kept, and the model does not replace
 it. That call is specified in [chat-runtime.md](../shell/chat-runtime.md).
@@ -218,6 +218,9 @@ it. That call is specified in [chat-runtime.md](../shell/chat-runtime.md).
 `model_config` is `{ "agent"?, "ask"?, "plan"? }`. Each mode object is
 `{ "model"?, "reasoning_effort"? }`. Omitted stores `{}`.
 `model` must be a catalog id. `reasoning_effort` is `low`, `medium`, or `high`.
+`worktree: false` stores a `root` worktree record before the first send, so the
+session works in the workspace root even when `.robi/sandbox.toml` has a
+`[worktrees]` table. `true` or omitted stores nothing and follows the table.
 `PATCH` body is `{ "title"?, "path_allow_read"?, "path_allow_write"?, "path_deny_read"?, "path_deny_write"?, "allow_hosts"?, "mode"?, "model_config"? }`.
 Each field is optional. An omitted field stays as stored. A present path list
 replaces that list. A present `allow_hosts` replaces that list. Each entry is

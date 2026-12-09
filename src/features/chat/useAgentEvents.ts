@@ -6,6 +6,7 @@ import { chat, patchChat } from '../../state/chatStore'
 import { errors } from '../../state/errorLog'
 import { mcp } from '../../state/mcpStore'
 import { workspaces } from '../../state/workspaceStore'
+import { worktrees } from '../../state/worktreeStore'
 import { postApprovalNotice, postTurnFailedNotice, releaseApprovalPause } from './approvalNotice'
 import { AGENT_EVENT_TYPES, buildAgentEventsStreamUrl, parseEventEnvelope } from './agentEvents'
 import { fetchStillCurrent, startFetch } from '../../app/latestFetch'
@@ -211,6 +212,9 @@ export function useAgentEvents(): void {
         }
         if (turnDisplay || !title) {
           void chat.refreshSession(id)
+        }
+        if (id) {
+          worktrees.noteSessionUpdate(id)
         }
         return
       }

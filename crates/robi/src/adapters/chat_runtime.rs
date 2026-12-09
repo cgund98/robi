@@ -261,6 +261,9 @@ enum Work {
         reject: Option<String>,
     },
     Compact,
+    /// The session's last message is a user message stored at submit, while its
+    /// worktree was made. The turn runs from it and appends nothing.
+    Stored,
 }
 
 #[derive(Default)]
@@ -451,9 +454,7 @@ impl SerializedChatRuntime {
     async fn start_actor(
         &self,
         session: SessionId,
-        instruction: String,
-        images: Vec<robi_core::message::ImageAttachment>,
-        files: Vec<robi_core::message::FileAttachment>,
+        work: Work,
         actor: Actor,
     ) -> Result<(SubmitOutcome, DisplayTicket), ServiceError> {
         // Read before the slot is marked running: an error after that would
@@ -463,17 +464,26 @@ impl SerializedChatRuntime {
         let mut slots = self.slots.map.lock().await;
         let slot = slots.entry(session).or_default();
         if slot.running {
-            replace_pending(slot, session, instruction, images, files);
+            match work {
+                Work::Instruction {
+                    instruction,
+                    images,
+                    files,
+                } => replace_pending(slot, session, instruction, images, files),
+                // The stored message is already in the transcript; a running
+                // actor answers it on its next turn unless newer work is queued.
+                other => {
+                    if slot.pending.is_none() {
+                        slot.pending = Some(other);
+                    }
+                }
+            }
             return Ok((SubmitOutcome::Accepted, slot.display_ticket()));
         }
         self.take_turn(slot, session)?;
         slot.running = true;
         slot.generation += 1;
-        slot.pending = Some(Work::Instruction {
-            instruction,
-            images,
-            files,
-        });
+        slot.pending = Some(work);
         let ticket = slot.display_ticket();
         let initial_display = slot.last_display.unwrap_or(row_display);
         drop(slots);
@@ -526,30 +536,59 @@ impl SerializedChatRuntime {
         Ok(())
     }
 
-    /// Keep an instruction in the slot without starting an actor.
+    /// Store an instruction that has to wait for the session's worktree, and
+    /// queue its turn without starting an actor.
     ///
-    /// Used when the worktree is waiting on its setup: the text is not lost, the
-    /// draft in the composer is not reopened, and the row's state says what the
-    /// session is waiting for.
-    async fn hold_instruction(
+    /// The message goes into the transcript now, so it is kept whatever happens
+    /// to the setup: a failure, a refusal, or robi stopping. The approval, the
+    /// retry, or the finished build starts the turn from it.
+    async fn store_held(
         &self,
         session: SessionId,
         instruction: String,
         images: Vec<robi_core::message::ImageAttachment>,
         files: Vec<robi_core::message::FileAttachment>,
-    ) {
+    ) -> Result<(), ServiceError> {
+        {
+            let mut slots = self.slots.map.lock().await;
+            let slot = slots.entry(session).or_default();
+            if slot.running {
+                replace_pending(slot, session, instruction, images, files);
+                return Ok(());
+            }
+        }
+        let mode = match &self.factory.sessions {
+            Some(sessions) => sessions.get_chat_session(session).await?.mode,
+            None => AgentMode::Agent,
+        };
+        let skills = skill_loads(self.factory.sessions.as_ref(), session, &instruction).await;
+        let message = robi_core::message::Message::user_with_images(instruction, images)
+            .with_skills(skills)
+            .with_files(files)
+            .with_mode_label(mode.as_str());
+        let id = message.id;
+        self.factory
+            .store
+            .append(session, message)
+            .await
+            .map_err(|err| {
+                tracing::error!(%session, %err, "held instruction could not be stored");
+                ServiceError::Unknown
+            })?;
+        self.factory
+            .events
+            .emit(robi_core::event::Event::MessageAdded {
+                session,
+                message: id,
+            })
+            .await;
+        tracing::info!(%session, "instruction stored until the worktree setup is decided");
         let mut slots = self.slots.map.lock().await;
         let slot = slots.entry(session).or_default();
-        if slot.running {
-            replace_pending(slot, session, instruction, images, files);
-            return;
+        if slot.pending.is_none() {
+            slot.pending = Some(Work::Stored);
         }
-        tracing::info!(%session, "instruction held until the worktree setup is decided");
-        slot.pending = Some(Work::Instruction {
-            instruction,
-            images,
-            files,
-        });
+        Ok(())
     }
 
     /// Run the session's worktree build in the background, once.
@@ -561,25 +600,43 @@ impl SerializedChatRuntime {
     /// process neither starts a second build nor, at its startup, mistakes this
     /// one for a build that was interrupted.
     async fn spawn_build(&self, session: SessionId) -> Result<(), ServiceError> {
+        if let Some(lease) = self.reserve_build(session).await? {
+            self.run_build(session, lease);
+        }
+        Ok(())
+    }
+
+    /// Take the session's `Turn` lease for a build and mark it preparing.
+    /// `None` when a build is already running here, or there is no harness.
+    async fn reserve_build(&self, session: SessionId) -> Result<Option<LeaseGuard>, ServiceError> {
+        if self.factory.worktrees.is_none() {
+            return Ok(None);
+        }
+        let mut slots = self.slots.map.lock().await;
+        let slot = slots.entry(session).or_default();
+        if slot.preparing {
+            return Ok(None);
+        }
+        let lease = self
+            .factory
+            .locks
+            .try_acquire(&Resource::Session(session), Scope::Turn)
+            .map_err(|error| {
+                tracing::info!(%session, refusal = %error, "worktree build refused: another process owns the chat");
+                error.conflict()
+            })?;
+        slot.preparing = true;
+        Ok(Some(lease))
+    }
+
+    async fn release_build(&self, session: SessionId) {
+        let mut slots = self.slots.map.lock().await;
+        slots.entry(session).or_default().preparing = false;
+    }
+
+    fn run_build(&self, session: SessionId, lease: LeaseGuard) {
         let Some(worktrees) = self.factory.worktrees.clone() else {
-            return Ok(());
-        };
-        let lease = {
-            let mut slots = self.slots.map.lock().await;
-            let slot = slots.entry(session).or_default();
-            if slot.preparing {
-                return Ok(());
-            }
-            let lease = self
-                .factory
-                .locks
-                .try_acquire(&Resource::Session(session), Scope::Turn)
-                .map_err(|error| {
-                    tracing::info!(%session, refusal = %error, "worktree build refused: another process owns the chat");
-                    error.conflict()
-                })?;
-            slot.preparing = true;
-            lease
+            return;
         };
         let runtime = self.clone();
         tokio::spawn(async move {
@@ -590,6 +647,9 @@ impl SerializedChatRuntime {
             }
             match outcome {
                 Ok(crate::agent::worktree::Preparation::Ready) => {
+                    if let Some(note) = worktrees.hand_over_note(session).await {
+                        runtime.note_held_message(session, &note).await;
+                    }
                     if let Err(err) = runtime.resume_pending(session).await {
                         tracing::warn!(%session, %err, "held instruction did not start after worktree setup");
                         if let Some(sessions) = &runtime.factory.sessions {
@@ -609,7 +669,62 @@ impl SerializedChatRuntime {
             // takes over from this one without a gap.
             drop(lease);
         });
+    }
+
+    /// Put a line from the harness in front of the held user message, so the
+    /// model and the transcript both read what happened to the tree before the
+    /// turn. Only an unanswered last user message is changed.
+    async fn note_held_message(&self, session: SessionId, note: &str) {
+        let Ok(messages) = self.factory.store.messages(session).await else {
+            return;
+        };
+        let Some(mut message) = messages.last().cloned() else {
+            return;
+        };
+        if message.role != robi_core::message::Role::User {
+            return;
+        }
+        message.content = format!("[robi] {note}\n\n{}", message.content);
+        let id = message.id;
+        if let Err(err) = self.factory.store.update(session, message).await {
+            tracing::warn!(%session, %err, "worktree note was not added to the held message");
+            return;
+        }
+        self.factory
+            .events
+            .emit(robi_core::event::Event::MessageUpdated {
+                session,
+                message: id,
+            })
+            .await;
+    }
+
+    /// Start the turn for a user message stored while the worktree was made.
+    async fn start_stored(&self, session: SessionId) -> Result<(), ServiceError> {
+        let (tools, workspace, mode, choice) = self.factory.session_registry(session).await?;
+        let model = self
+            .factory
+            .models
+            .model(Arc::clone(&tools), workspace, mode, choice)
+            .await
+            .inspect_err(|error| {
+                tracing::error!(%session, %error, "failed to build the session model");
+            })?;
+        let (_, ticket) = self
+            .start_actor(session, Work::Stored, Actor { model, tools, mode })
+            .await?;
+        self.note_turn_display(session, ticket).await;
         Ok(())
+    }
+
+    async fn last_is_unanswered(&self, session: SessionId) -> bool {
+        self.factory
+            .store
+            .messages(session)
+            .await
+            .ok()
+            .and_then(|messages| messages.last().map(|message| message.role))
+            == Some(robi_core::message::Role::User)
     }
 
     async fn note_turn_display(&self, session: SessionId, ticket: DisplayTicket) {
@@ -692,18 +807,21 @@ impl ChatRuntime for SerializedChatRuntime {
             match worktrees.begin(session).await? {
                 crate::agent::worktree::Gate::Ready => {}
                 crate::agent::worktree::Gate::Waiting => {
-                    self.hold_instruction(session, instruction, images, files)
-                        .await;
+                    self.store_held(session, instruction, images, files).await?;
                     return Ok(SubmitOutcome::Held);
                 }
                 crate::agent::worktree::Gate::Build => {
-                    self.hold_instruction(session, instruction, images, files)
-                        .await;
-                    if let Err(err) = self.spawn_build(session).await {
-                        // Refused before anything ran: give the draft back.
-                        let mut slots = self.slots.map.lock().await;
-                        slots.entry(session).or_default().pending = None;
+                    // The lease first: a chat another process drives is refused
+                    // before anything is stored, so the composer keeps the draft.
+                    let lease = self.reserve_build(session).await?;
+                    if let Err(err) = self.store_held(session, instruction, images, files).await {
+                        if lease.is_some() {
+                            self.release_build(session).await;
+                        }
                         return Err(err);
+                    }
+                    if let Some(lease) = lease {
+                        self.run_build(session, lease);
                     }
                     return Ok(SubmitOutcome::Held);
                 }
@@ -741,9 +859,11 @@ impl ChatRuntime for SerializedChatRuntime {
         let (outcome, ticket) = self
             .start_actor(
                 session,
-                instruction,
-                images,
-                files,
+                Work::Instruction {
+                    instruction,
+                    images,
+                    files,
+                },
                 Actor { model, tools, mode },
             )
             .await?;
@@ -802,6 +922,10 @@ impl ChatRuntime for SerializedChatRuntime {
                 .submit(session, instruction, images, files)
                 .await
                 .map(|_| ()),
+            Some(Work::Stored) => self.start_stored(session).await,
+            // Nothing queued in this process, as after a restart: a user
+            // message stored at submit and never answered still gets its turn.
+            None if self.last_is_unanswered(session).await => self.start_stored(session).await,
             Some(other) => {
                 let mut slots = self.slots.map.lock().await;
                 let slot = slots.entry(session).or_default();
@@ -827,6 +951,24 @@ impl ChatRuntime for SerializedChatRuntime {
             crate::agent::worktree::Gate::Waiting => Ok(()),
             crate::agent::worktree::Gate::Build => self.spawn_build(session).await,
         }
+    }
+
+    async fn is_busy(&self, session: SessionId) -> bool {
+        self.slots
+            .map
+            .lock()
+            .await
+            .get(&session)
+            .is_some_and(|slot| slot.running || slot.preparing)
+    }
+
+    async fn busy_session_ids(&self) -> Vec<SessionId> {
+        let slots = self.slots.map.lock().await;
+        slots
+            .iter()
+            .filter(|(_, slot)| slot.running || slot.preparing)
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     async fn running_session_ids(&self) -> Vec<SessionId> {
@@ -1075,7 +1217,10 @@ async fn run_actor(
             (work, cancel)
         };
 
-        let titled = matches!(work, Work::Instruction { .. } | Work::Decision { .. });
+        let titled = matches!(
+            work,
+            Work::Instruction { .. } | Work::Decision { .. } | Work::Stored
+        );
         let outcome = match work {
             Work::Instruction {
                 instruction,
@@ -1087,6 +1232,10 @@ async fn run_actor(
                 agent
                     .user_input_with_skills(session, &instruction, skills, images, files, cancel)
                     .await
+            }
+            Work::Stored => {
+                tracing::info!(%session, "session actor started a turn from a stored message");
+                agent.run_stored_input(session, cancel).await
             }
             Work::Decision { call, reject } => {
                 tracing::info!(
@@ -2121,6 +2270,7 @@ mod tests {
             sessions: Arc::clone(&sessions),
             settings: None,
             home: std::env::temp_dir(),
+            notes: Default::default(),
         });
         let runtime = SerializedChatRuntime::new(AgentFactory {
             locks: Arc::new(MemoryLocks::new()),
@@ -2147,7 +2297,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(outcome, SubmitOutcome::Held);
-        // A second send during the build replaces the held text.
+        // Stored at once, before the build has done anything, so a failed or
+        // interrupted setup still leaves it in the transcript.
+        let stored = store.messages(chat.id).await.unwrap();
+        assert_eq!(stored.len(), 1, "{stored:?}");
+        assert_eq!(stored[0].content, "first");
+        // A second send during the build is stored too, and one turn answers both.
         let outcome = runtime
             .submit(chat.id, "second".into(), Vec::new(), Vec::new())
             .await
@@ -2170,7 +2325,12 @@ mod tests {
             .filter(|message| message.role == Role::User)
             .map(|message| message.content.as_str())
             .collect();
-        assert_eq!(users, vec!["second"], "{transcript:?}");
+        assert_eq!(users, vec!["first", "second"], "{transcript:?}");
+        let replies = transcript
+            .iter()
+            .filter(|message| message.role == Role::Assistant)
+            .count();
+        assert_eq!(replies, 1, "{transcript:?}");
         let row = sessions.get_chat_session(chat.id).await.unwrap();
         let worktree = row.worktree.expect("a worktree");
         assert_eq!(worktree.state, WorktreeState::Ready);

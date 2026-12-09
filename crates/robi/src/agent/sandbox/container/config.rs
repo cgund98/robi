@@ -107,8 +107,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             mechanism: Mechanism::Os,
-            image: "robi/agent:1".to_owned(),
-            runtime: "runsc".to_owned(),
+            image: "robi/agent:0.1.0".to_owned(),
+            runtime: "runc".to_owned(),
             memory_mb: 4096,
             cpus: 2,
             pids_limit: 512,
@@ -435,8 +435,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(config.mechanism, Mechanism::Os);
-        assert_eq!(config.image, "robi/agent:1");
-        assert_eq!(config.runtime, "runsc");
+        assert_eq!(config.image, keys::DEFAULT_SANDBOX_IMAGE);
+        assert_eq!(config.runtime, keys::DEFAULT_SANDBOX_RUNTIME);
         assert_eq!(config.memory_mb, 4096);
         assert_eq!(config.network_mode(), "none");
     }

@@ -124,7 +124,7 @@ fn right_side(
 /// `name` cut in the middle to `width` cells, keeping its start and its end,
 /// which is where the prefix and the short session id are:
 /// `robi/fix-lo\u{2026}-0193ab12`. `None` when even that does not fit.
-fn shorten(name: &str, width: usize) -> Option<String> {
+pub(crate) fn shorten(name: &str, width: usize) -> Option<String> {
     let chars: Vec<char> = name.chars().collect();
     if chars.len() <= width {
         return Some(name.to_owned());
@@ -149,6 +149,8 @@ fn shorten(name: &str, width: usize) -> Option<String> {
 ///
 /// Muted while the tree is being made or waits on the reader, the header's
 /// normal ink when it is ready, and the danger colour when its setup failed.
+/// Faint once the tree is off disk, removed or merged: the branch is still the
+/// chat's, and the next message recreates the tree.
 fn branch_span(app: &App) -> Option<(String, Style)> {
     if app.landing() {
         return None;
@@ -161,7 +163,8 @@ fn branch_span(app: &App) -> Option<(String, Style)> {
         WorktreeState::Ready => theme::canvas(),
         WorktreeState::Preparing | WorktreeState::AwaitingSetup => theme::muted(),
         WorktreeState::SetupFailed => Style::default().bg(theme::BG_CANVAS).fg(theme::DANGER),
-        WorktreeState::Removed | WorktreeState::Root => return None,
+        WorktreeState::Removed | WorktreeState::Merged => theme::faint(),
+        WorktreeState::Root => return None,
     };
     Some((worktree.branch.clone(), style))
 }

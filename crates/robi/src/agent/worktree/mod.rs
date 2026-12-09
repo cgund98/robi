@@ -12,11 +12,17 @@
 pub mod config;
 pub mod git;
 pub mod include;
+pub mod lifecycle;
+pub mod merge;
 pub mod paths;
 pub mod service;
 pub mod setup;
 
 mod roots;
 
+#[cfg(test)]
+mod lifecycle_tests;
+
+pub use lifecycle::{Orphan, ParkResult, Pruned, WorktreeEntry, WorktreeList};
 pub use roots::{other_session_denies, session_root};
 pub use service::{Detail, Gate, Preparation, Removal, WorktreeAction, Worktrees};

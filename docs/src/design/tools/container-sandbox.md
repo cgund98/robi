@@ -74,8 +74,8 @@ switch to `os` or fix the runtime; the command is never retried on the host.
 
 One container serves one chat session. It is created on the first sandboxed
 command, reused by every later command in that session, and removed when the
-session is deleted, when no command has run in it for ten minutes, or when the
-process exits. The workspace and the cache volumes outlive it.
+session is deleted, when the session's worktree is made or removed, when no
+command has run in it for ten minutes, or when the process exits. The workspace and the cache volumes outlive it.
 [Container lifetime](#container-lifetime) records why the container is preserved
 rather than created per call, and [Reaping](#reaping) when it goes.
 
@@ -118,7 +118,7 @@ key, because a user writes it by hand and checks it into the repository.
 # <workspace>/.robi/sandbox.toml
 mechanism = "container"
 image = "robi/agent:1"
-runtime = "runsc"
+runtime = "runc"
 memory_mb = 8192
 cpus = 4
 pids_limit = 1024
@@ -133,7 +133,7 @@ project that changes `memory_mb` keeps the user's `image`.
 |---|---|---|---|
 | `mechanism` | `sandbox_mechanism` | `os` | `os`, `container` |
 | `image` | `sandbox_image` | `robi/agent:1` | `repo/name[:tag]` |
-| `runtime` | `sandbox_runtime` | `runsc` | a name in the daemon's runtime map |
+| `runtime` | `sandbox_runtime` | `runc` | a name in the daemon's runtime map |
 | `memory_mb` | `sandbox_memory_mb` | `4096` | 512 to 65536 |
 | `cpus` | `sandbox_cpus` | `2` | 1 to the host CPU count |
 | `pids_limit` | `sandbox_pids_limit` | `512` | 64 to 8192 |
@@ -395,6 +395,12 @@ The container is recreated, and the layer with it, when three things change:
   properties;
 - the container is gone, because the daemon restarted or the reaper removed it.
 
+The session's worktree being made or removed also drops the container, from
+`Worktrees::drop_container`. The bind mount takes hold of the tree's directory
+when the container is created. A tree removed and made again at the same path
+is a new directory the container never mounted, and every exec in the old one
+fails with `chdir to cwd ("/workspace")`.
+
 The first two are cheap to trigger by accident: adding a `.env`, or bumping
 `memory_mb` in `sandbox.toml`, throws away the installed packages and costs a
 reinstall. The cache volumes make that reinstall offline and fast — `pip install`
@@ -407,7 +413,7 @@ creates a fresh one from the image; the workspace and the cache volumes survive.
 ### Broker and preflight
 
 The sandbox talks to the Docker daemon through `bollard` over
-`/var/run/docker.sock`. It does not spawn `docker`, `runsc`, or any other CLI.
+`/var/run/docker.sock`. It does not spawn `docker`, `runc`, or any other CLI.
 The daemon is reached with `Docker::connect_with_local_defaults`.
 
 `new` fails before a command runs when any of these is false:
@@ -427,7 +433,7 @@ does not run.
 
 | `HostConfig` field | Value | Reason |
 |---|---|---|
-| `runtime` | `config.runtime`, `runsc` by default | gVisor handles the container's syscalls in user space instead of passing them to the host kernel |
+| `runtime` | `config.runtime`, `runc` by default | gVisor handles the container's syscalls in user space instead of passing them to the host kernel |
 | `memory`, `memory_swap` | `config.memory_mb`, 4 GiB by default | A build that exceeds the limit is OOM-killed instead of taking the host down |
 | `nano_cpus` | `config.cpus`, 2 by default | Bounds a runaway parallel build |
 | `pids_limit` | `config.pids_limit`, 512 by default | Bounds a fork bomb |
@@ -469,7 +475,7 @@ let user = format!("{uid}:{gid}");
 Set `ContainerCreateBody.user` and each `CreateExecOptions.user` to that string.
 A bind-mounted workspace is owned by the host user, so a file the command
 creates is owned by that user and the user can delete it without `sudo`. Under
-`runsc`, the container's UID maps to the same numeric UID on the host for a bind
+`runc`, the container's UID maps to the same numeric UID on the host for a bind
 mount; gVisor isolates the kernel, not the file owner.
 
 Named volumes are the exception. Docker creates a new volume owned by
@@ -498,6 +504,7 @@ filesystem and hides most of it.
 |---|---|---|
 | `workspace` | `/workspace` | `rw` for every mode. Ask and Plan are meant to be read-only; see the limitation below |
 | `workspace/.git` | `/workspace/.git` | `ro`. A nested mount over the workspace; Docker applies the longer destination last |
+| The main checkout's `.git`, for a session worktree | the same absolute host path | `ro`. A worktree's `.git` is a file, `gitdir: <host path>`, pointing under the main `.git`; `host::linked_git_dir` follows it and its `commondir`. Without this mount every `git` command in the tree fails with `not a git repository` |
 | `temp_dir` | not mounted; `/tmp` is a tmpfs | `rw`, private to the container |
 | `extra_writes`, `wide_writes`, `protected_write_*`, session write grants | `/workspace/<relative>` inside the workspace, the same absolute path outside | `rw`. A nested mount over a read-only workspace, used by Plan mode's `.robi/plans` |
 | `wide_reads`, `protected_read_*`, session read grants | `/workspace/<relative>` inside the workspace, the same absolute path outside | `ro` |
@@ -817,7 +824,7 @@ appended to stderr, the same shape `launch::run_command` returns today. The next
 cache volumes persist; installed packages, running processes, and the tmpfs do
 not.
 
-Killing the container rather than one process is deliberate. `runsc` runs the
+Killing the container rather than one process is deliberate. `runc` runs the
 container's processes in one sandbox; signalling a single exec's PID from the
 host is not reliable across runtimes, while killing the container is defined by
 the Docker API. The cost is that a timed-out build loses its warm process tree
@@ -1090,7 +1097,7 @@ The user performs these steps once per machine. The harness does the rest.
 
 ### Linux
 
-1. Install Docker Engine and `runsc` for the host architecture.
+1. Install Docker Engine and `runc` for the host architecture.
 2. Register the runtime in `/etc/docker/daemon.json`, then restart the daemon:
 
    ```json

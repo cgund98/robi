@@ -144,6 +144,17 @@ pub fn mounts(profile: &Profile, masks: &[PathBuf]) -> Vec<Mount> {
     let git = workspace.join(".git");
     if git.is_dir() {
         mounts.push(bind(&git, "/workspace/.git", false));
+    } else if git.is_file() {
+        // A linked worktree: `.git` is a `gitdir:` line naming a host path
+        // under the main checkout's `.git`. Mount that directory read-only at
+        // the same path, so the pointer resolves and `git status` works here
+        // as it does on the host. Writes stay refused, as in the root.
+        mounts.push(bind(&git, "/workspace/.git", false));
+        if let Some(common) = linked_git_dir(&git) {
+            if !common.starts_with(workspace) {
+                mounts.push(bind(&common, &common.to_string_lossy(), false));
+            }
+        }
     }
 
     // Paths the profile opened explicitly. Inside the workspace they are rebased
@@ -182,6 +193,26 @@ pub fn mounts(profile: &Profile, masks: &[PathBuf]) -> Vec<Mount> {
     }
 
     mounts
+}
+
+/// The main repository's git directory for a linked worktree whose `.git` is
+/// the file at `dot_git`.
+///
+/// The file holds `gitdir: <path>`, the tree's own directory under
+/// `<common>/worktrees/<name>`; that directory's `commondir` file holds the
+/// path to `<common>`, usually `../..`. Mounting `<common>` covers both. None
+/// when the file is not a pointer or the directories are missing.
+pub fn linked_git_dir(dot_git: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(dot_git).ok()?;
+    let pointer = text.lines().find_map(|line| line.strip_prefix("gitdir:"))?;
+    let base = dot_git.parent()?;
+    let gitdir = base.join(pointer.trim());
+    let common = match std::fs::read_to_string(gitdir.join("commondir")) {
+        Ok(relative) => gitdir.join(relative.trim()),
+        Err(_) => gitdir,
+    };
+    let common = std::fs::canonicalize(common).ok()?;
+    common.is_dir().then_some(common)
 }
 
 /// A path the profile opened for read or write.
@@ -451,6 +482,40 @@ mod tests {
             .find(|mount| mount.target.as_deref() == Some("/workspace/.git"))
             .expect("git mount");
         assert_eq!(git.read_only, Some(true));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_linked_worktree_mounts_the_main_git_dir_read_only_at_its_host_path() {
+        let root = std::fs::canonicalize(scratch_dir("host-linked-")).unwrap();
+        let common = root.join("repo/.git");
+        let own = common.join("worktrees/tree");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("commondir"), "../..\n").unwrap();
+        let tree = root.join("repo/.robi/worktrees/tree");
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(tree.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+
+        let mounts = mounts(&profile(&tree), &[]);
+        let pointer = mounts
+            .iter()
+            .find(|mount| mount.target.as_deref() == Some("/workspace/.git"))
+            .expect("the .git file is mounted");
+        assert_eq!(pointer.read_only, Some(true));
+        let main = mounts
+            .iter()
+            .find(|mount| mount.target.as_deref() == Some(common.to_str().unwrap()))
+            .expect("the main git dir is mounted at its host path");
+        assert_eq!(main.source.as_deref(), Some(common.to_str().unwrap()));
+        assert_eq!(main.read_only, Some(true));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_dot_git_file_that_is_not_a_pointer_mounts_nothing_more() {
+        let root = scratch_dir("host-not-pointer-");
+        std::fs::write(root.join(".git"), "nonsense\n").unwrap();
+        assert_eq!(linked_git_dir(&root.join(".git")), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 

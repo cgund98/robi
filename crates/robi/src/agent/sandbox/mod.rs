@@ -68,6 +68,11 @@ pub struct Launch<'a> {
     pub project_trusted: bool,
     /// The session's containers, reused across calls.
     pub registry: Option<&'a container::Registry>,
+    /// Where `.robi/sandbox.toml` is read from: the workspace root. A worktree
+    /// session's profile names its tree, whose copy of the file is whatever
+    /// commit the tree was cut from, and which the agent can edit. `None` reads
+    /// the profile's workspace.
+    pub project_dir: Option<&'a Path>,
 }
 
 impl<'a> Launch<'a> {
@@ -88,7 +93,19 @@ impl<'a> Launch<'a> {
             settings: None,
             project_trusted: false,
             registry: None,
+            project_dir: None,
         }
+    }
+
+    /// Where the container config's project layer is read from.
+    fn config_dir(&self) -> &Path {
+        self.project_dir.unwrap_or(&self.profile.workspace)
+    }
+
+    /// Read `.robi/sandbox.toml` from `dir` instead of the profile's workspace.
+    pub fn with_project_dir(mut self, dir: &'a Path) -> Self {
+        self.project_dir = Some(dir);
+        self
     }
 
     pub fn with_mechanism(mut self, mechanism: Mechanism) -> Self {
@@ -177,7 +194,7 @@ async fn launch_container(request: Launch<'_>) -> Result<CommandOutput, String> 
     };
     let config = container::config::resolve(
         request.settings,
-        &request.profile.workspace,
+        request.config_dir(),
         request.project_trusted,
     )
     .await
@@ -271,6 +288,42 @@ fn canonical_dir(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worktree_session_reads_the_workspace_roots_sandbox_toml() {
+        let profile = Profile {
+            sandboxed: true,
+            write: profile::WriteAccess::ReadWrite,
+            workspace: PathBuf::from("/work/app/.robi/worktrees/0193ab12"),
+            home: PathBuf::from("/home/ada"),
+            temp_dir: PathBuf::from("/tmp/robi-call"),
+            cwd: PathBuf::from("/work/app/.robi/worktrees/0193ab12"),
+            network: profile::NetworkMode::Deny,
+            env: Vec::new(),
+            toolchain_reads: Vec::new(),
+            wide_reads: Vec::new(),
+            wide_writes: Vec::new(),
+            extra_writes: Vec::new(),
+            protected_read_files: Vec::new(),
+            protected_write_files: Vec::new(),
+            protected_read_dirs: Vec::new(),
+            protected_write_dirs: Vec::new(),
+            deny_reads: Vec::new(),
+            deny_writes: Vec::new(),
+        };
+        let launch = || {
+            Launch::new(
+                &profile,
+                "true",
+                CancellationToken::new(),
+                Duration::from_secs(1),
+                SessionId::new(),
+            )
+        };
+        assert_eq!(launch().config_dir(), profile.workspace.as_path());
+        let root = Path::new("/work/app");
+        assert_eq!(launch().with_project_dir(root).config_dir(), root);
+    }
 
     #[test]
     fn a_symlinked_toolchain_root_is_the_canonical_directory() {

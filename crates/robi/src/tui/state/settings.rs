@@ -116,6 +116,16 @@ const NETWORK: Choice = Choice {
     options: &[(keys::NETWORK_ON, "Sandboxed"), (keys::NETWORK_OFF, "Open")],
 };
 
+/// How the merge dialog lands a branch by default.
+const MERGE_STRATEGY: Choice = Choice {
+    optional: false,
+    options: &[
+        ("merge", "Merge"),
+        ("squash", "Squash"),
+        ("rebase", "Rebase"),
+    ],
+};
+
 /// The six pages, in the GUI's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -591,6 +601,14 @@ static SANDBOX: &[Field] = &[
     field(keys::PATH_ENTRIES, "PATH entries", Kind::Text),
     field(keys::SANDBOX_NETWORK, "Network", Kind::Choice(NETWORK)),
     field(keys::SANDBOX_PROJECT_FILES, "Project files", Kind::Toggle),
+    // The worktree settings sit with the sandbox, as in the GUI. Idle days is
+    // a number the service checks (0 keeps idle trees, at most 365).
+    field(keys::WORKTREE_IDLE_DAYS, "Worktree idle days", Kind::Text),
+    field(
+        keys::WORKTREE_MERGE_STRATEGY,
+        "Merge strategy",
+        Kind::Choice(MERGE_STRATEGY),
+    ),
 ];
 
 #[cfg(test)]
@@ -644,6 +662,9 @@ mod tests {
                     keys::SANDBOX_NETWORK => {
                         *value == keys::NETWORK_ON || *value == keys::NETWORK_OFF
                     }
+                    keys::WORKTREE_MERGE_STRATEGY => {
+                        crate::domain::chat_session::model::MergeStrategy::parse(value).is_ok()
+                    }
                     _ => matches!(*value, "low" | "medium" | "high"),
                 };
                 assert!(
@@ -653,6 +674,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_worktree_settings_are_on_the_sandbox_page() {
+        let keys_here: Vec<&str> = Section::Sandbox.fields().iter().map(|f| f.key).collect();
+        assert!(keys_here.contains(&keys::WORKTREE_IDLE_DAYS));
+        assert!(keys_here.contains(&keys::WORKTREE_MERGE_STRATEGY));
+        let Kind::Choice(choice) = Section::Sandbox
+            .fields()
+            .iter()
+            .find(|f| f.key == keys::WORKTREE_MERGE_STRATEGY)
+            .unwrap()
+            .kind
+        else {
+            panic!("the strategy is a choice");
+        };
+        assert_eq!(choice.next(Some("merge")).as_deref(), Some("squash"));
+        assert_eq!(choice.next(Some("rebase")).as_deref(), Some("merge"));
     }
 
     #[test]
@@ -680,7 +719,7 @@ mod tests {
         // The two appended pages read from app state and write nothing.
         assert!(Section::Mcp.fields().is_empty());
         assert!(Section::Audit.fields().is_empty());
-        assert_eq!(Section::Sandbox.fields().len(), 11);
+        assert_eq!(Section::Sandbox.fields().len(), 13);
     }
 
     #[test]

@@ -1,0 +1,12 @@
+-- The merge a session started and has not finished or aborted, as JSON: the
+-- target branch, the start point of a new target, the strategy, the commit
+-- message, whether to remove the tree when done, and the target commit the tree
+-- integrated. Null when no merge is running.
+--
+-- It is kept on the row so a merge that stopped for a conflict lands where the
+-- user asked, after a restart too. Whether git itself is mid-merge is read from
+-- the tree, not stored here.
+--
+-- `worktree_state` gains one value, `merged`: the work landed and the tree was
+-- removed.
+ALTER TABLE chat_sessions ADD COLUMN worktree_merge TEXT;

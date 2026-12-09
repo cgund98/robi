@@ -1,0 +1,18 @@
+.button {
+  display: block;
+  margin-top: var(--space-2);
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-active);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--bg-surface-hover);
+  color: var(--ink-strong);
+}

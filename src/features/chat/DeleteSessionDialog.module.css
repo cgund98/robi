@@ -46,6 +46,17 @@
   font-size: 13px;
 }
 
+.warning {
+  margin: var(--space-2) 0 0;
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.running code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
 .error {
   margin: var(--space-3) 0 0;
   color: var(--danger);

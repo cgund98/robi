@@ -1,0 +1,109 @@
+/* One button in two halves: the action, then a chevron for the strategy menu. */
+.split {
+  display: inline-flex;
+  align-items: stretch;
+  height: 28px;
+}
+
+.main,
+.chevron {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: var(--accent);
+  color: var(--bg-canvas);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.main {
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+
+.chevron {
+  justify-content: center;
+  width: 26px;
+  border-left: 1px solid color-mix(in srgb, var(--bg-canvas) 35%, transparent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.main:hover:not(:disabled),
+.chevron:hover:not(:disabled),
+.chevron[data-expanded] {
+  background: color-mix(in srgb, var(--accent) 82%, white);
+}
+
+.main:disabled,
+.chevron:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.chevron[data-expanded] svg {
+  transform: rotate(180deg);
+}
+
+/* Above the merge dialog (40, 41). */
+.menu {
+  z-index: 50;
+  width: 20rem;
+  /* No padding, and the items clipped to the rounded border: a highlighted
+     first or last item fills the corner instead of squaring it off. */
+  overflow: hidden;
+  background: var(--bg-canvas);
+  border: 1px solid var(--ink-faint);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+}
+
+.menu:focus,
+.menu:focus-visible {
+  outline: none;
+}
+
+.item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  color: var(--ink);
+  outline: none;
+  cursor: pointer;
+}
+
+.item + .item {
+  border-top: 1px solid var(--rule);
+}
+
+.item[data-highlighted] {
+  background: var(--bg-surface-hover);
+}
+
+.check {
+  display: grid;
+  flex: 0 0 14px;
+  place-items: center;
+  height: 18px;
+  color: var(--ink-strong);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.title {
+  color: var(--ink-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.description {
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}

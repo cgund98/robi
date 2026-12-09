@@ -95,6 +95,13 @@ impl SessionDataCleaner for SessionCleanup {
         let Some(worktrees) = self.worktrees.as_ref().and_then(|slot| slot.get()) else {
             return Ok(());
         };
+        // A tree already off disk leaves only its branch and its snapshot.
+        if worktree.state.is_parked() {
+            worktrees
+                .forget_parked(worktree, session, workspace_root)
+                .await;
+            return Ok(());
+        }
         // Before the blobs: the teardown may read the setup log, and the delete
         // reports whether the branch was kept.
         let removal = worktrees.remove(session, worktree, workspace_root).await?;

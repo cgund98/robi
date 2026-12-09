@@ -11,15 +11,15 @@ use crate::domain::{
     chat_session::{
         model::{
             apply_session_update, AgentMode, ChatSession, CreateChatSessionCommand, McpAllow,
-            ModelConfig, PathRules, SetupPhase, TurnDisplay, UpdateChatSessionCommand, Worktree,
-            WorktreeState,
+            MergeRequest, ModelConfig, PathRules, SetupPhase, TurnDisplay,
+            UpdateChatSessionCommand, Worktree, WorktreeState,
         },
         repo::ChatSessionRepository,
     },
     error::ServiceError,
 };
 
-const SESSION_COLUMNS: &str = "id, workspace_id, title, path_allow_read, path_allow_write, path_deny_read, path_deny_write, allow_hosts, mcp_allows, mode, model_config, turn_display, created_at, updated_at, last_used_at, worktree_path, worktree_branch, worktree_base, worktree_base_ref, worktree_state, worktree_setup_phase, worktree_message, worktree_phase_started_at";
+const SESSION_COLUMNS: &str = "id, workspace_id, title, path_allow_read, path_allow_write, path_deny_read, path_deny_write, allow_hosts, mcp_allows, mode, model_config, turn_display, created_at, updated_at, last_used_at, worktree_path, worktree_branch, worktree_base, worktree_base_ref, worktree_state, worktree_setup_phase, worktree_message, worktree_phase_started_at, worktree_merge";
 
 fn log_unknown(context: &'static str, err: impl std::fmt::Debug + 'static) -> ServiceError {
     if let Some(sql) = (&err as &dyn std::any::Any).downcast_ref::<sqlx::Error>() {
@@ -132,6 +132,13 @@ fn decode_worktree(
         Some(value) => Some(parse_timestamp(context, &value)?),
         None => None,
     };
+    let merge: Option<String> = row
+        .try_get("worktree_merge")
+        .map_err(|err| log_unknown(context, err))?;
+    let merge = match merge {
+        Some(text) => Some(serde_json::from_str(&text).map_err(|err| log_unknown(context, err))?),
+        None => None,
+    };
     Ok(Some(Worktree {
         path,
         branch: text_or_empty("worktree_branch")?,
@@ -141,7 +148,16 @@ fn decode_worktree(
         setup_phase,
         message,
         phase_started_at,
+        merge,
     }))
+}
+
+fn encode_merge(merge: Option<&MergeRequest>) -> Result<Option<String>, ServiceError> {
+    merge
+        .map(|merge| {
+            serde_json::to_string(merge).map_err(|err| log_unknown("encode worktree merge", err))
+        })
+        .transpose()
 }
 
 fn decode_patterns(context: &'static str, value: &str) -> Result<Vec<String>, ServiceError> {
@@ -433,8 +449,9 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
                 worktree_setup_phase = ?6,
                 worktree_message = ?7,
                 worktree_phase_started_at = ?8,
-                updated_at = ?9
-            WHERE id = ?10
+                worktree_merge = ?9,
+                updated_at = ?10
+            WHERE id = ?11
             "#,
         )
         .bind(&worktree.path)
@@ -450,6 +467,7 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
                 .unwrap_or_else(Utc::now)
                 .to_rfc3339()
         }))
+        .bind(encode_merge(worktree.merge.as_ref())?)
         .bind(Utc::now().to_rfc3339())
         .bind(id.to_string())
         .execute(self.pool.as_ref())
@@ -495,6 +513,28 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
         .execute(self.pool.as_ref())
         .await
         .map_err(|err| log_unknown("set_worktree_state: update", err))?;
+        if result.rows_affected() == 0 {
+            return Err(ServiceError::NotFound(id.to_string()));
+        }
+        Ok(())
+    }
+
+    async fn set_worktree_merge(
+        &self,
+        id: SessionId,
+        merge: Option<MergeRequest>,
+    ) -> Result<(), ServiceError> {
+        let result = sqlx::query(
+            r#"
+            UPDATE chat_sessions SET worktree_merge = ?1, updated_at = ?2 WHERE id = ?3
+            "#,
+        )
+        .bind(encode_merge(merge.as_ref())?)
+        .bind(Utc::now().to_rfc3339())
+        .bind(id.to_string())
+        .execute(self.pool.as_ref())
+        .await
+        .map_err(|err| log_unknown("set_worktree_merge: update", err))?;
         if result.rows_affected() == 0 {
             return Err(ServiceError::NotFound(id.to_string()));
         }
@@ -634,6 +674,7 @@ mod tests {
                     .unwrap()
                     .with_timezone(&Utc),
             ),
+            merge: None,
         };
         repo.set_worktree(created.id, worktree.clone())
             .await

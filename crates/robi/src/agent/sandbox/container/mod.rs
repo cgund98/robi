@@ -874,10 +874,14 @@ impl Registry {
 
     /// Removes the session's container and drops the entry.
     ///
+    /// Called when the session is deleted, and when its worktree is made or
+    /// removed: the container's mount of the tree does not follow a directory
+    /// made again at the same path, so the next command must make a new one.
+    ///
     /// The remove happens under the map lock, so a concurrent [`Self::get`]
     /// cannot create a second container with the same name in the gap. Best
-    /// effort: the entry goes even if the remove failed, because the session row
-    /// this names is already gone and no later pass would retry it.
+    /// effort: the entry goes even if the remove failed, so the next command
+    /// starts a fresh container rather than retrying the old one.
     pub async fn release(&self, session: SessionId) {
         let mut map = self.sandboxes.lock().await;
         if let Some(sandbox) = map.remove(&session) {
@@ -890,8 +894,7 @@ impl Registry {
     /// Returns the sessions whose containers went. The entry stays: it is left
     /// dirty, so the next command for that session recreates the container, and
     /// a caller already holding the `Arc` cannot be holding one whose entry was
-    /// pulled out from under it. Only [`Self::release`] drops an entry, and only
-    /// for a session that no longer exists.
+    /// pulled out from under it. Only [`Self::release`] drops an entry.
     ///
     /// The map lock stays held for the whole sweep, for the same name-collision
     /// reason as [`Self::release`]; the per-container remove is bounded by

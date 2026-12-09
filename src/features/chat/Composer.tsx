@@ -1,4 +1,4 @@
-import { PaperClip } from '../../components/ui/icons'
+import { GitBranch, PaperClip } from '../../components/ui/icons'
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 
 import { modelDisplayName, type CatalogModel } from '../../api/models'
@@ -104,6 +104,12 @@ export function Composer(props: {
   pendingText?: string | null
   workspaceId?: string | null
   onCompact?: () => void
+  /**
+   * The new-chat worktree switch, shown only on the welcome composer and only
+   * when the workspace uses worktrees. Off makes the session work in the
+   * workspace root.
+   */
+  worktreeToggle?: { on: boolean; onToggle: (on: boolean) => void }
   compacting?: boolean
 }) {
   const [draft, setDraft] = createSignal(readComposerDraft(props.draftKey))
@@ -220,9 +226,13 @@ export function Composer(props: {
     const text = draft()
     const sentImages = images()
     const sentFiles = files()
-    updateDraft('')
-    setImages([])
-    setFiles([])
+    // The greeting keeps the text in place while the first send is out: the
+    // chat opens only once the server takes it, and a refusal leaves it here.
+    if (!welcome()) {
+      updateDraft('')
+      setImages([])
+      setFiles([])
+    }
     // Both the `try` and the `catch` assign `sent`, so it has no initial value.
     let sent: boolean
     try {
@@ -350,6 +360,30 @@ export function Composer(props: {
         onEffortSelect={props.onEffortChange}
         triggerClassName={`${styles.control} ${styles.modelEffort}`}
       />
+      <Show when={welcome() && props.worktreeToggle}>
+        {(worktree) => (
+          <button
+            type="button"
+            class={styles.worktreeToggle}
+            role="switch"
+            aria-checked={worktree().on}
+            aria-label="Worktree"
+            title={
+              worktree().on
+                ? 'This chat gets its own worktree and branch. Click to work in the workspace root'
+                : 'This chat works in the workspace root. Click to give it its own worktree'
+            }
+            disabled={props.disabled}
+            onClick={() => worktree().onToggle(!worktree().on)}
+            data-testid="worktree-toggle"
+          >
+            <GitBranch size={14} />
+            <span class={styles.worktreeTrack} aria-hidden="true">
+              <span class={styles.worktreeThumb} />
+            </span>
+          </button>
+        )}
+      </Show>
       <button
         type="button"
         class={styles.attach}
@@ -454,6 +488,8 @@ export function Composer(props: {
               rows={welcome() ? 2 : 1}
               placeholder="Describe a task or ask a question"
               value={draft()}
+              readOnly={welcome() && props.pending}
+              aria-busy={welcome() && props.pending ? 'true' : undefined}
               onInput={(event) => {
                 updateDraft(event.currentTarget.value)
                 setCaret(event.currentTarget.selectionStart)

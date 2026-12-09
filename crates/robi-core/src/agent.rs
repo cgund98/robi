@@ -360,6 +360,32 @@ impl Agent {
         self.run(session, true, cancel).await
     }
 
+    /// Run a turn for a user message the host already stored.
+    ///
+    /// For an instruction that had to wait, such as one held while the
+    /// session's worktree was made: the host stores it at once, so the transcript
+    /// keeps it whatever happens to the wait, and starts the turn here later.
+    /// Compacts like [`user_input`](Self::user_input) does, then runs with a
+    /// model turn. The caller makes sure the last stored message is that user
+    /// message; nothing here appends one.
+    pub async fn run_stored_input(
+        &self,
+        session: SessionId,
+        cancel: CancellationToken,
+    ) -> TurnOutcome {
+        if let Some(compactor) = &self.compactor {
+            let _ = compactor
+                .compact(
+                    session,
+                    self.model.context_window(),
+                    CompactTrigger::Auto,
+                    &cancel,
+                )
+                .await;
+        }
+        self.run(session, true, cancel).await
+    }
+
     /// Settle whatever is outstanding, then continue.
     ///
     /// A resume that settled tool calls takes a model turn so the model can read

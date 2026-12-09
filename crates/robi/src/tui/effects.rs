@@ -235,6 +235,88 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
                 message: error.user_message(),
             },
         },
+        Action::LoadWorktrees {
+            workspace,
+            generation,
+        } => match worktrees(state) {
+            Ok(worktrees) => match worktrees.list(workspace).await {
+                Ok(list) => ActionOutcome::Worktrees {
+                    workspace,
+                    generation,
+                    list: Box::new(list),
+                },
+                Err(error) => ActionOutcome::WorktreeRefused {
+                    message: error.user_message(),
+                },
+            },
+            Err(message) => ActionOutcome::WorktreeRefused { message },
+        },
+        Action::RemoveOrphan { workspace, name } => match worktrees(state) {
+            Ok(worktrees) => match worktrees.remove_orphan(workspace, &name).await {
+                Ok(()) => ActionOutcome::OrphanRemoved { name },
+                Err(error) => ActionOutcome::WorktreeRefused {
+                    message: error.user_message(),
+                },
+            },
+            Err(message) => ActionOutcome::WorktreeRefused { message },
+        },
+        Action::LoadMergePreview {
+            session,
+            target,
+            from,
+            generation,
+        } => match worktrees(state) {
+            Ok(worktrees) => match worktrees
+                .merge_preview(session, target.as_deref(), from)
+                .await
+            {
+                Ok(preview) => ActionOutcome::MergePreview {
+                    session,
+                    generation,
+                    preview: Box::new(preview),
+                },
+                Err(error) => ActionOutcome::MergePreviewFailed {
+                    session,
+                    generation,
+                    message: error.user_message(),
+                },
+            },
+            Err(message) => ActionOutcome::MergePreviewFailed {
+                session,
+                generation,
+                message,
+            },
+        },
+        Action::LoadMergeStatus { session } => match worktrees(state) {
+            Ok(worktrees) => match worktrees.merge_status(session).await {
+                Ok(status) => ActionOutcome::MergeRead { session, status },
+                Err(error) => ActionOutcome::WorktreeFailed {
+                    session,
+                    message: error.user_message(),
+                },
+            },
+            Err(message) => ActionOutcome::WorktreeFailed { session, message },
+        },
+        Action::RemoveWorktree { session }
+        | Action::CommitTree { session, .. }
+        | Action::MergeStart { session, .. }
+        | Action::MergeContinue { session, .. }
+        | Action::MergeAbort { session }
+        | Action::MergeSide { session, .. }
+        | Action::MergeAsk { session, .. } => {
+            // Each of these writes to the tree, so none runs under a turn this
+            // process is driving: the web routes refuse the same way.
+            if state.chat_message_service.runtime.is_busy(session).await {
+                return ActionOutcome::WorktreeFailed {
+                    session,
+                    message: BUSY.to_owned(),
+                };
+            }
+            match worktrees(state) {
+                Ok(worktrees) => tree_write(state, worktrees, action).await,
+                Err(message) => ActionOutcome::WorktreeFailed { session, message },
+            }
+        }
         Action::Compact { session } => match state.chat_message_service.compact(session).await {
             Ok(()) => ActionOutcome::Compacted { session },
             Err(error) => ActionOutcome::failed(error.to_string()),
@@ -569,6 +651,101 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
                 Err(error) => ActionOutcome::failed(error),
             }
         }
+    }
+}
+
+/// The refusal a tree write gets while the session's turn or setup runs.
+const BUSY: &str =
+    "the session is running a turn or setting up its worktree. Stop it or wait, then try again";
+
+/// The worktree service, or why this process has none.
+fn worktrees(
+    state: &AppState,
+) -> Result<&std::sync::Arc<crate::agent::worktree::Worktrees>, String> {
+    state
+        .worktrees
+        .as_ref()
+        .ok_or_else(|| "worktrees are not available in this process".to_owned())
+}
+
+/// The calls that change a session's tree, once the session is known idle.
+async fn tree_write(
+    state: &AppState,
+    worktrees: &crate::agent::worktree::Worktrees,
+    action: Action,
+) -> ActionOutcome {
+    let status = |session, result: Result<_, crate::domain::error::ServiceError>| match result {
+        Ok(status) => ActionOutcome::MergeStatus { session, status },
+        Err(error) => ActionOutcome::WorktreeFailed {
+            session,
+            message: error.user_message(),
+        },
+    };
+    match action {
+        Action::RemoveWorktree { session } => match worktrees.park(session, None).await {
+            Ok(parked) => ActionOutcome::WorktreeRemoved {
+                session,
+                uncommitted: parked.uncommitted,
+            },
+            Err(error) => ActionOutcome::WorktreeFailed {
+                session,
+                message: error.user_message(),
+            },
+        },
+        Action::CommitTree { session, message } => {
+            match worktrees.commit_tree_changes(session, &message).await {
+                Ok(()) => ActionOutcome::TreeCommitted { session },
+                Err(error) => ActionOutcome::WorktreeFailed {
+                    session,
+                    message: error.user_message(),
+                },
+            }
+        }
+        Action::MergeStart { session, options } => {
+            status(session, worktrees.merge_start(session, options).await)
+        }
+        Action::MergeContinue {
+            session,
+            land_anyway,
+        } => status(
+            session,
+            worktrees.merge_continue(session, land_anyway).await,
+        ),
+        Action::MergeAbort { session } => status(session, worktrees.merge_abort(session).await),
+        Action::MergeSide {
+            session,
+            path,
+            side,
+        } => status(
+            session,
+            worktrees.merge_take_side(session, &path, side).await,
+        ),
+        Action::MergeAsk { session, ask } => {
+            // The instruction is built by the service and sent the way the
+            // composer sends: it lands in the transcript as a user message the
+            // reader can read.
+            let text = match worktrees.merge_instruction(session, ask).await {
+                Ok(text) => text,
+                Err(error) => {
+                    return ActionOutcome::WorktreeFailed {
+                        session,
+                        message: error.user_message(),
+                    };
+                }
+            };
+            match state
+                .chat_message_service
+                .submit_instruction(session, &text, Vec::new(), Vec::new())
+                .await
+            {
+                Ok(outcome) => ActionOutcome::MergeAsked { session, outcome },
+                Err(error) => ActionOutcome::WorktreeFailed {
+                    session,
+                    message: error.user_message(),
+                },
+            }
+        }
+        other => ActionOutcome::failed(format!("{} is not a tree write", other.label())),
     }
 }
 

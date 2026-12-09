@@ -8,6 +8,12 @@ const NETWORKS = [
   { value: 'off', label: 'Open' }
 ] as const
 
+const MERGE_STRATEGIES = [
+  { value: 'merge', label: 'Merge' },
+  { value: 'squash', label: 'Squash' },
+  { value: 'rebase', label: 'Rebase' }
+] as const
+
 const MECHANISMS = [
   { value: 'os', label: 'OS' },
   { value: 'container', label: 'Container' }
@@ -25,6 +31,8 @@ export function SandboxSettings() {
   const [readPaths, setReadPaths] = createSignal('')
   const [writePaths, setWritePaths] = createSignal('')
   const [pathEntries, setPathEntries] = createSignal('')
+  const [idleDays, setIdleDays] = createSignal('')
+  const [mergeStrategy, setMergeStrategy] = createSignal('rebase')
   const [error, setError] = createSignal<string | null>(null)
   const saved = {
     read: '',
@@ -34,7 +42,8 @@ export function SandboxSettings() {
     runtime: '',
     memoryMb: '',
     cpus: '',
-    pidsLimit: ''
+    pidsLimit: '',
+    idleDays: ''
   }
 
   createEffect(() => {
@@ -52,7 +61,9 @@ export function SandboxSettings() {
           pidsSetting,
           readSetting,
           writeSetting,
-          entriesSetting
+          entriesSetting,
+          idleSetting,
+          strategySetting
         ] = await getSettings([
           SETTING_KEYS.sandboxMechanism,
           SETTING_KEYS.sandboxProjectFiles,
@@ -64,7 +75,9 @@ export function SandboxSettings() {
           SETTING_KEYS.sandboxPidsLimit,
           SETTING_KEYS.pathAllowRead,
           SETTING_KEYS.pathAllowWrite,
-          SETTING_KEYS.pathEntries
+          SETTING_KEYS.pathEntries,
+          SETTING_KEYS.worktreeIdleDays,
+          SETTING_KEYS.worktreeMergeStrategy
         ])
         if (cancelled) {
           return
@@ -85,6 +98,11 @@ export function SandboxSettings() {
         saved.read = nextRead
         saved.write = nextWrite
         saved.entries = nextEntries
+        const nextIdle = idleSetting.value ?? ''
+        saved.idleDays = nextIdle
+        setIdleDays(nextIdle)
+        const strategy = strategySetting.value
+        setMergeStrategy(strategy === 'merge' || strategy === 'squash' ? strategy : 'rebase')
         setMechanism(mechanismSetting.value === 'container' ? 'container' : 'os')
         setProjectFiles(projectFilesSetting.value === 'on')
         setNetwork(networkSetting.value === 'off' ? 'off' : 'on')
@@ -318,6 +336,42 @@ export function SandboxSettings() {
         </div>
       </section>
       <section class={styles.section}>
+        <h2 class={styles.sectionTitle}>Worktrees</h2>
+        <p class={styles.sectionHint}>
+          For workspaces with a `[worktrees]` table in `.robi/sandbox.toml`, where each session gets
+          its own git worktree.
+        </p>
+        <div class={styles.card}>
+          <NumberRow
+            label="Remove idle trees after"
+            hint="A tree left idle this long is removed. Its chat and branch stay, uncommitted work is saved, and the next message makes it again. 0 keeps idle trees. Up to 365."
+            ariaLabel="Days before an idle worktree is removed"
+            unit="days"
+            placeholder="14"
+            value={idleDays()}
+            onInput={setIdleDays}
+            onBlur={() =>
+              void saveText(SETTING_KEYS.worktreeIdleDays, idleDays(), 'idleDays', setIdleDays)
+            }
+          />
+          <SegmentRow
+            label="Merge strategy"
+            hint="What the merge dialog starts on. You can pick another for each merge."
+            ariaLabel="Default merge strategy"
+            options={MERGE_STRATEGIES}
+            value={mergeStrategy()}
+            onSelect={(next) =>
+              void saveChoice(
+                SETTING_KEYS.worktreeMergeStrategy,
+                next,
+                mergeStrategy(),
+                setMergeStrategy
+              )
+            }
+          />
+        </div>
+      </section>
+      <section class={styles.section}>
         <h2 class={styles.sectionTitle}>Network</h2>
         <p class={styles.sectionHint}>
           `Sandboxed` gives the container no interface. A single command can still be approved for
@@ -437,6 +491,7 @@ function NumberRow(props: {
   hint: string
   ariaLabel: string
   unit: string
+  placeholder?: string
   value: string
   onInput: (value: string) => void
   onBlur: () => void
@@ -452,6 +507,7 @@ function NumberRow(props: {
           class={`${styles.input} ${styles.number}`}
           inputMode="numeric"
           aria-label={props.ariaLabel}
+          placeholder={props.placeholder}
           value={props.value}
           onInput={(event) => props.onInput(event.currentTarget.value)}
           onBlur={() => props.onBlur()}

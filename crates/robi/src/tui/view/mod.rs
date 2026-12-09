@@ -13,6 +13,7 @@ pub mod header;
 pub mod help;
 pub mod landing;
 pub mod manage;
+pub mod merge;
 pub mod missing;
 pub mod models;
 pub mod notice;
@@ -24,6 +25,7 @@ pub mod strip;
 pub mod transcript;
 pub mod workspaces;
 pub mod worktree;
+pub mod worktrees;
 
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Stylize;
@@ -123,6 +125,19 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     // The dedicated views own the frame while they are up: each is a place the
     // reader went on purpose, and the composer underneath is not where they are.
+    // The two worktree views are asked of the stack, because a confirmation
+    // opened from the list sits above it and is drawn over it.
+    if app.merge_view().is_some() || app.worktrees_open() {
+        if app.merge_view().is_some() {
+            merge::draw(frame, area, app);
+        } else {
+            worktrees::draw(frame, area, app);
+        }
+        if app.confirm().is_some() {
+            confirm::draw(frame, inner(area, false), app);
+        }
+        return;
+    }
     match app.mode() {
         crate::tui::state::Mode::Detail => {
             detail::draw(frame, area, app);

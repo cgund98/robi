@@ -1,10 +1,12 @@
 //! The worktree card: drawn in the composer's place while the open session's
 //! worktree waits on the reader.
 //!
-//! Two cards. The approval card lists what the setup would run, host commands
+//! Three cards. The approval card lists what the setup would run, host commands
 //! first and in the warning colour, because they run as the user outside every
 //! sandbox. The failure card shows the message the build stored (the command,
-//! how it ended, the end of its output) and where the full log is. Each ends
+//! how it ended, the end of its output) and where the full log is. The merge
+//! card shows a merge that stopped in the tree: the conflicted files, a failed
+//! check, or a refusal from the main checkout. Each ends
 //! with its keys; `state::worktree` builds the lines and `App::worktree_key`
 //! takes the keys.
 
@@ -44,7 +46,7 @@ fn render(card: Card, line: &CardLine) -> Line<'static> {
     match line {
         CardLine::Title(text) => {
             let ink = match card {
-                Card::Approval => theme::WARN,
+                Card::Approval | Card::Merge => theme::WARN,
                 Card::Failed => theme::DANGER,
             };
             Line::from(Span::styled(

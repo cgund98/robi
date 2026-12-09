@@ -59,14 +59,15 @@ export type ModelConfigBody = {
 export async function createSession(
   workspaceId: string,
   title?: string | null,
-  options?: { mode?: AgentMode; modelConfig?: ModelConfigBody }
+  options?: { mode?: AgentMode; modelConfig?: ModelConfigBody; worktree?: boolean }
 ): Promise<ChatSession> {
   const result = await api.POST('/api/v1/chat_sessions', {
     body: {
       workspace_id: workspaceId,
       ...(title === undefined ? {} : { title }),
       ...(options?.mode === undefined ? {} : { mode: options.mode }),
-      ...(options?.modelConfig === undefined ? {} : { model_config: options.modelConfig })
+      ...(options?.modelConfig === undefined ? {} : { model_config: options.modelConfig }),
+      ...(options?.worktree === undefined ? {} : { worktree: options.worktree })
     }
   })
   if (result.data) {

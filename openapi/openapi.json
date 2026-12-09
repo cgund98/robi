@@ -525,6 +525,349 @@
         }
       }
     },
+    "/api/v1/chat_sessions/{id}/worktree/commit": {
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "commit_worktree",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitWorktree"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Every change in the tree was committed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorktreeDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A turn is running, or git is mid-merge"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/worktree/merge": {
+      "get": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "preview_merge",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "description": "The branch to merge into. Default: the branch the main checkout has\nchecked out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "For a new branch: `host` (default) or `base`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What merging into the target would do",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergePreviewBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The session has no ready worktree"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "start_merge",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartMerge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "How far the merge got",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeStatusBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown strategy or start point"
+          },
+          "409": {
+            "description": "The merge cannot start: a refused target, uncommitted work, a running turn"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/worktree/merge/abort": {
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "abort_merge",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tree is back as it was; nothing landed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeStatusBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A turn is running"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/worktree/merge/ask": {
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "ask_agent",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskAgent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The instruction was sent to the session as a user message"
+          },
+          "400": {
+            "description": "Unknown request"
+          },
+          "409": {
+            "description": "Nothing to resolve or fix, or a turn is running"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/worktree/merge/continue": {
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "continue_merge",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinueMerge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "How far the merge got",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeStatusBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No merge is running, or a turn is"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/worktree/merge/side": {
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "take_side",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeSide"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The file now holds one side whole",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeStatusBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown side, or the file is not in conflict"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/worktree/remove": {
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "remove_worktree",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tree is off disk; the chat and branch are kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemovedWorktree"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A turn, a setup, or a merge is running"
+          }
+        }
+      }
+    },
     "/api/v1/events/stream": {
       "get": {
         "tags": [
@@ -1156,6 +1499,79 @@
           }
         }
       }
+    },
+    "/api/v1/workspaces/{id}/worktrees": {
+      "get": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "list_worktrees",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every session worktree in the workspace and the leftover directories",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorktreeListBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Workspace not found"
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{id}/worktrees/orphans/{name}": {
+      "delete": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "remove_orphan",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The directory's name under .robi/worktrees",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The directory and git's record of it are gone"
+          },
+          "400": {
+            "description": "Not a single directory name"
+          },
+          "404": {
+            "description": "No leftover directory of that name"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1181,6 +1597,18 @@
           "status": {
             "type": "string",
             "description": "`accepted` when a turn starts or is queued, `held` when the instruction\nwaits for the session's worktree to be made, approved, or retried."
+          }
+        }
+      },
+      "AskAgent": {
+        "type": "object",
+        "required": [
+          "ask"
+        ],
+        "properties": {
+          "ask": {
+            "type": "string",
+            "description": "`resolve` (conflict markers) or `fix` (a failed merge check)."
           }
         }
       },
@@ -1587,6 +2015,18 @@
           }
         }
       },
+      "CommitWorktree": {
+        "type": "object",
+        "description": "A commit message for every change in the tree.",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        }
+      },
       "CompactingAgent": {
         "type": "object",
         "required": [
@@ -1595,6 +2035,18 @@
         "properties": {
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "ContinueMerge": {
+        "type": "object",
+        "properties": {
+          "land_anyway": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Land even though `[worktrees.merge] check` failed."
           }
         }
       },
@@ -1631,6 +2083,13 @@
           },
           "workspace_id": {
             "type": "string"
+          },
+          "worktree": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`false` makes the session work in the workspace root even when\n`.robi/sandbox.toml` has a `[worktrees]` table: no tree is made and none\ncounts against the cap. `true` or omitted follows the table."
           }
         }
       },
@@ -1777,6 +2236,217 @@
           }
         }
       },
+      "MergeBranchBody": {
+        "type": "object",
+        "description": "One local branch for the target picker.",
+        "required": [
+          "name",
+          "is_host"
+        ],
+        "properties": {
+          "checked_out_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it is checked out, if anywhere."
+          },
+          "is_host": {
+            "type": "boolean",
+            "description": "The main checkout has it checked out."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "MergePreviewBody": {
+        "type": "object",
+        "description": "What merging into a target would do.",
+        "required": [
+          "session_branch",
+          "target",
+          "target_status",
+          "base_label",
+          "branches",
+          "conflicts",
+          "files",
+          "commits",
+          "tree_dirty",
+          "host_dirty",
+          "strategy",
+          "message",
+          "has_check",
+          "merge"
+        ],
+        "properties": {
+          "base_label": {
+            "type": "string",
+            "description": "The session's own start, for the **Start from** choice."
+          },
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MergeBranchBody"
+            }
+          },
+          "checked_out_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "files": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "from_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a new target: where it starts."
+          },
+          "has_check": {
+            "type": "boolean",
+            "description": "The workspace has a `[worktrees.merge] check`."
+          },
+          "host_branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host_dirty": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "merge": {
+            "$ref": "#/components/schemas/MergeStatusBody",
+            "description": "The merge already running in the session, if any."
+          },
+          "message": {
+            "type": "string"
+          },
+          "session_branch": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string",
+            "description": "`merge`, `squash`, or `rebase`: the stored merge's, else the setting."
+          },
+          "target": {
+            "type": "string",
+            "description": "The resolved target. Empty when the main checkout is detached and none\nwas named."
+          },
+          "target_refusal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the target is refused."
+          },
+          "target_status": {
+            "type": "string",
+            "description": "`host`, `existing`, `new`, or `refused`."
+          },
+          "tree_dirty": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unavailable": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why merging cannot run on this machine, such as a git older than 2.38."
+          }
+        }
+      },
+      "MergeStatusBody": {
+        "type": "object",
+        "description": "Where a merge stands.",
+        "required": [
+          "status",
+          "files"
+        ],
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Conflicting paths, or the host's uncommitted paths that block landing."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a check failed or the host refused."
+          },
+          "push_command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `merged`: the command to push the target, when it has no upstream."
+          },
+          "rebase_step": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "For a rebase that stopped: the commit it stopped on and the count.",
+            "minimum": 0
+          },
+          "rebase_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "removed": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "For `merged`: whether the tree was removed."
+          },
+          "status": {
+            "type": "string",
+            "description": "`idle`, `conflicted`, `check_failed`, `host_blocked`, `integrated`, or `merged`."
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `merged`: the target branch and the commit it now points at."
+          }
+        }
+      },
       "ModeOverrideBody": {
         "type": "object",
         "description": "Model and effort for one mode. Absent keys inherit the setting.",
@@ -1888,6 +2558,52 @@
           }
         }
       },
+      "OrphanBody": {
+        "type": "object",
+        "description": "A directory under `.robi/worktrees` that no session's tree accounts for.",
+        "required": [
+          "name",
+          "path",
+          "registered",
+          "missing"
+        ],
+        "properties": {
+          "missing": {
+            "type": "boolean",
+            "description": "Only git's record is left; the directory is gone."
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "registered": {
+            "type": "boolean",
+            "description": "Git still lists it as a worktree."
+          }
+        }
+      },
+      "RemovedWorktree": {
+        "type": "object",
+        "description": "What a removal saved.",
+        "required": [
+          "uncommitted"
+        ],
+        "properties": {
+          "snapshot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit under `refs/robi/snapshots/<session id>` holding the\nuncommitted work. Null when there was none."
+          },
+          "uncommitted": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "SetSetting": {
         "type": "object",
         "required": [
@@ -1958,6 +2674,47 @@
           }
         }
       },
+      "StartMerge": {
+        "type": "object",
+        "description": "The merge dialog's choices.",
+        "properties": {
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a new target: `host` (default) or `base`."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit message. Default: the session title."
+          },
+          "remove": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Remove the tree once the merge lands. Default `true`."
+          },
+          "strategy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`merge`, `squash`, or `rebase`. Default: `worktree_merge_strategy`,\nwhich is `rebase` unless changed."
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The local branch to land on. Default: the one the main checkout has\nchecked out. A name that does not exist is created at landing."
+          }
+        }
+      },
       "StoppedAgent": {
         "type": "object",
         "required": [
@@ -1984,6 +2741,23 @@
           },
           "instruction": {
             "type": "string"
+          }
+        }
+      },
+      "TakeSide": {
+        "type": "object",
+        "required": [
+          "path",
+          "side"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The conflicting path, relative to the tree."
+          },
+          "side": {
+            "type": "string",
+            "description": "`session` or `target`."
           }
         }
       },
@@ -2186,12 +2960,19 @@
             "type": "string",
             "description": "The branch, for example `robi/0193ab12`."
           },
+          "merge_target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch a merge that is running lands on. Null when none runs."
+          },
           "message": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The failure for `setup_failed`, the reason for `root`, or a skipped-step\nnote for `ready`. Null otherwise."
+            "description": "The failure for `setup_failed`, the reason for `root`, a note for\n`ready` (a skipped step, a tree made again, a merge that kept the tree),\nhow `removed` happened, or `merged into <branch> at <sha>`. Null\notherwise."
           },
           "path": {
             "type": "string",
@@ -2213,7 +2994,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`, or `root`."
+            "description": "`preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`,\n`merged`, or `root`."
           }
         }
       },
@@ -2351,11 +3132,140 @@
           },
           "state": {
             "type": "string",
-            "description": "`preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`, or `root`."
+            "description": "`preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`,\n`merged`, or `root`."
           },
           "uncommitted": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "WorktreeEntryBody": {
+        "type": "object",
+        "description": "One session's worktree in the list.",
+        "required": [
+          "session_id",
+          "worktree",
+          "last_used_at",
+          "last_active_at",
+          "on_disk"
+        ],
+        "properties": {
+          "behind": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Commits the host branch has that this branch does not. Null when unknown.",
+            "minimum": 0
+          },
+          "commits": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Commits on the branch beyond its base. Null when unknown.",
+            "minimum": 0
+          },
+          "in_progress": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`merge`, `rebase`, or `cherry_pick` when git is mid-operation in the tree."
+          },
+          "last_active_at": {
+            "type": "string",
+            "description": "The latest of `last_used_at` and the tree's own commits and staging. RFC 3339."
+          },
+          "last_used_at": {
+            "type": "string",
+            "description": "RFC 3339."
+          },
+          "on_disk": {
+            "type": "boolean",
+            "description": "The directory exists and is a git worktree."
+          },
+          "prune_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the idle job removes the tree, RFC 3339. Null when it never will."
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "uncommitted": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Uncommitted paths. Null when unknown or off disk.",
+            "minimum": 0
+          },
+          "worktree": {
+            "$ref": "#/components/schemas/WorktreeBody"
+          }
+        }
+      },
+      "WorktreeListBody": {
+        "type": "object",
+        "description": "Every worktree in a workspace.",
+        "required": [
+          "enabled",
+          "max",
+          "used",
+          "idle_days",
+          "worktrees",
+          "orphans"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "The workspace has a `[worktrees]` table, or has trees or leftovers."
+          },
+          "host_branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch the main checkout has checked out. Null when detached."
+          },
+          "idle_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`worktree_idle_days`. `0` means idle trees are kept.",
+            "minimum": 0
+          },
+          "max": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`worktree_max_per_workspace`.",
+            "minimum": 0
+          },
+          "orphans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrphanBody"
+            }
+          },
+          "used": {
+            "type": "integer",
+            "description": "Trees that count against `max`.",
+            "minimum": 0
+          },
+          "worktrees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorktreeEntryBody"
+            }
           }
         }
       }

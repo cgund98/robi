@@ -28,6 +28,10 @@ use robi_core::message::{FileAttachment, Message};
 use crate::adapters::model_source::ModeDefaults;
 use crate::agent::mcp::McpServerStatus;
 use crate::agent::providers::ModelInfo;
+use crate::agent::worktree::merge::{
+    Ask, MergeOptions, MergePreview, MergeStatus, Side, StartPoint,
+};
+use crate::agent::worktree::WorktreeList;
 use crate::domain::chat_message::runtime::SubmitOutcome;
 use crate::domain::chat_session::model::{AgentMode, ChatSession, ModelConfig};
 use crate::domain::workspace::model::Workspace;
@@ -197,6 +201,49 @@ pub enum Action {
         session: SessionId,
         action: &'static str,
     },
+    /// Every worktree in this workspace, and the leftover directories.
+    LoadWorktrees {
+        workspace: WorkspaceId,
+        generation: u64,
+    },
+    /// Take a session's tree off disk, keeping the chat and the branch.
+    RemoveWorktree { session: SessionId },
+    /// Remove a directory under `.robi/worktrees` that no session accounts for.
+    RemoveOrphan {
+        workspace: WorkspaceId,
+        name: String,
+    },
+    /// What merging into `target` would do. `None` means the host's branch.
+    LoadMergePreview {
+        session: SessionId,
+        target: Option<String>,
+        from: StartPoint,
+        generation: u64,
+    },
+    /// Commit everything uncommitted in the session's tree.
+    CommitTree { session: SessionId, message: String },
+    /// Start landing the session's branch on its target.
+    MergeStart {
+        session: SessionId,
+        options: MergeOptions,
+    },
+    /// Where a running merge stands, read from git.
+    LoadMergeStatus { session: SessionId },
+    /// Finish a merge that stopped. `land_anyway` skips a failed check.
+    MergeContinue {
+        session: SessionId,
+        land_anyway: bool,
+    },
+    /// Abort a running merge and leave the tree as it was before it.
+    MergeAbort { session: SessionId },
+    /// Keep one side of a conflict for one file.
+    MergeSide {
+        session: SessionId,
+        path: String,
+        side: Side,
+    },
+    /// Send the stored merge instruction to the session as a user message.
+    MergeAsk { session: SessionId, ask: Ask },
 }
 
 /// What an effect produced.
@@ -399,6 +446,58 @@ pub enum ActionOutcome {
         session: SessionId,
         message: String,
     },
+    /// A worktree call with no session to put the failure under: the list, or
+    /// a leftover directory.
+    WorktreeRefused {
+        message: String,
+    },
+    /// The workspace's worktrees, for `/worktrees`.
+    Worktrees {
+        workspace: WorkspaceId,
+        generation: u64,
+        list: Box<WorktreeList>,
+    },
+    /// The tree is off disk. `uncommitted` paths were saved for the next send.
+    WorktreeRemoved {
+        session: SessionId,
+        uncommitted: usize,
+    },
+    /// The leftover directory is gone.
+    OrphanRemoved {
+        name: String,
+    },
+    /// The merge view's preview, for the generation it was asked at.
+    MergePreview {
+        session: SessionId,
+        generation: u64,
+        preview: Box<MergePreview>,
+    },
+    /// The preview could not be read.
+    MergePreviewFailed {
+        session: SessionId,
+        generation: u64,
+        message: String,
+    },
+    /// Where a merge stands after a start, a step, or a read.
+    MergeStatus {
+        session: SessionId,
+        status: MergeStatus,
+    },
+    /// Where a merge stands, read from git for the card. A read, not a step:
+    /// it changes nothing, so it is not followed by a session reload.
+    MergeRead {
+        session: SessionId,
+        status: MergeStatus,
+    },
+    /// The tree's changes were committed.
+    TreeCommitted {
+        session: SessionId,
+    },
+    /// The merge instruction was handed to the session.
+    MergeAsked {
+        session: SessionId,
+        outcome: SubmitOutcome,
+    },
     Failed {
         generation: Option<u64>,
         message: String,
@@ -443,6 +542,17 @@ impl Action {
             Action::OpenFile { .. } => "open file",
             Action::LoadWorktree { .. } => "worktree",
             Action::DecideWorktree { .. } => "worktree decision",
+            Action::LoadWorktrees { .. } => "worktrees",
+            Action::RemoveWorktree { .. } => "remove worktree",
+            Action::RemoveOrphan { .. } => "remove leftover worktree",
+            Action::LoadMergePreview { .. } => "merge preview",
+            Action::CommitTree { .. } => "commit worktree",
+            Action::MergeStart { .. } => "merge",
+            Action::LoadMergeStatus { .. } => "merge status",
+            Action::MergeContinue { .. } => "merge continue",
+            Action::MergeAbort { .. } => "merge abort",
+            Action::MergeSide { .. } => "merge side",
+            Action::MergeAsk { .. } => "merge ask",
         }
     }
 
@@ -554,6 +664,31 @@ impl ActionOutcome {
             }
             ActionOutcome::WorktreeDecided { .. } => "decided".to_owned(),
             ActionOutcome::WorktreeFailed { message, .. } => message.clone(),
+            ActionOutcome::WorktreeRefused { message } => message.clone(),
+            ActionOutcome::Worktrees { list, .. } => {
+                format!(
+                    "{} worktree(s), {} leftover",
+                    list.entries.len(),
+                    list.orphans.len()
+                )
+            }
+            ActionOutcome::WorktreeRemoved { uncommitted, .. } => {
+                format!("removed, {uncommitted} uncommitted saved")
+            }
+            ActionOutcome::OrphanRemoved { name } => format!("removed {name}"),
+            ActionOutcome::MergePreview { preview, .. } => {
+                format!(
+                    "{} \u{b7} {}",
+                    preview.target,
+                    preview.target_status.as_str()
+                )
+            }
+            ActionOutcome::MergePreviewFailed { message, .. } => message.clone(),
+            ActionOutcome::MergeStatus { status, .. } | ActionOutcome::MergeRead { status, .. } => {
+                status.as_str().to_owned()
+            }
+            ActionOutcome::TreeCommitted { .. } => "committed".to_owned(),
+            ActionOutcome::MergeAsked { outcome, .. } => format!("{outcome:?}"),
             ActionOutcome::Failed { message, .. } => message.clone(),
         }
     }
@@ -572,6 +707,9 @@ impl ActionOutcome {
                 | ActionOutcome::SettingFailed { .. }
                 | ActionOutcome::AttachFailed { .. }
                 | ActionOutcome::OpenFailed { .. }
+                | ActionOutcome::WorktreeFailed { .. }
+                | ActionOutcome::WorktreeRefused { .. }
+                | ActionOutcome::MergePreviewFailed { .. }
         )
     }
 

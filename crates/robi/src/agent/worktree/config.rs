@@ -56,6 +56,17 @@ pub struct WorktreesTable {
     pub pass_env: Vec<String>,
     pub host: Option<HostTable>,
     pub sandbox: Option<SandboxTable>,
+    pub merge: Option<MergeTable>,
+}
+
+/// `[worktrees.merge]`: checks run in the session's sandbox before a merge
+/// lands.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MergeTable {
+    pub check: Option<Command>,
+    pub network: Option<SandboxNetwork>,
+    pub timeout_seconds: Option<u64>,
 }
 
 /// `[worktrees.host]`: runs on the user's machine, outside the sandbox.
@@ -172,6 +183,8 @@ pub struct Resolved {
     pub pass_env: Vec<String>,
     pub host: Option<Host>,
     pub sandbox: Option<Sandbox>,
+    /// `[worktrees.merge] check`, run in the sandbox before a merge lands.
+    pub merge: Option<Sandbox>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,7 +207,10 @@ impl Resolved {
     /// `include` copies files; both setups run commands. An empty table needs
     /// nothing and makes a bare worktree.
     pub fn needs_approval(&self) -> bool {
-        !self.include.is_empty() || self.host.is_some() || self.sandbox.is_some()
+        !self.include.is_empty()
+            || self.host.is_some()
+            || self.sandbox.is_some()
+            || self.merge.is_some()
     }
 
     /// The digest the approval records.
@@ -246,6 +262,16 @@ impl Resolved {
                 field(
                     "sandbox.script",
                     &self.read_script("sandbox", script)?.unwrap_or_default(),
+                );
+            }
+        }
+        if let Some(merge) = &self.merge {
+            field("merge.check", &merge.setup.commands().join("\n"));
+            field("merge.network", merge.network.as_str());
+            if let Some(script) = merge.setup.script() {
+                field(
+                    "merge.script",
+                    &self.read_script("merge", script)?.unwrap_or_default(),
                 );
             }
         }
@@ -377,6 +403,24 @@ fn resolve(workspace: &Path, table: WorktreesTable) -> Result<Resolved, Worktree
         None => None,
     };
 
+    let merge = match table.merge {
+        Some(merge) => match merge.check {
+            Some(check) if !check.is_empty() => Some(Sandbox {
+                setup: check,
+                network: merge.network.unwrap_or(SandboxNetwork::Unrestricted),
+                timeout: Duration::from_secs(timeout(
+                    "merge",
+                    merge.timeout_seconds,
+                    SANDBOX_TIMEOUT_SECONDS,
+                    SANDBOX_TIMEOUT_FLOOR,
+                )?),
+            }),
+            Some(_) => return Err(WorktreeConfigError::EmptyCommand { section: "merge" }),
+            None => None,
+        },
+        None => None,
+    };
+
     Ok(Resolved {
         workspace: root,
         include: table.include,
@@ -385,6 +429,7 @@ fn resolve(workspace: &Path, table: WorktreesTable) -> Result<Resolved, Worktree
         pass_env: table.pass_env,
         host,
         sandbox,
+        merge,
     })
 }
 

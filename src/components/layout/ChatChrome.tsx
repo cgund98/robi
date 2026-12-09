@@ -19,7 +19,12 @@ import { ChatPanel } from '../../features/chat/ChatPanel'
 import { Composer } from '../../features/chat/Composer'
 import { DeleteSessionDialog } from '../../features/chat/DeleteSessionDialog'
 import { EmptyGreeting } from '../../features/chat/EmptyGreeting'
+import { ManageWorktreesButton } from '../../features/chat/ManageWorktreesButton'
 import { RenameSessionDialog } from '../../features/chat/RenameSessionDialog'
+import { MergeDialog } from '../../features/worktrees/MergeDialog'
+import { useWorktreeSync } from '../../features/worktrees/useWorktreeSync'
+import { WorktreesDialog } from '../../features/worktrees/WorktreesDialog'
+import { worktrees } from '../../state/worktreeStore'
 import { ErrorNotices } from './ErrorNotices'
 import { TopBar } from './TopBar'
 
@@ -53,6 +58,7 @@ export function ChatChrome() {
   })
 
   useAgentEvents()
+  useWorktreeSync()
 
   onMount(() => {
     void workspaces.loadWorkspaces()
@@ -256,6 +262,9 @@ export function ChatChrome() {
     defaultModelId: defaultModelId(),
     defaultEffort: defaultEffort(),
     onModeChange: (next: AgentMode) => void chat.setModeChoice(next),
+    worktreeToggle: worktrees.list?.enabled
+      ? { on: chat.draftWorktree, onToggle: (on: boolean) => chat.setDraftWorktree(on) }
+      : undefined,
     onModelChange: (model: string | null) => void chat.setModelChoice(model),
     onEffortChange: (next: string | null) => void chat.setEffortChoice(next),
     draftKey: composerDraftKey(),
@@ -309,7 +318,17 @@ export function ChatChrome() {
         >
           <div class={styles.welcome}>
             <EmptyGreeting />
-            <Composer placement="welcome" {...chatProps()} />
+            <div class={styles.welcomeColumn}>
+              <Composer placement="welcome" {...chatProps()} />
+              <Show when={chat.draftSelected && chat.draftError}>
+                {(message) => (
+                  <div class={styles.welcomeError} role="alert">
+                    {message()}
+                    <ManageWorktreesButton error={message()} />
+                  </div>
+                )}
+              </Show>
+            </div>
           </div>
         </Show>
         <Show
@@ -318,6 +337,11 @@ export function ChatChrome() {
           <ChatPanel {...chatProps()} />
         </Show>
       </div>
+      <WorktreesDialog
+        onOpenSession={openSession}
+        onRemoved={(id) => void chat.refreshSession(id)}
+      />
+      <MergeDialog onChanged={(id) => void chat.refreshSession(id)} />
       <Show when={renameTarget()}>
         {(target) => (
           <RenameSessionDialog
@@ -347,6 +371,8 @@ export function ChatChrome() {
           <DeleteSessionDialog
             open
             title={sessionDisplayTitle(target())}
+            sessionId={target().id}
+            worktree={target().worktree}
             running={runningIds().includes(target().id)}
             busy={chat.busy}
             error={deleteError()}

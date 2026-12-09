@@ -12,6 +12,7 @@ import styles from './Transcript.module.css'
 import { AssistantMarkdown } from './AssistantMarkdown'
 import { AttachmentChip } from './AttachmentChip'
 import { CopyMarkdownButton } from './CopyMarkdownButton'
+import { ManageWorktreesButton } from './ManageWorktreesButton'
 import { ToolCallCard } from './ToolCallCard'
 
 const FOLLOW_THRESHOLD = 48
@@ -225,6 +226,7 @@ export function Transcript(props: {
           {(message) => (
             <li class={styles.turnError} role="alert">
               {message()}
+              <ManageWorktreesButton error={message()} />
             </li>
           )}
         </Show>

@@ -121,7 +121,7 @@ impl From<ServiceError> for BuildError {
 
 /// The message a row still in `preparing` gets when robi starts again.
 pub const INTERRUPTED: &str =
-    "robi stopped during worktree setup, and the message you sent was not kept. Retry, then send it again";
+    "robi stopped during worktree setup. Retry to make the worktree and run your message";
 
 /// The worktree harness, shared by the runtime, the routes, and the delete.
 pub struct Worktrees {
@@ -129,6 +129,8 @@ pub struct Worktrees {
     pub settings: Option<Arc<dyn SettingsStore>>,
     /// The user's home, for the setup environment and the toolchain reads.
     pub home: PathBuf,
+    /// Recreation notes waiting for the turn they belong to.
+    pub notes: std::sync::Mutex<std::collections::HashMap<SessionId, String>>,
 }
 
 impl Worktrees {
@@ -140,10 +142,26 @@ impl Worktrees {
     pub async fn begin(&self, session: SessionId) -> Result<Gate, ServiceError> {
         let chat = self.sessions.get_chat_session(session).await?;
         match chat.worktree.as_ref().map(|worktree| worktree.state) {
-            Some(WorktreeState::Ready) | Some(WorktreeState::Root) => Ok(Gate::Ready),
-            Some(WorktreeState::Removed) => Err(ServiceError::Conflict(
-                "this session's worktree was removed. Start a new session".into(),
-            )),
+            Some(WorktreeState::Root) => Ok(Gate::Ready),
+            // One `stat` per send: a tree deleted from disk is made again
+            // rather than leaving every shell call in a missing directory.
+            Some(WorktreeState::Ready) => {
+                let worktree = chat.worktree.as_ref().expect("matched a worktree");
+                if worktree.path.is_empty() || Path::new(&worktree.path).is_dir() {
+                    return Ok(Gate::Ready);
+                }
+                tracing::info!(%session, path = %worktree.path, "worktree directory missing; recreating it");
+                self.sessions
+                    .set_worktree_state(
+                        session,
+                        WorktreeState::Preparing,
+                        Some(SetupPhase::Create),
+                        Some(RECREATING.to_owned()),
+                    )
+                    .await?;
+                Ok(Gate::Build)
+            }
+            Some(WorktreeState::Removed) | Some(WorktreeState::Merged) => self.unpark(chat).await,
             Some(WorktreeState::AwaitingSetup) | Some(WorktreeState::SetupFailed) => {
                 Ok(Gate::Waiting)
             }
@@ -334,6 +352,7 @@ impl Worktrees {
         }
         let _ = std::fs::remove_file(paths::marker_path(&path));
         let _ = std::fs::remove_file(paths::log_path(&path));
+        git::delete_ref(workspace_root, &paths::snapshot_ref(session)).await;
         if removal.commits > 0 {
             removal.kept_branch = true;
         } else if !worktree.branch.is_empty() {
@@ -452,6 +471,86 @@ impl Worktrees {
             .filter(|worktree| worktree.state.holds_a_worktree())
     }
 
+    /// Make a removed or merged session's tree again on its next send.
+    ///
+    /// It takes a slot back, so the cap applies as for a new tree. A merged
+    /// session starts a fresh branch from the branch its work landed on; a
+    /// removed one gets its own branch back, and its snapshot, in the build.
+    async fn unpark(&self, chat: ChatSession) -> Result<Gate, ServiceError> {
+        let session = chat.id;
+        let mut worktree = chat
+            .worktree
+            .clone()
+            .expect("a parked session has a worktree");
+        let workspace = self.workspace(chat.workspace_id).await?;
+        let root = canonical(&workspace.root);
+        let Some(table) = self.load(&root).await? else {
+            // Worktrees were turned off since. Work in the root, as a session
+            // made now would.
+            return Ok(Gate::Ready);
+        };
+        self.check_cap(chat.workspace_id, session).await?;
+        if worktree.state == WorktreeState::Merged {
+            // `merged into <target> at <sha>` names where to start from.
+            let target =
+                merged_target(worktree.message.as_deref()).filter(|target| !target.is_empty());
+            worktree.base = String::new();
+            worktree.base_ref = target.unwrap_or_else(|| table.base.clone());
+        }
+        if worktree.path.is_empty() {
+            worktree.path = paths::worktree_path(&root, session).display().to_string();
+        }
+        worktree.state = WorktreeState::Preparing;
+        worktree.setup_phase = Some(SetupPhase::Create);
+        worktree.phase_started_at = None;
+        worktree.merge = None;
+        worktree.message = Some(RECREATING.to_owned());
+        self.sessions.set_worktree(session, worktree).await?;
+        Ok(Gate::Build)
+    }
+
+    /// The sentence for the model and the transcript after a build that made a
+    /// tree again. Taken once, by the runtime, when the held turn starts.
+    pub fn take_note(&self, session: SessionId) -> Option<String> {
+        self.notes
+            .lock()
+            .ok()
+            .and_then(|mut notes| notes.remove(&session))
+    }
+
+    /// Take the note for the held turn and clear it from the row.
+    ///
+    /// The row keeps the note only until that turn starts: from then on the
+    /// transcript carries it, prefixed to the user's message, and a line above
+    /// the composer that never goes would keep warning about a tree that has
+    /// been fine for many turns. A row whose message changed since is left
+    /// alone.
+    pub async fn hand_over_note(&self, session: SessionId) -> Option<String> {
+        let note = self.take_note(session)?;
+        if let Ok(chat) = self.sessions.get_chat_session(session).await {
+            let stored = chat.worktree.as_ref().filter(|worktree| {
+                worktree.state == WorktreeState::Ready
+                    && worktree.message.as_deref() == Some(note.as_str())
+            });
+            if stored.is_some() {
+                if let Err(err) = self
+                    .sessions
+                    .set_worktree_state(session, WorktreeState::Ready, None, None)
+                    .await
+                {
+                    tracing::warn!(%session, %err, "the recreated note stayed on the worktree row");
+                }
+            }
+        }
+        Some(note)
+    }
+
+    fn put_note(&self, session: SessionId, note: String) {
+        if let Ok(mut notes) = self.notes.lock() {
+            notes.insert(session, note);
+        }
+    }
+
     /// Record the tree a first send is about to make, or why it cannot have one.
     async fn start(&self, chat: ChatSession) -> Result<Gate, ServiceError> {
         let session = chat.id;
@@ -494,6 +593,7 @@ impl Worktrees {
             setup_phase: Some(SetupPhase::Create),
             message: None,
             phase_started_at: None,
+            merge: None,
         };
         self.sessions.set_worktree(session, worktree).await?;
         Ok(Gate::Build)
@@ -525,6 +625,7 @@ impl Worktrees {
             tracing::warn!(%session, %err, "the worktree directory was not added to .git/info/exclude");
         }
 
+        let mut recreated: Option<String> = None;
         if !path.exists() {
             if let Some(parent) = path.parent() {
                 let parent = parent.to_path_buf();
@@ -537,21 +638,81 @@ impl Worktrees {
                         )
                     })?;
             }
+            // A tree made before has a recorded base. Making it again says what
+            // it came back from, because earlier turns may name files it lost.
+            let made_before = !worktree.base.is_empty();
             let log = Log::for_worktree(&path);
             log.section("create").await;
             self.progress(session, SetupPhase::Create, "git worktree add", 1, 1);
-            let base = git::base_commit(&root, &table.base).await.map_err(|err| {
-                BuildError::Failed(
-                    SetupPhase::Create,
-                    format!("base = \"{}\" in .robi/sandbox.toml: {err}", table.base),
-                )
-            })?;
             // A stale registration from a tree deleted by hand would refuse the
             // path, and a branch from an earlier attempt would refuse `-b`.
             let _ = git::prune(&root).await;
+            // A container made for an earlier tree at this path mounts a
+            // directory that is gone, and every command in it fails to start.
+            // The next command makes a fresh one on the new tree.
+            self.drop_container(session).await;
+            if let Some(holder) = checked_out_elsewhere(&root, &worktree.branch, &path).await {
+                return Err(BuildError::Failed(
+                    SetupPhase::Create,
+                    format!(
+                        "branch {} is checked out at {}. Switch that checkout to another branch, then retry",
+                        worktree.branch,
+                        holder.display()
+                    ),
+                ));
+            }
+            let base_ref = if worktree.base_ref.is_empty() {
+                table.base.clone()
+            } else {
+                worktree.base_ref.clone()
+            };
+            let source;
+            let base;
             let added = if git::branch_exists(&root, &worktree.branch).await {
+                source = Source::Branch;
+                base = if made_before {
+                    worktree.base.clone()
+                } else {
+                    git::base_commit(&root, &base_ref).await.unwrap_or_default()
+                };
                 git::add_existing(&root, &path, &worktree.branch).await
             } else {
+                let recorded = if made_before {
+                    git::rev_parse(&root, &worktree.base).await
+                } else {
+                    None
+                };
+                match recorded {
+                    Some(commit) => {
+                        source = Source::BaseCommit;
+                        base = commit;
+                    }
+                    None => {
+                        source = Source::BaseRef;
+                        base = match git::base_commit(&root, &base_ref).await {
+                            Ok(commit) => commit,
+                            // A merged session's target may be gone: fall back
+                            // to the table's own base.
+                            Err(_) if base_ref != table.base => {
+                                git::base_commit(&root, &table.base).await.map_err(|err| {
+                                    BuildError::Failed(
+                                        SetupPhase::Create,
+                                        format!(
+                                            "base = \"{}\" in .robi/sandbox.toml: {err}",
+                                            table.base
+                                        ),
+                                    )
+                                })?
+                            }
+                            Err(err) => {
+                                return Err(BuildError::Failed(
+                                    SetupPhase::Create,
+                                    format!("base = \"{}\" in .robi/sandbox.toml: {err}", base_ref),
+                                ))
+                            }
+                        };
+                    }
+                }
                 git::add(&root, &path, &worktree.branch, &base).await
             };
             added.map_err(|err| {
@@ -561,12 +722,47 @@ impl Worktrees {
                 "worktree at {} on {} from {} ({base})",
                 path.display(),
                 worktree.branch,
-                table.base
+                base_ref
             ))
             .await;
             setup::write_marker(&path, &setup::Marker::default()).ok();
-            worktree.base = base;
-            worktree.base_ref = table.base.clone();
+
+            // Uncommitted work saved when the tree was removed comes back as
+            // uncommitted work.
+            let snapshot_ref = paths::snapshot_ref(session);
+            let mut restored = None;
+            if let Some(commit) = git::rev_parse(&root, &snapshot_ref).await {
+                match git::restore_snapshot(&path, &commit).await {
+                    Ok(conflicts) => {
+                        log.line(&format!("restored the snapshot {commit}")).await;
+                        restored = Some(conflicts);
+                        git::delete_ref(&root, &snapshot_ref).await;
+                    }
+                    Err(err) => {
+                        tracing::warn!(%session, %err, "snapshot was not restored");
+                        log.line(&format!("!! the snapshot {commit} was not restored: {err}"))
+                            .await;
+                    }
+                }
+            }
+
+            if made_before {
+                recreated = Some(recreate_note(
+                    source,
+                    &worktree.branch,
+                    &base_ref,
+                    restored.as_deref(),
+                ));
+            } else if worktree.base_ref != table.base && !worktree.base_ref.is_empty() {
+                recreated = Some(format!(
+                    "Started a new worktree on {} from {}, which includes this session's merged work.",
+                    worktree.branch, worktree.base_ref
+                ));
+            }
+            if !base.is_empty() {
+                worktree.base = base;
+            }
+            worktree.base_ref = base_ref;
             self.sessions
                 .set_worktree(session, worktree.clone())
                 .await?;
@@ -578,6 +774,9 @@ impl Worktrees {
                     path.display()
                 ),
             ));
+        }
+        if let Some(note) = &recreated {
+            self.put_note(session, note.clone());
         }
 
         // A tracked file on the floor is visible here and the harness says so
@@ -599,7 +798,15 @@ impl Worktrees {
                 return Ok(Preparation::Waiting);
             }
         }
-        self.run_setup(session, &worktree, &root, &table).await
+        let prepared = self.run_setup(session, &worktree, &root, &table).await?;
+        if let (Preparation::Ready, Some(note)) = (prepared, recreated) {
+            // The chip and the header show what the tree came back from.
+            let _ = self
+                .sessions
+                .set_worktree_state(session, WorktreeState::Ready, None, Some(note))
+                .await;
+        }
+        Ok(prepared)
     }
 
     /// Copy `include`, then run the host half, then the sandbox half.
@@ -700,9 +907,17 @@ impl Worktrees {
                 )
                 .await?;
             log.section("sandbox setup").await;
-            self.run_sandbox(session, workspace_root, &path, sandbox, env, &log)
-                .await
-                .map_err(|message| BuildError::Failed(SetupPhase::Sandbox, message))?;
+            self.run_sandbox(
+                session,
+                workspace_root,
+                &path,
+                sandbox,
+                env,
+                &log,
+                "[worktrees.sandbox]",
+            )
+            .await
+            .map_err(|message| BuildError::Failed(SetupPhase::Sandbox, message))?;
         }
 
         self.sessions
@@ -717,7 +932,23 @@ impl Worktrees {
     /// shell will use on the worktree. It differs in two ways the table names:
     /// the network follows `[worktrees.sandbox] network`, and the main checkout
     /// is readable, so a step can still read `$ROBI_ROOT_PATH`.
-    async fn run_sandbox(
+    /// Remove the session's sandbox container, if it has one. Called whenever
+    /// the session's tree is made or removed: a container mounts the tree's
+    /// directory when it is created, and does not follow a directory that is
+    /// deleted and made again at the same path.
+    pub(super) async fn drop_container(&self, session: SessionId) {
+        #[cfg(test)]
+        tests::DROPPED_CONTAINERS
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(session);
+        crate::agent::sandbox::container::Registry::global()
+            .release(session)
+            .await;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn run_sandbox(
         &self,
         session: SessionId,
         workspace_root: &Path,
@@ -725,6 +956,7 @@ impl Worktrees {
         sandbox: &config::Sandbox,
         env: Vec<(String, String)>,
         log: &Log,
+        table: &str,
     ) -> Result<(), String> {
         let temp_dir =
             std::env::temp_dir().join(format!("robi-setup-{}", paths::short_id(session)));
@@ -780,6 +1012,7 @@ impl Worktrees {
                 session,
             )
             .with_settings(self.settings.as_deref(), project_files_on)
+            .with_project_dir(workspace_root)
             .with_mechanism(mechanism)
             .with_registry(registry);
             let outcome = crate::agent::sandbox::launch(launch).await;
@@ -791,7 +1024,7 @@ impl Worktrees {
                         command,
                         &outcome,
                         sandbox.timeout,
-                        "[worktrees.sandbox]",
+                        table,
                     ));
                     break;
                 }
@@ -804,7 +1037,7 @@ impl Worktrees {
     }
 
     /// Announce a step. Progress only: nothing is stored.
-    fn progress(
+    pub(super) fn progress(
         &self,
         session: SessionId,
         phase: SetupPhase,
@@ -827,7 +1060,7 @@ impl Worktrees {
     /// Read `[worktrees]`. A bad table is refused with the file's name, as a
     /// conflict, so the composer shows the sentence without a `Bad request`
     /// prefix.
-    async fn load(&self, root: &Path) -> Result<Option<config::Resolved>, ServiceError> {
+    pub(super) async fn load(&self, root: &Path) -> Result<Option<config::Resolved>, ServiceError> {
         let root = root.to_path_buf();
         crate::agent::blocking::call(move || config::load(&root))
             .await
@@ -838,7 +1071,7 @@ impl Worktrees {
             .map_err(|err| ServiceError::Conflict(format!(".robi/sandbox.toml: {err}")))
     }
 
-    async fn teardown(&self, worktree: &Path, workspace_root: &Path) {
+    pub(super) async fn teardown(&self, worktree: &Path, workspace_root: &Path) {
         if self.setting(keys::WORKTREE_HOST_SETUP).await == Some("off".to_owned()) {
             return;
         }
@@ -893,7 +1126,7 @@ impl Worktrees {
         }
     }
 
-    async fn check_cap(
+    pub(super) async fn check_cap(
         &self,
         workspace: WorkspaceId,
         session: SessionId,
@@ -938,15 +1171,13 @@ impl Worktrees {
                             == crate::domain::chat_session::model::TurnDisplay::Pending
                 })
             });
-        let name = oldest
-            .map(|id| id.to_string())
-            .unwrap_or_else(|| "an older session".to_owned());
-        Err(ServiceError::Conflict(format!(
-            "this workspace already has {max} worktrees. Delete the worktree of the least recently used session ({name}) and try again"
+        Err(ServiceError::Conflict(cap_message(
+            max,
+            oldest.and_then(|id| sessions.iter().find(|chat| chat.id == id)),
         )))
     }
 
-    async fn context(
+    pub(super) async fn context(
         &self,
         session: SessionId,
     ) -> Result<(ChatSession, PathBuf, Option<config::Resolved>), ServiceError> {
@@ -957,7 +1188,7 @@ impl Worktrees {
         Ok((chat, root, table))
     }
 
-    async fn workspace(&self, id: WorkspaceId) -> Result<Workspace, ServiceError> {
+    pub(super) async fn workspace(&self, id: WorkspaceId) -> Result<Workspace, ServiceError> {
         self.sessions
             .workspaces
             .get_workspace(id)
@@ -965,7 +1196,7 @@ impl Worktrees {
             .ok_or_else(|| ServiceError::NotFound(id.to_string()))
     }
 
-    async fn digest(&self, table: &config::Resolved) -> Result<String, ServiceError> {
+    pub(super) async fn digest(&self, table: &config::Resolved) -> Result<String, ServiceError> {
         let table = table.clone();
         crate::agent::blocking::call(move || table.digest())
             .await
@@ -976,7 +1207,7 @@ impl Worktrees {
             .map_err(|err| ServiceError::BadRequest(err.to_string()))
     }
 
-    async fn approved(&self, digest: &str) -> bool {
+    pub(super) async fn approved(&self, digest: &str) -> bool {
         match self.setting(keys::WORKTREE_SETUP_GRANTS).await {
             Some(stored) => project_files::granted(&stored, digest),
             None => false,
@@ -1000,7 +1231,7 @@ impl Worktrees {
             .await
     }
 
-    async fn setting(&self, key: &str) -> Option<String> {
+    pub(super) async fn setting(&self, key: &str) -> Option<String> {
         let settings = self.settings.as_ref()?;
         match settings.get(key).await {
             Ok(setting) => setting.map(|setting| setting.value),
@@ -1012,13 +1243,13 @@ impl Worktrees {
     }
 }
 
-fn canonical(root: &str) -> PathBuf {
+pub(super) fn canonical(root: &str) -> PathBuf {
     let root = PathBuf::from(root);
     root.canonicalize().unwrap_or(root)
 }
 
 /// Run blocking filesystem work off the async workers, flattening both errors.
-async fn blocking<T, F>(work: F) -> Result<T, String>
+pub(super) async fn blocking<T, F>(work: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, String> + Send + 'static,
@@ -1039,6 +1270,73 @@ async fn refusal(root: &Path) -> Option<String> {
         )),
         Ok(_) => None,
     }
+}
+
+/// Where a tree made again came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// The session's own branch, which outlived the tree.
+    Branch,
+    /// The branch was gone; the commit the tree first started from.
+    BaseCommit,
+    /// Neither was there; the base ref, as a new tree would.
+    BaseRef,
+}
+
+/// The line the model and the transcript get after a tree is made again.
+fn recreate_note(
+    source: Source,
+    branch: &str,
+    base_ref: &str,
+    restored: Option<&[String]>,
+) -> String {
+    let saved = match restored {
+        Some([]) => " The uncommitted changes saved when it was removed are restored.".to_owned(),
+        Some(conflicts) => format!(
+            " The uncommitted changes saved when it was removed are restored, with conflict markers in {}.",
+            conflicts.join(", ")
+        ),
+        None => String::new(),
+    };
+    match source {
+        Source::Branch => format!(
+            "This session's worktree was not on disk and was made again from branch {branch}.{}",
+            if restored.is_some() {
+                saved
+            } else {
+                " Uncommitted changes from before were lost.".to_owned()
+            }
+        ),
+        Source::BaseCommit => format!(
+            "This session's worktree was not on disk and branch {branch} was gone. It was made again from the commit this session started from; earlier work in this session is not in the tree.{saved}"
+        ),
+        Source::BaseRef => format!(
+            "This session's worktree was not on disk and branch {branch} was gone. A new branch was started from {base_ref}; earlier work in this session is not in the tree.{saved}"
+        ),
+    }
+}
+
+/// The row's message while a tree that existed before is made again. The front
+/// ends title the setup card **Recreating worktree** on it.
+pub const RECREATING: &str = "recreating the worktree";
+
+/// The target a `merged` message names, `merged into <target> at <sha>`.
+pub fn merged_target(message: Option<&str>) -> Option<String> {
+    let rest = message?.strip_prefix("merged into ")?;
+    let (target, _) = rest.split_once(" at ")?;
+    Some(target.to_owned())
+}
+
+/// Where `branch` is checked out, if anywhere but `path`.
+async fn checked_out_elsewhere(root: &Path, branch: &str, path: &Path) -> Option<PathBuf> {
+    git::worktree_list(root)
+        .await
+        .ok()?
+        .into_iter()
+        .find(|entry| {
+            !entry.prunable && entry.branch.as_deref() == Some(branch) && entry.path != path
+        })
+        .map(|entry| entry.path)
 }
 
 /// A title reduced to a branch-safe slug, capped at 40 characters.
@@ -1069,6 +1367,27 @@ pub fn slug(title: &str) -> String {
     }
 }
 
+/// The refusal when a workspace is at `worktree_max_per_workspace`: what to
+/// delete, by the title the reader sees in the list, and the setting to raise.
+fn cap_message(max: u32, oldest: Option<&ChatSession>) -> String {
+    let delete = match oldest {
+        Some(chat) => match chat.title.as_deref().map(str::trim) {
+            Some(title) if !title.is_empty() => {
+                format!("delete a session that has one, such as \"{title}\"")
+            }
+            _ => format!(
+                "delete a session that has one, such as the untitled session {}",
+                paths::short_id(chat.id)
+            ),
+        },
+        None => "delete a session that has one".to_owned(),
+    };
+    format!(
+        "This workspace already has {max} session worktrees ({max} of {max} in use), the most worktree_max_per_workspace allows. To start another, remove or merge one from Worktrees in the sidebar (/worktrees in the terminal), {delete}, or raise worktree_max_per_workspace in ~/.robi/config.toml (up to {}).",
+        keys::WORKTREE_MAX_LIMIT
+    )
+}
+
 /// The setup a session's table would run, for the approval card.
 pub fn setup_summary(table: &config::Resolved) -> (bool, bool, bool) {
     (
@@ -1079,7 +1398,11 @@ pub fn setup_summary(table: &config::Resolved) -> (bool, bool, bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    /// Every session [`Worktrees::drop_container`] was called for, in tests.
+    pub(crate) static DROPPED_CONTAINERS: std::sync::Mutex<Vec<SessionId>> =
+        std::sync::Mutex::new(Vec::new());
+
     use super::*;
 
     #[test]
@@ -1110,6 +1433,7 @@ mod tests {
                 setup_phase: None,
                 message: None,
                 phase_started_at: None,
+                merge: None,
             }),
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
@@ -1120,7 +1444,43 @@ mod tests {
         assert!(Worktrees::has_worktree(&chat).is_some());
     }
 
-    mod build {
+    #[test]
+    fn the_cap_refusal_names_a_session_by_title_and_the_setting() {
+        let mut chat = ChatSession {
+            id: SessionId::new(),
+            workspace_id: WorkspaceId::new(),
+            title: Some("Fix the login form".into()),
+            path_rules: Default::default(),
+            allow_hosts: Vec::new(),
+            mcp_allows: Vec::new(),
+            mode: crate::domain::chat_session::model::AgentMode::Agent,
+            model_config: Default::default(),
+            turn_display: Default::default(),
+            worktree: None,
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            last_used_at: chrono::Utc::now(),
+        };
+        let message = cap_message(8, Some(&chat));
+        assert!(
+            message.contains("already has 8 session worktrees"),
+            "{message}"
+        );
+        assert!(
+            message.contains("such as \"Fix the login form\""),
+            "{message}"
+        );
+        assert!(
+            message.contains("worktree_max_per_workspace in ~/.robi/config.toml (up to 64)"),
+            "{message}"
+        );
+
+        chat.title = None;
+        let untitled = cap_message(8, Some(&chat));
+        assert!(untitled.contains(&format!("untitled session {}", paths::short_id(chat.id))));
+    }
+
+    pub(crate) mod build {
         use super::*;
         use crate::adapters::{
             chat_session::repo::SqliteChatSessionRepository, sqlite,
@@ -1132,7 +1492,7 @@ mod tests {
         use crate::domain::workspace::service::WorkspaceService;
         use std::process::Command;
 
-        fn git(cwd: &Path, args: &[&str]) {
+        pub(crate) fn git(cwd: &Path, args: &[&str]) {
             let out = Command::new("git")
                 .args(args)
                 .current_dir(cwd)
@@ -1146,7 +1506,7 @@ mod tests {
         }
 
         /// A repository with one commit and the given `[worktrees]` table.
-        fn repo(name: &str, table: &str) -> PathBuf {
+        pub(crate) fn repo(name: &str, table: &str) -> PathBuf {
             let root = std::env::current_dir()
                 .unwrap()
                 .join("target")
@@ -1165,11 +1525,11 @@ mod tests {
             root.canonicalize().unwrap()
         }
 
-        fn write_table(root: &Path, table: &str) {
+        pub(crate) fn write_table(root: &Path, table: &str) {
             std::fs::write(root.join(".robi/sandbox.toml"), table).unwrap();
         }
 
-        async fn harness(root: &Path) -> (Worktrees, SessionId) {
+        pub(crate) async fn harness(root: &Path) -> (Worktrees, SessionId) {
             let url = format!(
                 "sqlite://file:robi-worktree-{}?mode=memory&cache=shared",
                 uuid::Uuid::now_v7().simple()
@@ -1203,11 +1563,12 @@ mod tests {
                 sessions,
                 settings: Some(Arc::new(MemorySettingsStore::new())),
                 home: std::env::temp_dir(),
+                notes: Default::default(),
             };
             (worktrees, chat.id)
         }
 
-        async fn row(worktrees: &Worktrees, session: SessionId) -> Worktree {
+        pub(crate) async fn row(worktrees: &Worktrees, session: SessionId) -> Worktree {
             worktrees
                 .sessions
                 .get_chat_session(session)

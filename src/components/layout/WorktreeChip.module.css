@@ -148,3 +148,21 @@
 .item[data-highlighted] {
   background: var(--bg-surface-hover);
 }
+
+/* A removed or merged tree: the branch stays, dimmed. */
+.gone {
+  color: var(--ink-faint);
+}
+
+/* A session in the workspace root: a label, not a menu. */
+.none {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  margin-right: var(--space-1);
+  padding: 0 var(--space-2);
+  color: var(--ink-faint);
+  font-size: 12px;
+  cursor: default;
+  user-select: none;
+}

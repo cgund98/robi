@@ -4,17 +4,24 @@ import { openPath } from '@tauri-apps/plugin-opener'
 import { createResource, createSignal, Show } from 'solid-js'
 
 import { getWorktree, type Worktree } from '../../api/sessions'
+import { worktrees } from '../../state/worktreeStore'
 import { Check, ChevronDown, Clipboard, GitBranch } from '../ui/icons'
 import styles from './WorktreeChip.module.css'
 
-/** States that have a branch worth naming. `root` and `removed` do not. */
-const SHOWN = new Set(['preparing', 'awaiting_setup', 'ready', 'setup_failed'])
+/** States with a tree on disk, or on its way there. */
+const HOLDS_A_TREE = new Set(['preparing', 'awaiting_setup', 'ready', 'setup_failed'])
+/** States with a branch worth naming. `removed` and `merged` show it dimmed. */
+const SHOWN = new Set([...HOLDS_A_TREE, 'removed', 'merged'])
+
+const GONE_HINT = 'Worktree removed; sending another message recreates it'
 
 const STATE_LABEL: Record<string, string> = {
   preparing: 'Setting up',
   awaiting_setup: 'Waiting for approval',
   ready: 'Ready',
-  setup_failed: 'Setup failed'
+  setup_failed: 'Setup failed',
+  removed: 'Removed',
+  merged: 'Merged'
 }
 
 function tone(state: string): string {
@@ -23,6 +30,9 @@ function tone(state: string): string {
   }
   if (state === 'setup_failed') {
     return styles.failed
+  }
+  if (!HOLDS_A_TREE.has(state)) {
+    return styles.gone
   }
   return styles.pending
 }
@@ -39,14 +49,18 @@ export type WorktreeChipProps = {
 /**
  * The open session's environment, in the window bar, while it has a worktree.
  * The trigger names the branch; the menu gives the path, the base, the change
- * counts, and the setup log, each one copyable.
+ * counts, and the setup log, each one copyable, and opens the worktrees list
+ * and the merge dialog. A removed or merged tree keeps the branch, dimmed, with
+ * the row's note as the tooltip. A session in the workspace root shows a
+ * plain "No worktree", with the reason as the tooltip.
  */
 export function WorktreeChip(props: WorktreeChipProps) {
   const [open, setOpen] = createSignal(false)
   const [copied, setCopied] = createSignal<string | null>(null)
   // Read on each open: the counts change as the agent works.
+  const holdsTree = () => Boolean(props.worktree && HOLDS_A_TREE.has(props.worktree.state))
   const [detail] = createResource(
-    () => (open() && props.sessionId ? props.sessionId : null),
+    () => (open() && props.sessionId && holdsTree() ? props.sessionId : null),
     (id) => getWorktree(id)
   )
 
@@ -58,84 +72,119 @@ export function WorktreeChip(props: WorktreeChipProps) {
   }
 
   return (
-    <Show when={props.worktree && SHOWN.has(props.worktree.state) && props.worktree}>
-      {(worktree) => (
-        <DropdownMenu open={open()} onOpenChange={setOpen}>
-          <DropdownMenu.Trigger
-            class={`${styles.trigger} ${tone(worktree().state)}`}
-            aria-label={`Environment: branch ${worktree().branch}, ${STATE_LABEL[worktree().state]}`}
-            data-testid="worktree-chip"
+    <>
+      <Show when={props.worktree?.state === 'root' ? props.worktree : null}>
+        {(worktree) => (
+          <span
+            class={styles.none}
+            title={worktree().message ?? undefined}
+            data-testid="worktree-none"
           >
-            <GitBranch size={13} aria-hidden="true" />
-            <span class={styles.name}>{worktree().branch}</span>
-            <ChevronDown size={11} class={styles.chevron} aria-hidden="true" />
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content class={styles.panel} data-testid="worktree-menu">
-              <div class={styles.heading}>
-                <span>Worktree</span>
-                <span class={tone(worktree().state)}>{STATE_LABEL[worktree().state]}</span>
-              </div>
+            No worktree
+          </span>
+        )}
+      </Show>
+      <Show when={props.worktree && SHOWN.has(props.worktree.state) && props.worktree}>
+        {(worktree) => (
+          <DropdownMenu open={open()} onOpenChange={setOpen}>
+            <DropdownMenu.Trigger
+              class={`${styles.trigger} ${tone(worktree().state)}`}
+              aria-label={`Environment: branch ${worktree().branch}, ${STATE_LABEL[worktree().state]}`}
+              title={holdsTree() ? undefined : (worktree().message ?? GONE_HINT)}
+              data-testid="worktree-chip"
+            >
+              <GitBranch size={13} aria-hidden="true" />
+              <span class={styles.name}>{worktree().branch}</span>
+              <ChevronDown size={11} class={styles.chevron} aria-hidden="true" />
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content class={styles.panel} data-testid="worktree-menu">
+                <div class={styles.heading}>
+                  <span>Worktree</span>
+                  <span class={tone(worktree().state)}>{STATE_LABEL[worktree().state]}</span>
+                </div>
 
-              <Field
-                label="Branch"
-                value={worktree().branch}
-                copied={copied() === 'branch'}
-                onCopy={() => copy('branch', worktree().branch)}
-              />
-              <Field
-                label="Path"
-                value={worktree().path}
-                copied={copied() === 'path'}
-                onCopy={() => copy('path', worktree().path)}
-              />
-              <Field
-                label="Base"
-                value={`${worktree().base_ref} @ ${worktree().base.slice(0, 8)}`}
-                copied={copied() === 'base'}
-                onCopy={() => copy('base', worktree().base)}
-                copyLabel="Copy base commit"
-              />
-              <Show when={detail()}>
-                {(info) => (
+                <Field
+                  label="Branch"
+                  value={worktree().branch}
+                  copied={copied() === 'branch'}
+                  onCopy={() => copy('branch', worktree().branch)}
+                />
+                <Show when={holdsTree()}>
                   <Field
-                    label="Changes"
-                    value={`${plural(info().commits, 'commit', 'commits')} on the branch, ${plural(
-                      info().uncommitted,
-                      'uncommitted file',
-                      'uncommitted files'
-                    )}`}
+                    label="Path"
+                    value={worktree().path}
+                    copied={copied() === 'path'}
+                    onCopy={() => copy('path', worktree().path)}
                   />
-                )}
-              </Show>
-              <Show when={detail()?.log_path}>
-                {(log) => (
-                  <Field
-                    label="Setup log"
-                    value={log()}
-                    copied={copied() === 'log'}
-                    onCopy={() => copy('log', log())}
-                  />
-                )}
-              </Show>
-              <Show when={worktree().message}>
-                {(message) => <p class={styles.message}>{message()}</p>}
-              </Show>
+                </Show>
+                <Field
+                  label="Base"
+                  value={`${worktree().base_ref} @ ${worktree().base.slice(0, 8)}`}
+                  copied={copied() === 'base'}
+                  onCopy={() => copy('base', worktree().base)}
+                  copyLabel="Copy base commit"
+                />
+                <Show when={detail()}>
+                  {(info) => (
+                    <Field
+                      label="Changes"
+                      value={`${plural(info().commits, 'commit', 'commits')} on the branch, ${plural(
+                        info().uncommitted,
+                        'uncommitted file',
+                        'uncommitted files'
+                      )}`}
+                    />
+                  )}
+                </Show>
+                <Show when={detail()?.log_path}>
+                  {(log) => (
+                    <Field
+                      label="Setup log"
+                      value={log()}
+                      copied={copied() === 'log'}
+                      onCopy={() => copy('log', log())}
+                    />
+                  )}
+                </Show>
+                <Show when={worktree().message ?? (holdsTree() ? null : GONE_HINT)}>
+                  {(message) => <p class={styles.message}>{message()}</p>}
+                </Show>
 
-              <Show when={isTauri()}>
                 <DropdownMenu.Separator class={styles.separator} />
-                <DropdownMenu.Item
-                  class={styles.item}
-                  onSelect={() => void openPath(worktree().path).catch(() => {})}
-                >
-                  Open folder
+                <DropdownMenu.Item class={styles.item} onSelect={() => worktrees.openList()}>
+                  Worktrees…
                 </DropdownMenu.Item>
-              </Show>
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu>
-      )}
-    </Show>
+                <Show
+                  when={
+                    props.sessionId && worktree().state === 'ready' && !worktree().merge_target
+                      ? props.sessionId
+                      : null
+                  }
+                >
+                  {(id) => (
+                    <DropdownMenu.Item
+                      class={styles.item}
+                      onSelect={() => worktrees.openMerge(id())}
+                    >
+                      Merge…
+                    </DropdownMenu.Item>
+                  )}
+                </Show>
+                <Show when={isTauri() && holdsTree()}>
+                  <DropdownMenu.Item
+                    class={styles.item}
+                    onSelect={() => void openPath(worktree().path).catch(() => {})}
+                  >
+                    Open folder
+                  </DropdownMenu.Item>
+                </Show>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu>
+        )}
+      </Show>
+    </>
   )
 }
 

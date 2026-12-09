@@ -1,3 +1,4 @@
+import { readNewChatWorktree, writeNewChatWorktree } from '../features/worktrees/worktreeChoice'
 import {
   compactSession,
   decideToolCall,
@@ -68,6 +69,12 @@ export type ChatState = {
   draftModel: string | null
   /** Effort override for a chat that has no row yet. Null inherits the setting. */
   draftEffort: string | null
+  /**
+   * Whether a chat that has no row yet gets its own worktree. Off sends
+   * `worktree: false`, and the session works in the workspace root. Kept in
+   * localStorage, so it holds across new chats and reloads.
+   */
+  draftWorktree: boolean
   messagesBySession: Record<string, ChatMessage[]>
   phaseBySession: Record<string, AgentPhase>
   /**
@@ -76,6 +83,11 @@ export type ChatState = {
    */
   turnErrorBySession: Record<string, string>
   pendingEcho: PendingEcho | null
+  /**
+   * Why the last first send from the new-chat page was refused. That chat's row
+   * is taken back, so the reason is drawn under the greeting's composer.
+   */
+  draftError: string | null
   error: string | null
   loading: boolean
   /** True while the first fetch of the selected session's transcript is in flight. */
@@ -92,6 +104,7 @@ export type ChatState = {
   selectSession: (id: string) => Promise<void>
   selectDraft: () => void
   setModeChoice: (mode: AgentMode) => Promise<void>
+  setDraftWorktree: (on: boolean) => void
   setModelChoice: (model: string | null) => Promise<void>
   setEffortChoice: (effort: string | null) => Promise<void>
   sendInstruction: (
@@ -346,7 +359,13 @@ export function sessionMode(session: Pick<ChatSession, 'mode'> | null | undefine
   return 'agent'
 }
 
-function draftConfig(state: ChatState): { mode: AgentMode; modelConfig?: ModelConfigBody } {
+function draftConfig(state: ChatState): {
+  mode: AgentMode
+  modelConfig?: ModelConfigBody
+  worktree?: boolean
+} {
+  // Only the opt-out is sent: omitted follows the workspace's table.
+  const worktree = state.draftWorktree ? {} : { worktree: false }
   const mode = state.draftMode
   const override: { model?: string; reasoning_effort?: string } = {}
   if (state.draftModel) {
@@ -356,9 +375,9 @@ function draftConfig(state: ChatState): { mode: AgentMode; modelConfig?: ModelCo
     override.reasoning_effort = state.draftEffort
   }
   if (override.model == null && override.reasoning_effort == null) {
-    return { mode }
+    return { mode, ...worktree }
   }
-  return { mode, modelConfig: { [mode]: override } }
+  return { mode, modelConfig: { [mode]: override }, ...worktree }
 }
 
 async function setChoice(
@@ -563,6 +582,42 @@ export function createChatState(
   get: StoreGet<ChatState>,
   deps: ChatDeps
 ): ChatState {
+  /**
+   * A send the server refused, such as the worktree cap: drawn under that
+   * chat's transcript, where the reader is looking, and kept on the audit log.
+   * The top banner would say the same thing twice.
+   */
+  /**
+   * Read a chat's transcript after a send. A held send is already stored: the
+   * server writes it before it answers. A first send's frames can land before
+   * its chat is open. Either way, reading now beats waiting for a frame.
+   */
+  const loadStored = async (sessionId: string): Promise<void> => {
+    const epoch = hydrateEpoch
+    try {
+      const transcript = await readTranscript(sessionId)
+      if (!transcript || epoch !== hydrateEpoch) {
+        return
+      }
+      applyTranscript(set, sessionId, transcript.messages, transcript.session, transcript.seenAt)
+    } catch {
+      // The message_added frame still brings it in.
+    }
+  }
+
+  const refuseSend = (sessionId: string, message: string): string => {
+    if (isAbortMessage(message)) {
+      return message
+    }
+    if (deps.recordError) {
+      deps.recordError(message)
+    } else {
+      deps.reportError(message, sessionId)
+    }
+    get().noteTurnError(sessionId, message)
+    return message
+  }
+
   return {
     sessions: [],
     activeSessionId: null,
@@ -570,10 +625,12 @@ export function createChatState(
     draftMode: 'agent',
     draftModel: null,
     draftEffort: null,
+    draftWorktree: readNewChatWorktree(),
     messagesBySession: {},
     phaseBySession: {},
     turnErrorBySession: {},
     pendingEcho: null,
+    draftError: null,
     error: null,
     loading: true,
     transcriptLoading: false,
@@ -684,6 +741,7 @@ export function createChatState(
       if (get().activeSessionId === id && !get().draftSelected) {
         return
       }
+      set({ draftError: null })
       const epoch = bumpHydrate()
       const firstOpen = get().messagesBySession[id] === undefined
       set({
@@ -729,6 +787,11 @@ export function createChatState(
         draftModel: null,
         draftEffort: null
       })
+    },
+
+    setDraftWorktree: (on) => {
+      writeNewChatWorktree(on)
+      set({ draftWorktree: on })
     },
 
     setModeChoice: async (mode) => {
@@ -785,7 +848,7 @@ export function createChatState(
         turnErrorClearedAt.set(activeSessionId, bumpRevision())
         get().clearTurnError(activeSessionId)
       }
-      set({ busy: true, error: null })
+      set({ busy: true, error: null, draftError: null })
       try {
         if (creating) {
           const workspaceId = deps.activeWorkspaceId()
@@ -795,51 +858,70 @@ export function createChatState(
           }
           const created = await createSession(workspaceId, undefined, draftConfig(get()))
           stampSessionInserted(created.id)
-          const epoch = bumpHydrate()
+          // The greeting stays up, with the text in its field and a spinner on
+          // Send, until the server takes the message. A refusal then has
+          // nothing to undo on screen.
+          const epoch = hydrateEpoch
+          let sent: SubmitStatus
+          try {
+            sent = await submitInstruction(created.id, text, images, fileInputs)
+          } catch (err) {
+            const message = errorText(err, 'Failed to send message')
+            // Nothing was stored, so the row is taken back: a chat with no
+            // message would otherwise sit in the list.
+            await deleteSession(created.id).catch(() => undefined)
+            set((state) => ({
+              busy: false,
+              sessions: state.sessions.filter((session) => session.id !== created.id)
+            }))
+            if (isAbortMessage(message)) {
+              return false
+            }
+            if (epoch === hydrateEpoch && get().draftSelected) {
+              set({ draftError: message, error: message })
+            }
+            if (deps.recordError) {
+              deps.recordError(message)
+            } else {
+              deps.reportError(message, null)
+            }
+            return false
+          }
+          dropSentComposerDraft('draft', instruction)
+          if (epoch !== hydrateEpoch || !get().draftSelected) {
+            // The reader opened another chat while this one was sent. List it,
+            // and leave them where they are.
+            set((state) => ({
+              busy: false,
+              sessions: [created, ...state.sessions.filter((session) => session.id !== created.id)]
+            }))
+            return true
+          }
+          bumpHydrate()
           set((state) => ({
+            busy: false,
             sessions: [created, ...state.sessions.filter((session) => session.id !== created.id)],
             activeSessionId: created.id,
             draftSelected: false,
             draftMode: 'agent',
             draftModel: null,
             draftEffort: null,
-            // Set before the request returns. An image upload can outlast the
-            // SSE that stores the user message; the echo has to be visible so
-            // that arrival can clear it.
+            // The message may not be stored yet when an accepted send returns.
+            // The echo holds its place until the stored copy arrives.
             pendingEcho: { sessionId: created.id, text, files: echoFiles }
           }))
-          let sent: SubmitStatus
-          try {
-            sent = await submitInstruction(created.id, text, images, fileInputs)
-          } catch (err) {
-            if (epoch !== hydrateEpoch) {
-              set({ busy: false })
-              return false
-            }
+          if (sent === 'accepted') {
+            stampPending(created.id)
             set((state) => ({
-              busy: false,
-              pendingEcho: state.pendingEcho?.sessionId === created.id ? null : state.pendingEcho,
-              error: noteError(deps, errorText(err, 'Failed to send message'), activeSessionId)
+              phaseBySession: { ...state.phaseBySession, [created.id]: 'thinking' },
+              sessions: state.sessions.map((item) =>
+                item.id === created.id ? { ...item, has_pending_agent: true } : item
+              )
             }))
-            return false
           }
-          if (epoch !== hydrateEpoch) {
-            set({ busy: false })
-            return true
-          }
-          dropSentComposerDraft(created.id, instruction)
-          if (sent === 'held') {
-            set({ busy: false })
-            return true
-          }
-          stampPending(created.id)
-          set((state) => ({
-            busy: false,
-            phaseBySession: { ...state.phaseBySession, [created.id]: 'thinking' },
-            sessions: state.sessions.map((item) =>
-              item.id === created.id ? { ...item, has_pending_agent: true } : item
-            )
-          }))
+          // Frames for this chat that landed before it was open were not
+          // applied; one read catches up.
+          await loadStored(created.id)
           return true
         }
 
@@ -849,9 +931,10 @@ export function createChatState(
         const sent = await submitInstruction(activeSessionId, text, images, fileInputs)
         dropSentComposerDraft(activeSessionId, instruction)
         if (sent === 'held') {
-          // The text waits for the worktree; the echo stays until the turn
-          // stores it, and no turn runs yet, so the phase stays as it was.
+          // Stored, but no turn runs until the worktree is ready, so the phase
+          // stays as it was. The echo goes once the stored copy is read.
           set({ busy: false })
+          await loadStored(activeSessionId)
           return true
         }
         stampPending(activeSessionId)
@@ -868,11 +951,16 @@ export function createChatState(
         }))
         return true
       } catch (err) {
+        const message = errorText(err, 'Failed to send message')
         set((state) => ({
           busy: false,
           pendingEcho: state.pendingEcho?.sessionId === activeSessionId ? null : state.pendingEcho,
-          error: noteError(deps, errorText(err, 'Failed to send message'), activeSessionId)
+          error: activeSessionId ? message : noteError(deps, message, activeSessionId),
+          draftError: creating && !isAbortMessage(message) ? message : null
         }))
+        if (activeSessionId) {
+          refuseSend(activeSessionId, message)
+        }
         return false
       }
     },
@@ -1379,6 +1467,7 @@ export function createChatState(
 const chatHost = mountStore<ChatState>((set, get) =>
   createChatState(set, get, {
     reportError: (message, sessionId) => errors.report(message, sessionId ?? null),
+    recordError: (message) => errors.record(message),
     activeWorkspaceId: () => workspaces.activeWorkspaceId
   })
 )

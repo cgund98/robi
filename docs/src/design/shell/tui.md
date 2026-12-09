@@ -432,6 +432,12 @@ owns the keyboard; `chat` is the base.
 | `prompt` (reject reason, rename) | `r` on a pending card, `Ctrl-R` | `Enter`, or `Esc` which keeps the text where that matters |
 | `confirm` (delete a session or workspace, compact) | `Ctrl-D` / `Del` in a list, `Ctrl-L`, `/compact` | `y` accepts; `n` or `Esc` cancels back to the list |
 
+A session delete names what goes with the session on its second line: the
+uncommitted files its worktree will lose, whether its branch is removed or kept
+because it has commits, and a running turn. The worktree counts come from a
+`LoadWorktree` sent when the question opens, and the line gains them when they
+land.
+
 The confirmation is its own mode rather than a flag on the list because the list's
 field owns printable keys: `y` would otherwise be a character in a filter and an
 answer to a question at once. One overlay at a time, also by design: `Ctrl-S` and
@@ -853,15 +859,79 @@ stored message (the command, its exit code, and the end of its output), the log
 path, and `r retry · c continue without setup`; `c` is left out when the tree was
 never made. Other plain keys are swallowed while the card is up, so typing does
 not land in a hidden field. A send held for the worktree clears the field with the
-notice `message held until the worktree is ready`, and the text stays in the
-transcript as a user band after the last message, above the setup card. The app
-keeps it per session, so it comes back after a switch, and drops it when that
-session's turn starts; the transcript keeps drawing it until a newer user message
-is stored, so the band never blinks out between the two.
+notice `message held until the worktree is ready` and reloads the transcript.
+The runtime stored the message before it answered, so it shows as an ordinary
+user message above the setup card, and a switch away and back keeps it.
 
 A session that works in the workspace root for a reason (not a repository,
 inside another repository, submodules) gets that reason once as a notice, not a
 card: there is nothing to decide.
+
+A tree that existed before and is being made again titles the setup band
+`Recreating worktree · <phase>` instead of `Running worktree setup`, and the
+status strip says `Recreating worktree`. The row's message is the service's
+`RECREATING` constant while that build runs.
+
+### The merge card
+
+While the open session's worktree has a merge stored, a card takes the
+composer's place, as the worktree card does. It reads the merge status on every
+session reload and when a turn ends.
+
+| The merge | Card | Keys |
+|---|---|---|
+| conflicted | the files, one marked `›`; `commit n of m` for a rebase | `↑`/`↓` select, `a` ask the agent to resolve, `o` keep the session's side, `t` keep the target's, `c` continue, `x` abort |
+| check failed | the check's output | `a` ask the agent to fix, `c` check again, `l` land anyway, `x` abort |
+| blocked by the main checkout | the message and the files | `c`, `x` |
+| integrated, waiting to land | one line | `c`, `x` |
+
+Other plain keys are swallowed, and `Enter` says `finish or abort the merge
+first`. Every action is refused with a notice while the session runs a turn.
+
+### The worktrees list
+
+`/worktrees` opens a full-screen list shaped like the workspace switcher. The
+title row shows `n/max worktrees`, yellow at the cap, and the idle-days sentence
+(`idle trees removed after 14 days`, or `idle trees kept`). Each tree takes two
+rows: the title, branch, and state with `missing`, in-progress, and `merging into
+X` tags, then `idle N days · removed in N days · +commits · uncommitted · behind
+<host>`. Leftover directories follow under their own heading.
+
+| Key | Does |
+|---|---|
+| `Enter` | open the session |
+| `m` | the merge view for that session |
+| `x`, `Del` | remove the tree, or the leftover, behind a confirmation that names what is kept |
+| `y` | show the path in the footer; the terminal has no clipboard helper |
+| `j`/`k`, `↑`/`↓` | move |
+| `Esc` | back |
+
+The list rereads on session updates while it is open.
+
+### The merge view
+
+`/merge [branch]`, or `m` in the list. The target field starts with the argument,
+or the main checkout's branch once the first preview answers; `Tab` cycles
+through local branches that match. The preview reruns after half a second
+without typing, and an answer for an older target is dropped. A status line
+reads host, existing, new branch, or refused with the reason.
+
+| Key | Does |
+|---|---|
+| `↑`/`↓` | switch between the target and message fields |
+| `Ctrl-F` | for a new branch: start from the main checkout's branch or the session's base |
+| `Ctrl-S` | cycle merge, squash, rebase |
+| `Ctrl-R` | toggle **remove the worktree** (on by default; sending another message recreates it) |
+| `Ctrl-K` | commit the tree's uncommitted files with the message; `Enter` is refused while there are any |
+| `Enter` | merge |
+
+A merge that lands leaves a footer notice, `merged into X at <sha7>`, with `;
+worktree removed` and the push command when they apply. Any other result goes
+back to the session, where the merge card shows.
+
+The session list draws the branch glyph and a short branch after the title:
+muted while the session holds a tree, faint once it is removed or merged. The
+header shows the branch faint for removed and merged, and hides it for root.
 
 The header keeps the title on the left whole. When the row is too narrow for the
 right side, the MCP word goes first, then the branch is cut in the middle so its
@@ -982,12 +1052,16 @@ it is answered with a notice rather than a decision.
 | `/attach` | `<path>` | — | put a file or an image on this message |
 | `/detach` | optional `name` | — | take that attachment off, or every one |
 | `/open` | `<path>` | — | open a workspace file in the configured program |
+| `/worktrees` | none | — | the worktrees list for the open workspace |
+| `/merge` | optional branch | — | the merge view for the open session, targeting that branch or the main checkout's |
 
 **Every command is a keybinding's twin, or takes an argument no key could carry.**
 A twin is the discoverable spelling of a key a reader may not know yet, and
-`state/help.rs` prints the pair. The three commands with a `—` in the Key column
-are the second kind: what they need is a path, and a keystroke has nowhere to put
-one. They print no key in the menu, because `· ` with nothing after it reads as a
+`state/help.rs` prints the pair. `/attach`, `/detach`, and `/open` have a `—` in
+the Key column because what they need is a path, and a keystroke has nowhere to
+put one. `/merge` takes a branch the same way. `/worktrees` is the one exception
+with no argument: every chord worth giving it is taken, and the list is opened
+rarely enough that the command is the way in. They print no key in the menu, because `· ` with nothing after it reads as a
 column that failed to render.
 
 `Arg` is `None`, `Optional` or `Required` in the table, so `/open <path>`,
@@ -1051,10 +1125,10 @@ column rail would leave the pane nothing to show.
 
 | Kind | Keys | `Enter` sends |
 |---|---|---|
-| `Text` | models, numbers, URLs, the three path lists, the container's image and runtime | the buffer, or `remove(key)` when it is empty |
+| `Text` | models, numbers (`worktree_idle_days` among them), URLs, the three path lists, the container's image and runtime | the buffer, or `remove(key)` when it is empty |
 | `Secret` | the four credentials | the buffer, and **nothing** when it is empty |
 | `Toggle` | the five `on`/`off` keys plus `sandbox_project_files` | the flipped word |
-| `Choice` | the four effort keys (optional), `sandbox_mechanism`, `sandbox_network` (fixed) | the next value, wrapping |
+| `Choice` | the four effort keys (optional), `sandbox_mechanism`, `sandbox_network`, `worktree_merge_strategy` (fixed) | the next value, wrapping |
 
 `Choice` exists because a stored value is not always a word a reader recognises —
 `sandbox_network` is `on` and means `Sandboxed` — and because it makes a mistake
@@ -1066,7 +1140,7 @@ keys the service would otherwise answer with a `400`.
 **An empty value deletes, and the default returns.** `SettingsService::set`
 refuses an empty string, so "clear this" is `remove(key)`; the read that follows
 writes the key's default back through the store. For the container's five fields
-that is `robi/agent:0.1.0`, `runsc`, `4096`, `2`, `512`. The GUI cannot do this:
+that is `robi/agent:0.1.0`, `runc`, `4096`, `2`, `512`. The GUI cannot do this:
 its `onBlur` cannot tell "cleared" from "unchanged", so it reverts. A terminal has
 an explicit `Enter`, which can.
 
@@ -1388,8 +1462,8 @@ collapsed directories, docs-tray width, UI scale.
   card and the clock on the strip, and the card goes when the tree is ready; a failed setup puts
   its card in place of the field, asks for the detail once, swallows other keys,
   and sends `retry` on `r`; an approval card sends `approve` on `a`; a held send
-  clears the field and leaves the session idle, and its text sits above the setup
-  card until the stored message replaces it, with one copy on screen.
+  clears the field, leaves the session idle, and reloads, so the stored message
+  sits above the setup card, with one copy on screen.
 - The header: one word on the right, absent with no servers, and `MCP Failed`
   when any server has failed; frame tests assert the label and the cell colour. A
   frame test asserts the row under it is one unbroken rule that starts at the

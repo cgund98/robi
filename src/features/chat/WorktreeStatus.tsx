@@ -1,6 +1,8 @@
 import { createResource, createSignal, For, Match, Show, Switch } from 'solid-js'
 
 import { decideWorktree, getWorktree, type Worktree, type WorktreeAction } from '../../api/sessions'
+import { worktrees } from '../../state/worktreeStore'
+import { MergeCard } from './MergeCard'
 import { phaseLabel } from './worktreeSteps'
 import styles from './WorktreeStatus.module.css'
 
@@ -15,7 +17,7 @@ export type WorktreeStatusProps = {
  * What the session's worktree needs, above the composer: a card when setup
  * waits for approval or failed, and a muted line when the session works in the
  * workspace root for a reason. Setup in progress is the transcript's
- * `WorktreeSetupItem`.
+ * `WorktreeSetupItem`. A merge that stopped in the tree gets `MergeCard`.
  */
 export function WorktreeStatus(props: WorktreeStatusProps) {
   const state = () => props.worktree?.state ?? null
@@ -51,6 +53,21 @@ export function WorktreeStatus(props: WorktreeStatusProps) {
 
   return (
     <div class={styles.column}>
+      <Show
+        when={
+          props.worktree && (props.worktree.merge_target || worktrees.landed[props.sessionId])
+            ? props.worktree
+            : null
+        }
+      >
+        {(worktree) => (
+          <MergeCard
+            sessionId={props.sessionId}
+            worktree={worktree()}
+            onChanged={props.onDecided}
+          />
+        )}
+      </Show>
       <Switch>
         <Match when={state() === 'awaiting_setup'}>
           <section class={styles.card} data-testid="worktree-approval">
@@ -143,7 +160,8 @@ export function WorktreeStatus(props: WorktreeStatusProps) {
             </div>
           </section>
         </Match>
-        <Match when={(state() === 'root' || state() === 'ready') && props.worktree?.message}>
+        {/* A root session's reason is the top bar's "No worktree" tooltip. */}
+        <Match when={state() === 'ready' && props.worktree?.message}>
           <p class={styles.quiet} data-testid="worktree-note">
             {props.worktree?.message}
           </p>

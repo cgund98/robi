@@ -3,8 +3,8 @@ use robi_core::ids::{SessionId, WorkspaceId};
 
 use crate::domain::{
     chat_session::model::{
-        ChatSession, CreateChatSessionCommand, SetupPhase, TurnDisplay, UpdateChatSessionCommand,
-        Worktree, WorktreeState,
+        ChatSession, CreateChatSessionCommand, MergeRequest, SetupPhase, TurnDisplay,
+        UpdateChatSessionCommand, Worktree, WorktreeState,
     },
     error::ServiceError,
 };
@@ -89,6 +89,16 @@ pub trait ChatSessionRepository: Send + Sync {
         message: Option<String>,
     ) -> Result<(), ServiceError> {
         let _ = (id, state, phase, message);
+        Err(unsupported_worktree())
+    }
+
+    /// Store or clear the merge the user started.
+    async fn set_worktree_merge(
+        &self,
+        id: SessionId,
+        merge: Option<MergeRequest>,
+    ) -> Result<(), ServiceError> {
+        let _ = (id, merge);
         Err(unsupported_worktree())
     }
 

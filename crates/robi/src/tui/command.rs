@@ -12,6 +12,8 @@
 //! prints the pair. The exception is `/attach`, `/detach` and `/open`, whose whole
 //! value is the path — a binding has nowhere to put one, so `key` is empty and the
 //! menu omits the column rather than printing a separator with nothing after it.
+//! `/worktrees` and `/merge` have no key either: they are occasional, and the
+//! control keys are spent on things done every minute.
 
 use crate::tui::state::completion::SkillEntry;
 
@@ -31,6 +33,8 @@ pub enum BuiltIn {
     Attach,
     Detach,
     Open,
+    Worktrees,
+    Merge,
 }
 
 /// How many arguments a command takes.
@@ -154,6 +158,20 @@ pub const BUILT_INS: &[CommandSpec] = &[
         key: "",
         about: "open a workspace file in your editor",
         built_in: BuiltIn::Open,
+    },
+    CommandSpec {
+        name: "worktrees",
+        arg: Arg::None,
+        key: "",
+        about: "every worktree in this workspace",
+        built_in: BuiltIn::Worktrees,
+    },
+    CommandSpec {
+        name: "merge",
+        arg: Arg::Optional,
+        key: "",
+        about: "merge this chat's branch, into the host's branch or the one named",
+        built_in: BuiltIn::Merge,
     },
 ];
 
@@ -348,7 +366,11 @@ mod tests {
         for spec in BUILT_INS {
             if matches!(
                 spec.built_in,
-                BuiltIn::Attach | BuiltIn::Detach | BuiltIn::Open
+                BuiltIn::Attach
+                    | BuiltIn::Detach
+                    | BuiltIn::Open
+                    | BuiltIn::Worktrees
+                    | BuiltIn::Merge
             ) {
                 assert_eq!(spec.key, "", "/{} is not a keybinding's twin", spec.name);
             } else {

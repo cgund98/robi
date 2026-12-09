@@ -209,6 +209,18 @@ impl ChatSessionService {
         self.publish(EventEnvelope::session_worktree(id, progress));
     }
 
+    /// Store or clear the merge the user started.
+    pub async fn set_worktree_merge(
+        &self,
+        id: SessionId,
+        merge: Option<crate::domain::chat_session::model::MergeRequest>,
+    ) -> Result<ChatSession, ServiceError> {
+        self.repository.set_worktree_merge(id, merge).await?;
+        let session = self.get_chat_session(id).await?;
+        self.publish(EventEnvelope::session_updated(id));
+        Ok(session)
+    }
+
     /// Store a new branch name after `git branch -m` has run.
     pub async fn set_worktree_branch(
         &self,
@@ -303,7 +315,7 @@ impl ChatSessionService {
             if let Some(worktree) = chat
                 .worktree
                 .as_ref()
-                .filter(|worktree| worktree.state.holds_a_worktree())
+                .filter(|worktree| worktree.state.holds_a_worktree() || worktree.state.is_parked())
             {
                 let root = match self.workspaces.get_workspace(chat.workspace_id).await {
                     Ok(Some(workspace)) => Some(std::path::PathBuf::from(workspace.root)),

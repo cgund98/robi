@@ -149,6 +149,28 @@ pub enum Command {
     OpenHelp,
     /// `Esc` in the help view.
     CloseHelp,
+    /// `Esc` in the worktrees view: back to the chat.
+    CloseWorktrees,
+    /// `m` in the worktrees view: the merge view for the selected tree.
+    WorktreeMerge,
+    /// `y` in the worktrees view: the selected tree's path.
+    WorktreeCopyPath,
+    /// `Enter` in the merge view: land the branch.
+    MergeSubmit,
+    /// `Esc` in the merge view: back to where it was opened from.
+    CloseMerge,
+    /// `Tab` in the merge view's target: the next local branch that matches.
+    MergeComplete,
+    /// `Up` / `Down` in the merge view: the other field.
+    MergeField,
+    /// `Ctrl-F`: a new target starts from the host's branch or the session's base.
+    MergeToggleFrom,
+    /// `Ctrl-S`: merge, squash, rebase.
+    MergeCycleStrategy,
+    /// `Ctrl-R`: remove the tree when the merge lands, or keep it.
+    MergeToggleRemove,
+    /// `Ctrl-K`: commit the tree's uncommitted files with the message.
+    MergeCommit,
     /// `Enter` or `Tab` in the completion menu: rewrite the token.
     CompleteAccept,
     /// `Esc` in the completion menu: close it and keep the text.
@@ -169,6 +191,8 @@ pub fn command(mode: Mode, focus: Focus, key: &KeyEvent) -> Option<Command> {
         Mode::Sessions => sessions(key),
         Mode::Workspaces => workspaces(key),
         Mode::Manage => manage(key),
+        Mode::Worktrees => worktrees(key),
+        Mode::Merge => merge(key),
         Mode::WorkspaceMissing => missing(key),
         Mode::Confirm => confirm(key),
         Mode::Models => models(key),
@@ -287,6 +311,51 @@ fn manage(key: &KeyEvent) -> Option<Command> {
         KeyCode::PageUp => Some(Command::ListPageUp),
         KeyCode::PageDown => Some(Command::ListPageDown),
         KeyCode::Delete => Some(Command::DeleteSelected),
+        _ => None,
+    }
+}
+
+/// The worktrees view: a list with no field, so its actions are letters.
+fn worktrees(key: &KeyEvent) -> Option<Command> {
+    if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    {
+        return None;
+    }
+    match key.code {
+        KeyCode::Esc => Some(Command::CloseWorktrees),
+        KeyCode::Enter => Some(Command::OverlayOpen),
+        KeyCode::Up | KeyCode::Char('k') => Some(Command::ListPrev),
+        KeyCode::Down | KeyCode::Char('j') => Some(Command::ListNext),
+        KeyCode::PageUp => Some(Command::ListPageUp),
+        KeyCode::PageDown => Some(Command::ListPageDown),
+        KeyCode::Char('m') => Some(Command::WorktreeMerge),
+        KeyCode::Char('x') | KeyCode::Delete => Some(Command::DeleteSelected),
+        KeyCode::Char('y') => Some(Command::WorktreeCopyPath),
+        _ => None,
+    }
+}
+
+/// The merge view: two fields, so every printable key is text and the
+/// toggles are control keys.
+fn merge(key: &KeyEvent) -> Option<Command> {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    if control {
+        return match key.code {
+            KeyCode::Char('f') => Some(Command::MergeToggleFrom),
+            KeyCode::Char('s') => Some(Command::MergeCycleStrategy),
+            KeyCode::Char('r') => Some(Command::MergeToggleRemove),
+            KeyCode::Char('k') => Some(Command::MergeCommit),
+            _ => None,
+        };
+    }
+    match key.code {
+        KeyCode::Esc if !alt => Some(Command::CloseMerge),
+        KeyCode::Enter if !alt => Some(Command::MergeSubmit),
+        KeyCode::Tab if !alt => Some(Command::MergeComplete),
+        KeyCode::Up | KeyCode::Down if !alt => Some(Command::MergeField),
         _ => None,
     }
 }

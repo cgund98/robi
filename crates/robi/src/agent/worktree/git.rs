@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::sandbox::{floor_file_name, run_command, Request};
+use crate::agent::sandbox::{floor_file_name, run_command, CommandOutput, Request};
 
 /// Longest a single `git` call may take. A worktree add of a large repository is
 /// the slowest one, and it copies no objects.
@@ -24,18 +24,46 @@ const OUTPUT_LIMIT: usize = 4 * 1024 * 1024;
 
 /// Run one `git` command in `cwd` and return stdout.
 pub async fn run(cwd: &Path, args: &[&str]) -> Result<String, String> {
+    run_env(cwd, args, &[]).await
+}
+
+/// [`run`], with extra environment variables, for a temporary index or a
+/// commit identity.
+pub async fn run_env(cwd: &Path, args: &[&str], extra: &[(&str, &str)]) -> Result<String, String> {
+    let output = run_raw(cwd, args, extra).await?;
+    if output.exit_code != 0 {
+        return Err(failure(args, &output));
+    }
+    Ok(output.stdout)
+}
+
+/// Run `git` and return the output whatever the exit code, for the commands
+/// whose exit code is an answer (`merge-tree`, `merge-base --is-ancestor`).
+pub async fn run_raw(
+    cwd: &Path,
+    args: &[&str],
+    extra: &[(&str, &str)],
+) -> Result<CommandOutput, String> {
     let parent_path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned());
     let home = std::env::var("HOME").unwrap_or_default();
     let mut env = vec![
         ("PATH".to_owned(), parent_path),
         ("LANG".to_owned(), "C".to_owned()),
+        // Nothing the harness runs may stop for an editor or a prompt.
+        ("GIT_EDITOR".to_owned(), "true".to_owned()),
+        ("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned()),
     ];
     if !home.is_empty() {
         env.push(("HOME".to_owned(), home));
     }
+    env.extend(
+        extra
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned())),
+    );
     let mut argv = vec!["git".to_owned()];
     argv.extend(args.iter().map(|arg| (*arg).to_owned()));
-    let output = run_command(Request {
+    run_command(Request {
         argv,
         cwd: cwd.to_path_buf(),
         env,
@@ -43,16 +71,19 @@ pub async fn run(cwd: &Path, args: &[&str]) -> Result<String, String> {
         output_limit: OUTPUT_LIMIT,
         cancel: CancellationToken::new(),
     })
-    .await?;
-    if output.exit_code != 0 {
-        let stderr = output.stderr.trim();
-        return Err(if stderr.is_empty() {
-            format!("git {} failed", args.join(" "))
-        } else {
-            stderr.to_owned()
-        });
+    .await
+}
+
+fn failure(args: &[&str], output: &CommandOutput) -> String {
+    let stderr = output.stderr.trim();
+    if !stderr.is_empty() {
+        return stderr.to_owned();
     }
-    Ok(output.stdout)
+    let stdout = output.stdout.trim();
+    if !stdout.is_empty() {
+        return stdout.to_owned();
+    }
+    format!("git {} failed", args.join(" "))
 }
 
 /// The repository root that contains `workspace`, canonicalised.
@@ -257,6 +288,569 @@ fn add_exclude_line(exclude: &Path, line: &str) -> Result<(), String> {
     text.push_str(line);
     text.push('\n');
     std::fs::write(exclude, text).map_err(|err| format!("write {}: {err}", exclude.display()))
+}
+
+/// The identity on commits only robi makes and nobody pushes: snapshots.
+const ROBI_IDENTITY: [(&str, &str); 4] = [
+    ("GIT_AUTHOR_NAME", "robi"),
+    ("GIT_AUTHOR_EMAIL", "robi@localhost"),
+    ("GIT_COMMITTER_NAME", "robi"),
+    ("GIT_COMMITTER_EMAIL", "robi@localhost"),
+];
+
+/// The oldest git with `merge-tree --write-tree`, which the merge preview needs.
+pub const MERGE_MIN_VERSION: (u32, u32) = (2, 38);
+
+/// `git --version` as `(major, minor)` and the text it printed.
+pub async fn version(cwd: &Path) -> Result<((u32, u32), String), String> {
+    let out = run(cwd, &["--version"]).await?;
+    let text = out.trim().to_owned();
+    let number = text
+        .split_whitespace()
+        .find(|word| word.chars().next().is_some_and(|ch| ch.is_ascii_digit()))
+        .ok_or_else(|| format!("could not read the git version from `{text}`"))?;
+    let mut parts = number.split('.');
+    let major = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+    Ok(((major, minor), number.to_owned()))
+}
+
+/// Resolve any revision to a full commit SHA, or `None` when it names none.
+pub async fn rev_parse(cwd: &Path, spec: &str) -> Option<String> {
+    let spec = format!("{spec}^{{commit}}");
+    run(cwd, &["rev-parse", "--verify", "--quiet", &spec])
+        .await
+        .ok()
+        .map(|out| out.trim().to_owned())
+        .filter(|sha| !sha.is_empty())
+}
+
+/// Whether `ancestor` is reachable from `descendant`.
+pub async fn is_ancestor(cwd: &Path, ancestor: &str, descendant: &str) -> bool {
+    run_raw(
+        cwd,
+        &["merge-base", "--is-ancestor", ancestor, descendant],
+        &[],
+    )
+    .await
+    .is_ok_and(|output| output.exit_code == 0)
+}
+
+/// Whether `path` is the top of a git worktree, checked with `git`.
+pub async fn is_worktree(path: &Path) -> bool {
+    if !path.is_dir() {
+        return false;
+    }
+    match toplevel(path).await {
+        Ok(top) => path.canonicalize().is_ok_and(|path| path == top),
+        Err(_) => false,
+    }
+}
+
+/// The branch the main checkout has checked out, or `None` when `HEAD` is
+/// detached.
+pub async fn host_branch(workspace: &Path) -> Option<String> {
+    run(workspace, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .await
+        .ok()
+        .map(|out| out.trim().to_owned())
+        .filter(|branch| !branch.is_empty())
+}
+
+/// Commits `target` has that `branch` does not.
+pub async fn behind(workspace: &Path, branch: &str, target: &str) -> Option<usize> {
+    let range = format!("{branch}..{target}");
+    run(workspace, &["rev-list", "--count", &range])
+        .await
+        .ok()
+        .and_then(|out| out.trim().parse().ok())
+}
+
+/// Commits on `branch` beyond `base`, read in the main checkout, for a session
+/// whose tree is off disk.
+pub async fn branch_commits(workspace: &Path, base: &str, branch: &str) -> Option<usize> {
+    let range = format!("{base}..{branch}");
+    run(workspace, &["rev-list", "--count", &range])
+        .await
+        .ok()
+        .and_then(|out| out.trim().parse().ok())
+}
+
+/// The tree's own git directory: `.git/worktrees/<name>` for a linked tree.
+pub async fn git_dir(worktree: &Path) -> Result<PathBuf, String> {
+    let out = run(worktree, &["rev-parse", "--absolute-git-dir"]).await?;
+    Ok(PathBuf::from(out.trim()))
+}
+
+/// What git is in the middle of in a tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InProgress {
+    Merge,
+    /// A rebase, at commit `step` of `total` when git says.
+    Rebase {
+        step: usize,
+        total: usize,
+    },
+    CherryPick,
+}
+
+/// Whether a merge, rebase, or cherry-pick is unfinished in `worktree`.
+pub async fn in_progress(worktree: &Path) -> Option<InProgress> {
+    let dir = git_dir(worktree).await.ok()?;
+    crate::agent::blocking::call(move || in_progress_at(&dir))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn in_progress_at(dir: &Path) -> Option<InProgress> {
+    for name in ["rebase-merge", "rebase-apply"] {
+        let rebase = dir.join(name);
+        if rebase.is_dir() {
+            let read = |file: &str| {
+                std::fs::read_to_string(rebase.join(file))
+                    .ok()
+                    .and_then(|text| text.trim().parse::<usize>().ok())
+                    .unwrap_or(0)
+            };
+            let (step, total) = if name == "rebase-merge" {
+                (read("msgnum"), read("end"))
+            } else {
+                (read("next"), read("last"))
+            };
+            return Some(InProgress::Rebase { step, total });
+        }
+    }
+    if dir.join("MERGE_HEAD").exists() {
+        return Some(InProgress::Merge);
+    }
+    if dir.join("CHERRY_PICK_HEAD").exists() {
+        return Some(InProgress::CherryPick);
+    }
+    None
+}
+
+/// When the tree last saw a commit, a checkout, or a `git add`: the newest of
+/// the mtimes of its `index` and `logs/HEAD`. Two `stat` calls, no `git`.
+///
+/// The tree's `.git` is a file naming its git directory, which is read rather
+/// than asked of `git`, so a pass over every tree stays cheap.
+pub fn last_activity(worktree: &Path) -> Option<std::time::SystemTime> {
+    let dot_git = worktree.join(".git");
+    let dir = if dot_git.is_dir() {
+        dot_git
+    } else {
+        let text = std::fs::read_to_string(&dot_git).ok()?;
+        let line = text.lines().find_map(|line| line.strip_prefix("gitdir:"))?;
+        let dir = PathBuf::from(line.trim());
+        if dir.is_absolute() {
+            dir
+        } else {
+            worktree.join(dir)
+        }
+    };
+    ["index", "logs/HEAD"]
+        .iter()
+        .filter_map(|name| std::fs::metadata(dir.join(name)).ok())
+        .filter_map(|meta| meta.modified().ok())
+        .max()
+}
+
+/// One entry of `git worktree list --porcelain`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedWorktree {
+    pub path: PathBuf,
+    /// The branch checked out there, without `refs/heads/`. `None` when
+    /// detached or bare.
+    pub branch: Option<String>,
+    /// Git marks the entry prunable: its directory is gone.
+    pub prunable: bool,
+}
+
+/// Every worktree git knows for the repository, the main checkout first.
+pub async fn worktree_list(workspace: &Path) -> Result<Vec<ListedWorktree>, String> {
+    let out = run(workspace, &["worktree", "list", "--porcelain"]).await?;
+    Ok(parse_worktree_list(&out))
+}
+
+fn parse_worktree_list(out: &str) -> Vec<ListedWorktree> {
+    let mut list = Vec::new();
+    let mut current: Option<ListedWorktree> = None;
+    for line in out.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            if let Some(entry) = current.take() {
+                list.push(entry);
+            }
+            current = Some(ListedWorktree {
+                path: PathBuf::from(path),
+                branch: None,
+                prunable: false,
+            });
+        } else if let Some(entry) = current.as_mut() {
+            if let Some(branch) = line.strip_prefix("branch ") {
+                entry.branch = Some(
+                    branch
+                        .strip_prefix("refs/heads/")
+                        .unwrap_or(branch)
+                        .to_owned(),
+                );
+            } else if line == "prunable" || line.starts_with("prunable ") {
+                entry.prunable = true;
+            }
+        }
+    }
+    if let Some(entry) = current {
+        list.push(entry);
+    }
+    list
+}
+
+/// A local branch, its tip, and where it is checked out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalBranch {
+    pub name: String,
+    pub tip: String,
+    pub checked_out: Option<PathBuf>,
+}
+
+/// Every local branch, by name, with the checkout that has it, if any.
+pub async fn local_branches(workspace: &Path) -> Result<Vec<LocalBranch>, String> {
+    let out = run(
+        workspace,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)%09%(objectname)",
+            "refs/heads",
+        ],
+    )
+    .await?;
+    let listed = worktree_list(workspace).await.unwrap_or_default();
+    Ok(out
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(name, tip)| LocalBranch {
+            name: name.to_owned(),
+            tip: tip.to_owned(),
+            checked_out: listed
+                .iter()
+                .find(|entry| !entry.prunable && entry.branch.as_deref() == Some(name))
+                .map(|entry| entry.path.clone()),
+        })
+        .collect())
+}
+
+/// Check a branch name the way `git branch` would, and refuse a name that is a
+/// remote-tracking branch, since robi does not push.
+pub async fn check_branch_name(workspace: &Path, name: &str) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("name a branch to merge into".into());
+    }
+    if run(workspace, &["check-ref-format", "--branch", name])
+        .await
+        .is_err()
+    {
+        return Err(format!("`{name}` is not a valid branch name"));
+    }
+    let remote = format!("refs/remotes/{name}");
+    if run(workspace, &["show-ref", "--verify", "--quiet", &remote])
+        .await
+        .is_ok()
+    {
+        return Err(format!(
+            "`{name}` is a remote branch. robi lands work on local branches only; name a local branch and push it yourself"
+        ));
+    }
+    Ok(())
+}
+
+/// What `git merge-tree --write-tree` says about merging two commits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeTree {
+    /// The paths that conflict. Empty when the merge is clean.
+    pub conflicts: Vec<String>,
+}
+
+/// Trial-merge `ours` and `theirs` without touching any working tree.
+pub async fn merge_tree(workspace: &Path, ours: &str, theirs: &str) -> Result<MergeTree, String> {
+    let args = [
+        "merge-tree",
+        "--write-tree",
+        "--name-only",
+        "--no-messages",
+        ours,
+        theirs,
+    ];
+    let output = run_raw(workspace, &args, &[]).await?;
+    match output.exit_code {
+        0 => Ok(MergeTree {
+            conflicts: Vec::new(),
+        }),
+        1 => {
+            // The first line is the tree, then one conflicting path per line.
+            let mut conflicts: Vec<String> = output
+                .stdout
+                .lines()
+                .skip(1)
+                .take_while(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect();
+            conflicts.dedup();
+            Ok(MergeTree { conflicts })
+        }
+        _ => Err(failure(&args, &output)),
+    }
+}
+
+/// Paths `git diff --name-only` reports between two commits.
+pub async fn changed_files(cwd: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
+    let out = run(cwd, &["diff", "--name-only", from, to]).await?;
+    Ok(out.lines().map(str::to_owned).collect())
+}
+
+/// Paths with uncommitted changes in a checkout, staged or not, untracked too.
+pub async fn dirty_files(cwd: &Path) -> Result<Vec<String>, String> {
+    let out = run(
+        cwd,
+        &["status", "--porcelain", "-z", "--untracked-files=all"],
+    )
+    .await?;
+    let mut files = Vec::new();
+    let mut entries = out.split('\0').filter(|entry| !entry.is_empty());
+    while let Some(entry) = entries.next() {
+        let (status, path) = entry.split_at(entry.len().min(3));
+        files.push(path.to_owned());
+        // A rename prints the old path as the next entry.
+        if status.starts_with('R') || status.starts_with('C') {
+            entries.next();
+        }
+    }
+    Ok(files)
+}
+
+/// Paths still unmerged in a tree that is mid-merge or mid-rebase.
+pub async fn conflicted_files(worktree: &Path) -> Result<Vec<String>, String> {
+    let out = run(worktree, &["diff", "--name-only", "--diff-filter=U"]).await?;
+    let mut files: Vec<String> = out.lines().map(str::to_owned).collect();
+    files.dedup();
+    Ok(files)
+}
+
+/// Stage every change in the tree and commit it with the user's identity.
+pub async fn commit_all(worktree: &Path, message: &str) -> Result<(), String> {
+    run(worktree, &["add", "-A"]).await?;
+    run(worktree, &["commit", "--no-verify", "-q", "-m", message])
+        .await
+        .map(|_| ())
+}
+
+/// Save the tree's uncommitted work, untracked files included, as a commit at
+/// `reference`. The branch, the index, and the files do not change. `Ok(None)`
+/// when there is nothing to save.
+///
+/// A temporary index keeps the real one untouched; `git stash create` would
+/// drop untracked files.
+pub async fn snapshot(worktree: &Path, reference: &str) -> Result<Option<String>, String> {
+    let index = std::env::temp_dir().join(format!(
+        "robi-snapshot-{}.index",
+        reference.rsplit('/').next().unwrap_or("tree")
+    ));
+    let index_text = index.to_string_lossy().into_owned();
+    let mut env: Vec<(&str, &str)> = vec![("GIT_INDEX_FILE", &index_text)];
+    env.extend(ROBI_IDENTITY);
+    let result = async {
+        run_env(worktree, &["read-tree", "HEAD"], &env).await?;
+        run_env(worktree, &["add", "-A"], &env).await?;
+        let tree = run_env(worktree, &["write-tree"], &env).await?;
+        let tree = tree.trim();
+        let head_tree = run(worktree, &["rev-parse", "HEAD^{tree}"]).await?;
+        if head_tree.trim() == tree {
+            return Ok(None);
+        }
+        let commit = run_env(
+            worktree,
+            &[
+                "commit-tree",
+                tree,
+                "-p",
+                "HEAD",
+                "-m",
+                "robi: uncommitted work saved when the worktree was removed",
+            ],
+            &env,
+        )
+        .await?;
+        let commit = commit.trim().to_owned();
+        run(worktree, &["update-ref", reference, &commit]).await?;
+        Ok(Some(commit))
+    }
+    .await;
+    let _ = std::fs::remove_file(&index);
+    result
+}
+
+/// Put a snapshot's changes back into a tree as uncommitted work.
+///
+/// A three-way apply, so a branch that moved since still takes the changes.
+/// Returns the paths left with conflict markers; the build goes on either way.
+pub async fn restore_snapshot(worktree: &Path, commit: &str) -> Result<Vec<String>, String> {
+    let applied = run_raw(
+        worktree,
+        &["cherry-pick", "--no-commit", "--allow-empty", commit],
+        &ROBI_IDENTITY,
+    )
+    .await?;
+    let conflicts = if applied.exit_code == 0 {
+        Vec::new()
+    } else {
+        conflicted_files(worktree).await.unwrap_or_default()
+    };
+    let _ = run(worktree, &["cherry-pick", "--quit"]).await;
+    // Unstage: the work was uncommitted, and is again.
+    run(worktree, &["reset", "-q"]).await?;
+    Ok(conflicts)
+}
+
+/// Delete a ref, ignoring one that is already gone.
+pub async fn delete_ref(cwd: &Path, reference: &str) {
+    let _ = run(cwd, &["update-ref", "-d", reference]).await;
+}
+
+/// Merge `commit` into the tree's branch. `Ok(conflicts)`: empty when the merge
+/// committed, the conflicting paths when it stopped.
+pub async fn merge_into(
+    worktree: &Path,
+    commit: &str,
+    message: &str,
+) -> Result<Vec<String>, String> {
+    let args = ["merge", "--no-ff", "--no-verify", "-m", message, commit];
+    let output = run_raw(worktree, &args, &[]).await?;
+    if output.exit_code == 0 {
+        return Ok(Vec::new());
+    }
+    let conflicts = conflicted_files(worktree).await.unwrap_or_default();
+    if conflicts.is_empty() {
+        let _ = run(worktree, &["merge", "--abort"]).await;
+        return Err(failure(&args, &output));
+    }
+    Ok(conflicts)
+}
+
+/// Rebase the tree's branch onto `commit`. Same answer as [`merge_into`].
+pub async fn rebase_onto(worktree: &Path, commit: &str) -> Result<Vec<String>, String> {
+    let args = ["rebase", "--no-autostash", commit];
+    let output = run_raw(worktree, &args, &[]).await?;
+    if output.exit_code == 0 {
+        return Ok(Vec::new());
+    }
+    let conflicts = conflicted_files(worktree).await.unwrap_or_default();
+    if conflicts.is_empty() {
+        let _ = run(worktree, &["rebase", "--abort"]).await;
+        return Err(failure(&args, &output));
+    }
+    Ok(conflicts)
+}
+
+/// Abandon whatever is in progress in the tree.
+pub async fn abort(worktree: &Path, what: InProgress) -> Result<(), String> {
+    let args: &[&str] = match what {
+        InProgress::Merge => &["merge", "--abort"],
+        InProgress::Rebase { .. } => &["rebase", "--abort"],
+        InProgress::CherryPick => &["cherry-pick", "--abort"],
+    };
+    run(worktree, args).await.map(|_| ())
+}
+
+/// Resolve one conflicting path by taking one side whole, then stage it.
+///
+/// `ours` is the session's side. In a rebase git swaps the two, so the caller
+/// says which operation is running.
+pub async fn take_side(
+    worktree: &Path,
+    path: &str,
+    session_side: bool,
+    rebasing: bool,
+) -> Result<(), String> {
+    let ours = session_side != rebasing;
+    let flag = if ours { "--ours" } else { "--theirs" };
+    run(worktree, &["checkout", flag, "--", path]).await?;
+    run(worktree, &["add", "--", path]).await.map(|_| ())
+}
+
+/// Finish a merge whose conflicts are all staged, or continue a rebase.
+pub async fn conclude(worktree: &Path, what: InProgress) -> Result<(), String> {
+    match what {
+        InProgress::Merge => run(worktree, &["commit", "--no-edit", "--no-verify", "-q"])
+            .await
+            .map(|_| ()),
+        InProgress::Rebase { .. } => run(worktree, &["rebase", "--continue"]).await.map(|_| ()),
+        InProgress::CherryPick => run(worktree, &["cherry-pick", "--continue"])
+            .await
+            .map(|_| ()),
+    }
+}
+
+/// Make a commit object from a tree, without touching any checkout.
+pub async fn commit_tree(
+    cwd: &Path,
+    tree: &str,
+    parents: &[&str],
+    message: &str,
+) -> Result<String, String> {
+    let mut args = vec!["commit-tree", tree];
+    for parent in parents {
+        args.push("-p");
+        args.push(parent);
+    }
+    args.push("-m");
+    args.push(message);
+    run(cwd, &args).await.map(|out| out.trim().to_owned())
+}
+
+/// Move a branch to `new` only if it is still at `old`. `old` of `None`
+/// creates the branch and fails if one appeared meanwhile.
+pub async fn update_branch(
+    cwd: &Path,
+    branch: &str,
+    new: &str,
+    old: Option<&str>,
+) -> Result<(), String> {
+    let reference = format!("refs/heads/{branch}");
+    let old = old.unwrap_or("0000000000000000000000000000000000000000");
+    run(cwd, &["update-ref", &reference, new, old])
+        .await
+        .map(|_| ())
+}
+
+/// Land `branch` on the branch the host has checked out.
+pub async fn land_in_checkout(
+    host: &Path,
+    branch: &str,
+    strategy: crate::domain::chat_session::model::MergeStrategy,
+    message: &str,
+) -> Result<(), String> {
+    use crate::domain::chat_session::model::MergeStrategy;
+    match strategy {
+        MergeStrategy::Merge => run(
+            host,
+            &["merge", "--no-ff", "--no-verify", "-m", message, branch],
+        )
+        .await
+        .map(|_| ()),
+        MergeStrategy::Squash => {
+            run(host, &["merge", "--squash", branch]).await?;
+            run(host, &["commit", "--no-verify", "-q", "-m", message])
+                .await
+                .map(|_| ())
+        }
+        MergeStrategy::Rebase => run(host, &["merge", "--ff-only", branch]).await.map(|_| ()),
+    }
+}
+
+/// `git reset --hard <commit>` in the tree.
+pub async fn reset_hard(worktree: &Path, commit: &str) -> Result<(), String> {
+    run(worktree, &["reset", "--hard", "-q", commit])
+        .await
+        .map(|_| ())
 }
 
 #[cfg(test)]

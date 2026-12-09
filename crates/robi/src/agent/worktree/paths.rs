@@ -68,6 +68,13 @@ pub fn marker_path(worktree: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The ref that holds a removed tree's uncommitted work until the tree is
+/// made again. Outside `refs/heads`, so it never shows in `git branch`, and
+/// `gc` keeps what it points at.
+pub fn snapshot_ref(session: SessionId) -> String {
+    format!("refs/robi/snapshots/{session}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

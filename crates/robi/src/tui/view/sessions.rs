@@ -15,9 +15,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
+use crate::domain::chat_session::model::{ChatSession, WorktreeState};
 use crate::tui::app::App;
 use crate::tui::state::sessions::{display_title, row_count, spinner, Mark, NEW_SESSION};
 use crate::tui::theme;
+use crate::tui::view::header::{shorten, BRANCH_GLYPH};
 use crate::tui::view::rows;
 
 /// The panel's widest form. Wider than this and the eye has to cross the frame
@@ -88,6 +90,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             Span::styled(glyph.to_string(), glyph_style),
             Span::styled(format!(" {}", display_title(session)), theme::prose()),
         ];
+        if let Some((branch, style)) = branch_mark(session) {
+            spans.push(Span::styled(format!("  {BRANCH_GLYPH} {branch}"), style));
+        }
         if *mark == Mark::Awaiting {
             spans.push(Span::styled(
                 "  waiting for approval",
@@ -108,6 +113,25 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         lines.push(Line::from(Span::styled(message, theme::faint())));
     }
     frame.render_widget(Paragraph::new(lines).style(theme::canvas()), list_area);
+}
+
+/// The widest a row's branch is drawn; longer ones are cut in the middle.
+const MAX_BRANCH: usize = 24;
+
+/// The branch a session's row names: muted while it holds a tree, faint once
+/// the tree is off disk. Nothing for a session that works in the root.
+fn branch_mark(session: &ChatSession) -> Option<(String, Style)> {
+    let worktree = session.worktree.as_ref()?;
+    if worktree.branch.is_empty() {
+        return None;
+    }
+    let style = match worktree.state {
+        WorktreeState::Root => return None,
+        WorktreeState::Removed | WorktreeState::Merged => theme::faint(),
+        _ => theme::muted(),
+    };
+    let short = shorten(&worktree.branch, MAX_BRANCH)?;
+    Some((short, style))
 }
 
 /// One cell per state, so a row never moves as a turn starts and stops.

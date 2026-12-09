@@ -132,7 +132,7 @@ describe('WorktreeStatus', () => {
     expect(labels).not.toContain('Continue without setup')
   })
 
-  it('says why a session works in the workspace root', () => {
+  it("leaves a root session's reason to the top bar", () => {
     const container = mount(() => (
       <WorktreeStatus
         sessionId="s1"
@@ -144,6 +144,6 @@ describe('WorktreeStatus', () => {
         onDecided={() => {}}
       />
     ))
-    expect(container.textContent).toContain('not a git repository')
+    expect(container.textContent).not.toContain('not a git repository')
   })
 })

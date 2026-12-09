@@ -27,8 +27,73 @@ The branch is shown at the right of the window bar in the desktop app and at the
 right of the header in the terminal app. It is muted while the tree is being set
 up, plain when it is ready, and red when setup failed.
 
-When you are done, open the tree's folder, review and commit there, and push the
-branch. Deleting the session removes the tree. A branch with commits is kept.
+When you are done, merge the branch from the merge dialog (below), or open the
+tree's folder, commit there, and push the branch yourself. Deleting the session
+removes the tree, along with any uncommitted changes in it; the delete prompt
+says how many files that is. A branch with commits is kept.
+
+## Seeing every tree
+
+**Worktrees** in the sidebar, under **Search**, opens the list for the current
+workspace. In the terminal, type `/worktrees`. The row shows how many trees are
+in use out of `worktree_max_per_workspace`, and turns orange when you are at the
+limit. Each tree shows its session, branch, how long it has been idle, its
+commits and uncommitted files, and how far it is behind your checked-out branch.
+From there you can open the session, merge it, or remove it. Folders under
+`.robi/worktrees` that no session owns are listed at the end with a **Remove**
+button.
+
+## Removing a tree and keeping the chat
+
+**Remove** takes the tree off disk and frees its slot. The chat and the branch
+stay. Uncommitted files are saved first and put back when you send another
+message in that session, which makes the tree again. If you delete the folder
+yourself, the next message makes it again too, from the branch; uncommitted
+changes in the deleted folder are gone, and the agent is told so.
+
+Trees idle for `worktree_idle_days` (14 by default) are removed the same way by
+a job that runs every six hours. The list says when each tree is due. Set the
+setting to `0` to keep idle trees.
+
+## Merging
+
+**Merge…** in the worktrees list or the branch chip's menu opens the merge
+dialog; in the terminal, type `/merge` or `/merge <branch>`. Pick the target
+branch: it starts on the branch your main checkout has checked out, and you can
+type another, such as `feature/ENG-123`. A name that does not exist is created,
+starting from your checked-out branch or from where the session started. Pick
+merge, squash, or rebase, and edit the commit message.
+
+With **Remove the worktree when done** on, the tree is removed and the session's
+branch deleted once the merge lands. Sending another message starts a new tree
+from the target. With it off, the tree stays and keeps its slot.
+
+The session's tree must have no uncommitted changes. **Commit them** in the
+dialog commits everything with the message you wrote.
+
+Robi merges your target into the session's tree first, so a conflict shows up
+there and never in your main checkout. The card above the composer lists the
+files. **Ask the agent to resolve** has the agent edit them. **Keep the
+session's** or **Keep the target's** takes one side of a file whole. When the
+files are fixed, **Continue** finishes the merge. **Abort** puts the tree back
+and lands nothing. In the terminal the keys are `a`, `o`, `t`, `c`, and `x`.
+
+If your main checkout has uncommitted changes in files the merge touches, robi
+stops before landing and names them. Commit or stash them, then **Continue**.
+
+Robi does not push. When the target has no upstream, the result shows the
+`git push` command to run.
+
+To run checks before anything lands, add them to the table:
+
+```toml
+[worktrees.merge]
+check = ["pnpm test"]
+```
+
+They run in the session's sandbox after the target is merged into the tree. If
+one fails, **Ask the agent to fix** or fix it yourself, then **Continue** to run
+it again, or **Land anyway**.
 
 ## The first message
 
@@ -36,8 +101,9 @@ Your first message in a session starts the setup and returns at once. While it
 runs, the conversation ends with a **Running worktree setup** card that names the
 phase, the command running now, and how long it has been running. The terminal's
 status strip shows the time too. Your
-message waits and runs as soon as the tree is ready. Sending again while it waits
-replaces the waiting message.
+message is saved in the conversation straight away, even if the setup later
+fails, and the agent answers it as soon as the tree is ready. A message sent
+while it waits is saved too, and the agent answers both together.
 
 The first time a setup runs, or after its commands change, Robi asks before it
 runs them. The card lists every command. Host commands run as you, outside the
@@ -63,15 +129,31 @@ message in the tree as it is.
 | `timed out after N s (timeout_seconds in [worktrees.host])` | Raise that `timeout_seconds`, or make the step faster. |
 | `base = "…" in .robi/sandbox.toml` | The ref does not exist in the main checkout. Fetch it, or change `base`. |
 | `.robi/sandbox.toml: unknown field …` | A typo in the table. Sends are refused until it parses. |
-| `robi stopped during worktree setup` | Robi quit while setup ran, and the waiting message was lost with it. Retry, then send the message again. |
+| `robi stopped during worktree setup` | Robi quit while setup ran. Your message is still in the conversation; retry, and the agent answers it once the tree is ready. |
 | `host setup skipped: worktree_host_setup is off` | The host section did not run on this machine. Set `worktree_host_setup` to `on` if you want it. |
+
+## Which settings apply
+
+Each tree holds a copy of `.robi/sandbox.toml` from the commit it started at.
+Robi ignores that copy for the sandbox values and `[worktrees]`: it reads the
+file in the workspace root, so an edit you have not committed still applies to
+every session.
+
+## Turning the worktree off for one chat
+
+In a workspace with worktrees, the new chat composer has a switch with a branch
+icon, left of the attach button. Turn it off and the chat you start works in the
+workspace root, the way it would with no `[worktrees]` table: no tree, no
+branch, and no slot used. The switch only applies when the chat is created, and
+the app remembers its position on this machine for the next new chat.
 
 ## When a session uses the workspace root
 
 Some workspaces cannot have worktrees: one that is not a git repository, a
 subdirectory of a larger repository, or a repository with submodules. A session
-there works in the workspace root, and Robi says why once, in faint text above
-the composer or as a notice in the terminal.
+there works in the workspace root. The top bar says **No worktree** where the
+branch would be; hover it for the reason. The terminal shows the reason once as
+a notice.
 
 Tools that read `.gitignore` but not `.git/info/exclude` will still see the
 trees under `.robi/worktrees`. Add `/.robi/worktrees/` to `.gitignore` if one of
