@@ -9,7 +9,7 @@
 //! knows the layers, and it is the only place to change when one is added.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use thiserror::Error;
@@ -24,21 +24,37 @@ pub const PROJECT_FILE: &str = ".robi/sandbox.toml";
 ///
 /// `Os` is the default and the only mechanism that needs no daemon. It is
 /// Seatbelt on macOS and bubblewrap on Linux. `Container` is the gVisor
-/// container, available on both platforms. Neither replaces the other.
+/// container, available on both platforms. `MicroVm` is a libkrun virtual
+/// machine that runs its own Docker daemon. None replaces the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mechanism {
     #[default]
     Os,
     Container,
+    MicroVm,
 }
 
 impl Mechanism {
-    /// Parses the stored string. Anything but `container` is [`Mechanism::Os`],
-    /// so an unreadable value cannot silently escape to a wider sandbox.
+    /// Parses the stored string. Anything but `container` or `microvm` is
+    /// [`Mechanism::Os`], so an unreadable value cannot silently escape to a
+    /// wider sandbox.
     pub fn parse(value: Option<&str>) -> Self {
         match value {
             Some("container") => Mechanism::Container,
+            Some("microvm") => Mechanism::MicroVm,
             _ => Mechanism::Os,
+        }
+    }
+
+    /// Parses a value someone wrote by hand, such as a workspace file's
+    /// `mechanism`: an unknown value is `None`, not [`Mechanism::Os`], so the
+    /// caller can refuse it instead of guessing.
+    pub fn parse_strict(value: &str) -> Option<Self> {
+        match value {
+            "os" => Some(Mechanism::Os),
+            "container" => Some(Mechanism::Container),
+            "microvm" => Some(Mechanism::MicroVm),
+            _ => None,
         }
     }
 
@@ -46,6 +62,43 @@ impl Mechanism {
         match self {
             Mechanism::Os => "os",
             Mechanism::Container => "container",
+            Mechanism::MicroVm => "microvm",
+        }
+    }
+
+    /// Whether commands run in their own guest, where the workspace is mounted
+    /// at `/workspace` and the host path does not exist. True for `Container`
+    /// and `MicroVm`; the prompt and the model source switch their wording on it.
+    pub fn is_isolated(self) -> bool {
+        matches!(self, Mechanism::Container | Mechanism::MicroVm)
+    }
+}
+
+/// What the microVM boots. Separate from [`Config::image`], which is the
+/// container's: a container image has no `dockerd`, so booting one as the VM
+/// only fails.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum MicroVmImage {
+    /// `sandbox_microvm_image`'s default, `robi/agent-docker:1`.
+    #[default]
+    Default,
+    /// A registry reference, pulled when it is not cached. Never a host path:
+    /// [`resolve`] refuses one.
+    Reference(String),
+    /// A `docker save` or OCI-layout archive on the host: absolute, joined to the
+    /// workspace root when the file gave it relative. Not yet canonical or
+    /// checked; the microVM does that, and imports it, before each boot.
+    Archive(PathBuf),
+}
+
+impl MicroVmImage {
+    /// The reference to pull for `Default` and `Reference`. `None` for an
+    /// archive, which boots by the tag its import gives it.
+    pub fn reference(&self) -> Option<&str> {
+        match self {
+            MicroVmImage::Default => Some(keys::DEFAULT_SANDBOX_MICROVM_IMAGE),
+            MicroVmImage::Reference(reference) => Some(reference),
+            MicroVmImage::Archive(_) => None,
         }
     }
 }
@@ -54,7 +107,12 @@ impl Mechanism {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub mechanism: Mechanism,
+    /// The container's image. The microVM never boots it: see
+    /// [`Config::microvm_image`].
     pub image: String,
+    /// The microVM's image, from `sandbox_microvm_image` and then the
+    /// `[microvm]` table of the workspace file.
+    pub microvm_image: MicroVmImage,
     pub runtime: String,
     pub memory_mb: u32,
     pub cpus: u32,
@@ -107,7 +165,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             mechanism: Mechanism::Os,
-            image: "robi/agent:0.1.0".to_owned(),
+            image: "cgundlach13/robi-agent:0.1.0".to_owned(),
+            microvm_image: MicroVmImage::Default,
             runtime: "runc".to_owned(),
             memory_mb: 4096,
             cpus: 2,
@@ -177,6 +236,16 @@ struct ProjectFile {
     #[serde(default)]
     #[allow(dead_code)]
     files: Option<toml::Value>,
+    /// The workspace's own mechanism. `sandbox::project_mechanism` reads it and
+    /// applies it only once the user approves it, so it is named here only so
+    /// that `deny_unknown_fields` accepts it.
+    #[serde(default)]
+    #[allow(dead_code)]
+    mechanism: Option<toml::Value>,
+    /// The microVM's image. Applies only under `microvm`, but is checked under
+    /// every mechanism so a typo is found before someone switches.
+    #[serde(default)]
+    microvm: Option<MicroVmTable>,
     /// `[worktrees]` belongs to the harness, not to the sandbox mechanism, so
     /// `agent::worktree::config` reads and checks it. Named here only so
     /// `deny_unknown_fields` accepts it.
@@ -185,12 +254,33 @@ struct ProjectFile {
     worktrees: Option<toml::Value>,
 }
 
+/// `[microvm]`: one of a registry reference or a local archive.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MicroVmTable {
+    image: Option<String>,
+    image_archive: Option<String>,
+}
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ConfigError {
     #[error("sandbox.toml did not parse: {0}")]
     Parse(String),
     #[error("the image `{0}` is not a valid image name")]
     Image(String),
+    #[error("[microvm] sets both image and image_archive; keep one")]
+    MicroVmImageConflict,
+    #[error(
+        "the microvm image `{0}` names a host path, which microsandbox would export to the guest \
+         as its root filesystem. Name a registry image, or a `docker save` archive with \
+         image_archive in [microvm]"
+    )]
+    MicroVmImagePath(String),
+    #[error(
+        "image_archive `{0}` must be a path relative to the workspace root or an absolute \
+         path; `~` is not expanded"
+    )]
+    MicroVmArchive(String),
     #[error("memory_mb must be {MIN_MEMORY_MB} to {MAX_MEMORY_MB}, got {0}")]
     Memory(u32),
     #[error("cpus must be 1 to {max}, got {got}")]
@@ -245,6 +335,9 @@ pub async fn resolve(
         if let Some(value) = read(settings, keys::SANDBOX_IMAGE).await {
             config.image = value;
         }
+        if let Some(value) = read(settings, keys::SANDBOX_MICROVM_IMAGE).await {
+            config.microvm_image = MicroVmImage::Reference(value);
+        }
         if let Some(value) = read(settings, keys::SANDBOX_RUNTIME).await {
             config.runtime = value;
         }
@@ -261,7 +354,7 @@ pub async fn resolve(
 
     if trusted {
         if let Some(file) = read_project_file(workspace).await? {
-            apply_project_file(&mut config, file)?;
+            apply_project_file(&mut config, file, workspace)?;
         }
     }
 
@@ -289,9 +382,18 @@ async fn read_project_file(workspace: &Path) -> Result<Option<ProjectFile>, Conf
         .map_err(|err| ConfigError::Parse(err.to_string()))
 }
 
-fn apply_project_file(config: &mut Config, file: ProjectFile) -> Result<(), ConfigError> {
+fn apply_project_file(
+    config: &mut Config,
+    file: ProjectFile,
+    workspace: &Path,
+) -> Result<(), ConfigError> {
     if let Some(image) = file.image {
         config.image = image;
+    }
+    if let Some(table) = file.microvm {
+        if let Some(image) = microvm_image(table, workspace)? {
+            config.microvm_image = image;
+        }
     }
     if let Some(runtime) = file.runtime {
         config.runtime = runtime;
@@ -305,8 +407,8 @@ fn apply_project_file(config: &mut Config, file: ProjectFile) -> Result<(), Conf
     if let Some(pids_limit) = file.pids_limit {
         config.pids_limit = pids_limit;
     }
-    // `mechanism` is deliberately absent from `ProjectFile`. A repository does
-    // not get to decide whether its own code is containerised.
+    // `mechanism` is not applied here: the dispatch reads it through
+    // `sandbox::project_mechanism`, which waits for the user's approval.
     config.services = file
         .services
         .iter()
@@ -320,6 +422,34 @@ fn apply_project_file(config: &mut Config, file: ProjectFile) -> Result<(), Conf
         .filter(|(key, _)| !secret_name(key))
         .collect();
     Ok(())
+}
+
+/// `[microvm]` to an image, or `None` for an empty table.
+///
+/// A relative `image_archive` is joined to `workspace`, the directory holding
+/// the file. For a worktree session that is the main checkout, like every other
+/// key here. No I/O: the microVM canonicalises and checks the path at boot.
+fn microvm_image(
+    table: MicroVmTable,
+    workspace: &Path,
+) -> Result<Option<MicroVmImage>, ConfigError> {
+    match (table.image, table.image_archive) {
+        (Some(_), Some(_)) => Err(ConfigError::MicroVmImageConflict),
+        (Some(image), None) => Ok(Some(MicroVmImage::Reference(image))),
+        (None, Some(archive)) => {
+            let trimmed = archive.trim();
+            if trimmed.is_empty() || trimmed.starts_with('~') {
+                return Err(ConfigError::MicroVmArchive(archive));
+            }
+            let path = Path::new(trimmed);
+            Ok(Some(MicroVmImage::Archive(if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                workspace.join(path)
+            })))
+        }
+        (None, None) => Ok(None),
+    }
 }
 
 /// Parses one `name:port` entry.
@@ -352,6 +482,15 @@ fn validate(config: &Config) -> Result<(), ConfigError> {
         !image.is_empty() && !image.starts_with('-') && !image.chars().any(char::is_whitespace);
     if !image_ok {
         return Err(ConfigError::Image(image.clone()));
+    }
+    if let MicroVmImage::Reference(reference) = &config.microvm_image {
+        if keys::looks_like_host_path(reference) {
+            return Err(ConfigError::MicroVmImagePath(reference.clone()));
+        }
+        let ok = !reference.starts_with('-') && !reference.chars().any(char::is_whitespace);
+        if !ok {
+            return Err(ConfigError::Image(reference.clone()));
+        }
     }
     if !(MIN_MEMORY_MB..=MAX_MEMORY_MB).contains(&config.memory_mb) {
         return Err(ConfigError::Memory(config.memory_mb));
@@ -427,6 +566,27 @@ mod tests {
             store.set(key, (*value).to_owned(), false).await.unwrap();
         }
         store
+    }
+
+    #[test]
+    fn microvm_parses_and_an_unknown_value_stays_os() {
+        assert_eq!(Mechanism::parse(Some("microvm")), Mechanism::MicroVm);
+        assert_eq!(Mechanism::parse(Some("container")), Mechanism::Container);
+        // A typo never widens the sandbox.
+        assert_eq!(Mechanism::parse(Some("micro-vm")), Mechanism::Os);
+        assert_eq!(Mechanism::parse(None), Mechanism::Os);
+        assert_eq!(Mechanism::MicroVm.as_str(), "microvm");
+        assert_eq!(
+            Mechanism::parse(Some(Mechanism::MicroVm.as_str())),
+            Mechanism::MicroVm
+        );
+    }
+
+    #[test]
+    fn the_guest_mechanisms_are_isolated_and_the_os_one_is_not() {
+        assert!(Mechanism::Container.is_isolated());
+        assert!(Mechanism::MicroVm.is_isolated());
+        assert!(!Mechanism::Os.is_isolated());
     }
 
     #[tokio::test]
@@ -514,6 +674,122 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_microvm_image_defaults_and_never_follows_the_container_image() {
+        let store = store_with(&[(keys::SANDBOX_IMAGE, "acme/base:2")]).await;
+        let config = resolve(Some(store.as_ref()), Path::new("/nonexistent"), false)
+            .await
+            .unwrap();
+        assert_eq!(config.microvm_image, MicroVmImage::Default);
+        assert_eq!(
+            config.microvm_image.reference(),
+            Some(keys::DEFAULT_SANDBOX_MICROVM_IMAGE)
+        );
+    }
+
+    #[tokio::test]
+    async fn the_microvm_table_overrides_the_global_image() {
+        let store = store_with(&[(keys::SANDBOX_MICROVM_IMAGE, "acme/vm:1")]).await;
+        let config = resolve(Some(store.as_ref()), Path::new("/nonexistent"), false)
+            .await
+            .unwrap();
+        assert_eq!(
+            config.microvm_image,
+            MicroVmImage::Reference("acme/vm:1".to_owned())
+        );
+
+        let root = scratch_dir("cfg-microvm-ref");
+        std::fs::write(
+            root.join(PROJECT_FILE),
+            "[microvm]\nimage = \"acme/vm:2\"\n",
+        )
+        .unwrap();
+        let config = resolve(Some(store.as_ref()), &root, true).await.unwrap();
+        assert_eq!(
+            config.microvm_image,
+            MicroVmImage::Reference("acme/vm:2".to_owned())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_relative_archive_is_joined_to_the_workspace_root() {
+        let root = scratch_dir("cfg-microvm-archive");
+        std::fs::write(
+            root.join(PROJECT_FILE),
+            "[microvm]\nimage_archive = \".robi/images/agent.tar\"\n",
+        )
+        .unwrap();
+        let config = resolve(None, &root, true).await.unwrap();
+        assert_eq!(
+            config.microvm_image,
+            MicroVmImage::Archive(root.join(".robi/images/agent.tar"))
+        );
+        assert_eq!(config.microvm_image.reference(), None);
+
+        std::fs::write(
+            root.join(PROJECT_FILE),
+            "[microvm]\nimage_archive = \"/srv/images/agent.tar\"\n",
+        )
+        .unwrap();
+        let config = resolve(None, &root, true).await.unwrap();
+        assert_eq!(
+            config.microvm_image,
+            MicroVmImage::Archive(PathBuf::from("/srv/images/agent.tar"))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn the_microvm_table_refuses_what_it_cannot_mean() {
+        let root = scratch_dir("cfg-microvm-bad");
+        for (body, expected) in [
+            (
+                "[microvm]\nimage = \"a/b:1\"\nimage_archive = \"x.tar\"\n",
+                ConfigError::MicroVmImageConflict,
+            ),
+            (
+                "[microvm]\nimage = \"/\"\n",
+                ConfigError::MicroVmImagePath("/".to_owned()),
+            ),
+            (
+                "[microvm]\nimage = \"./rootfs\"\n",
+                ConfigError::MicroVmImagePath("./rootfs".to_owned()),
+            ),
+            (
+                "[microvm]\nimage_archive = \"~/agent.tar\"\n",
+                ConfigError::MicroVmArchive("~/agent.tar".to_owned()),
+            ),
+        ] {
+            std::fs::write(root.join(PROJECT_FILE), body).unwrap();
+            assert_eq!(
+                resolve(None, &root, true).await.unwrap_err(),
+                expected,
+                "{body}"
+            );
+        }
+        // A typo in the table is a parse error, not a silent default.
+        std::fs::write(
+            root.join(PROJECT_FILE),
+            "[microvm]\nimage_achive = \"x.tar\"\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            resolve(None, &root, true).await.unwrap_err(),
+            ConfigError::Parse(_)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_global_microvm_image_naming_a_host_path_is_refused() {
+        let store = store_with(&[(keys::SANDBOX_MICROVM_IMAGE, "/")]).await;
+        let error = resolve(Some(store.as_ref()), Path::new("/nonexistent"), false)
+            .await
+            .unwrap_err();
+        assert_eq!(error, ConfigError::MicroVmImagePath("/".to_owned()));
+    }
+
+    #[tokio::test]
     async fn an_unacknowledged_workspace_file_contributes_nothing() {
         let root = scratch_dir("cfg-untrusted");
         std::fs::write(root.join(PROJECT_FILE), "memory_mb = 16384\n").unwrap();
@@ -525,15 +801,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_project_file_cannot_choose_the_mechanism() {
+    async fn the_config_never_applies_the_files_mechanism_by_itself() {
+        // The key parses, but only `project_mechanism` applies it, once the user
+        // approved it. Here the global value stands.
         let root = scratch_dir("cfg-mechanism");
         std::fs::write(root.join(PROJECT_FILE), "mechanism = \"container\"\n").unwrap();
 
-        let error = resolve(None, &root, true).await.unwrap_err();
-        assert!(
-            matches!(error, ConfigError::Parse(_)),
-            "expected a parse error, got {error:?}"
-        );
+        let config = resolve(None, &root, true).await.unwrap();
+        assert_eq!(config.mechanism, Mechanism::Os);
 
         let _ = std::fs::remove_dir_all(&root);
     }

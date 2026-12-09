@@ -124,6 +124,7 @@ const MECHANISM: Choice = Choice {
     options: &[
         (keys::MECHANISM_OS, "OS"),
         (keys::MECHANISM_CONTAINER, "Container"),
+        (keys::MECHANISM_MICROVM, "MicroVM"),
     ],
 };
 
@@ -613,6 +614,7 @@ static SANDBOX: &[Field] = &[
         Kind::Choice(MECHANISM),
     ),
     field(keys::SANDBOX_IMAGE, "Image", Kind::Text),
+    field(keys::SANDBOX_MICROVM_IMAGE, "MicroVM image", Kind::Text),
     field(keys::SANDBOX_RUNTIME, "Runtime", Kind::Text),
     field(keys::SANDBOX_MEMORY_MB, "Memory (MiB)", Kind::Text),
     field(keys::SANDBOX_CPUS, "CPUs", Kind::Text),
@@ -678,7 +680,9 @@ mod tests {
             for (value, _) in choice.options {
                 let ok = match field.key {
                     keys::SANDBOX_MECHANISM => {
-                        *value == keys::MECHANISM_OS || *value == keys::MECHANISM_CONTAINER
+                        *value == keys::MECHANISM_OS
+                            || *value == keys::MECHANISM_CONTAINER
+                            || *value == keys::MECHANISM_MICROVM
                     }
                     keys::SANDBOX_NETWORK => {
                         *value == keys::NETWORK_ON || *value == keys::NETWORK_OFF
@@ -741,7 +745,7 @@ mod tests {
         // The two appended pages read from app state and write nothing.
         assert!(Section::Mcp.fields().is_empty());
         assert!(Section::Audit.fields().is_empty());
-        assert_eq!(Section::Sandbox.fields().len(), 13);
+        assert_eq!(Section::Sandbox.fields().len(), 14);
     }
 
     #[test]
@@ -791,9 +795,13 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_choice_wraps_between_its_two_values() {
+    fn a_fixed_choice_wraps_through_its_values() {
         assert_eq!(MECHANISM.next(Some("os")).as_deref(), Some("container"));
-        assert_eq!(MECHANISM.next(Some("container")).as_deref(), Some("os"));
+        assert_eq!(
+            MECHANISM.next(Some("container")).as_deref(),
+            Some("microvm")
+        );
+        assert_eq!(MECHANISM.next(Some("microvm")).as_deref(), Some("os"));
         assert_eq!(NETWORK.label(Some("on")), "Sandboxed");
         assert_eq!(NETWORK.label(Some("off")), "Open");
     }

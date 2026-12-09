@@ -34,7 +34,8 @@ file_open_command = "zed {file_path}:{line}"
 web_search_approval = "on"
 web_fetch_approval = "on"
 sandbox_mechanism = "os"
-sandbox_image = "robi/agent:0.1.0"
+sandbox_image = "cgundlach13/robi-agent:0.1.0"
+sandbox_microvm_image = "robi/agent-docker:1"
 sandbox_runtime = "runsc"
 sandbox_memory_mb = "4096"
 sandbox_cpus = "2"
@@ -97,22 +98,40 @@ files and later reads always agree.
 | `file_open_command` | no | none | The command `custom` runs. One line. `{file_path}` is the absolute path and `{line}` is the 1-based line. A click with no line drops `{line}` and a colon before it. A folder is passed as `{file_path}` with no line. The line is split on whitespace into arguments; double quotes group one argument. It is not a shell command. Robi waits up to 10 seconds. A program still running then has started. A failure to start, or a non-zero exit inside that window, is shown where the click was. |
 | `web_search_approval` | no | `on` | `on` asks before every `web_search`. `off` runs the search without a card. Read when the session actor starts. |
 | `web_fetch_approval` | no | `on` | `on` asks the first time a host is fetched in the session. `off` fetches without a card. Read when the session actor starts. |
-| `sandbox_mechanism` | no | `os` | `os` runs commands under Seatbelt on macOS or bubblewrap on Linux. `container` runs them in a gVisor container over the Docker API. Read before every `shell` command. |
-| `sandbox_image` | no | `robi/agent:0.1.0` | Image the container starts from, as `repo/name[:tag]`. Whitespace and a leading `-` are refused. Read when the container is created and re-resolved on every command. |
+| `sandbox_mechanism` | no | `os` | `os` runs commands under Seatbelt on macOS or bubblewrap on Linux. `container` runs them in a gVisor container over the Docker API. `microvm` runs each session in a libkrun virtual machine with its own Docker daemon. It needs Apple silicon or Linux with `/dev/kvm`, the runtime from `make microvm-runtime`, and a worktree session. It refuses a root session, a deny rule or a floor file inside a shared directory, a git remote with credentials in its URL, and `services`. Read before every `shell` command. |
+| `sandbox_image` | no | `cgundlach13/robi-agent:0.1.0` | Image the container starts from, as `repo/name[:tag]`. Whitespace and a leading `-` are refused. Read when the container is created and re-resolved on every command. The microVM never boots it. |
+| `sandbox_microvm_image` | no | `robi/agent-docker:1` | Registry image the microVM boots, as `repo/name[:tag]`. It must run Docker (see [What a custom image must contain](../design/tools/microvm-sandbox.md#what-a-custom-image-must-contain)). Whitespace, a leading `-`, and anything that names a host path (`/`, `~`, `./`, `../`, a drive letter) are refused: a local archive is named per workspace with `image_archive` in `[microvm]`. Read before every `shell` command; a change reboots the session's VM. |
 | `sandbox_runtime` | no | `runsc` | A runtime name in the daemon's runtime map, up to 64 characters of `[A-Za-z0-9_.-]`. |
 | `sandbox_memory_mb` | no | `4096` | Container memory limit in MiB, a whole number from 512 to 65536. |
 | `sandbox_cpus` | no | `2` | Container CPU limit in whole CPUs, from 1 to the machine's CPU count. |
 | `sandbox_pids_limit` | no | `512` | Most processes the container may run at once, a whole number from 64 to 8192. |
 | `sandbox_network` | no | `on` | `on` keeps the container's network sandboxed: no interface unless a single command is approved for egress, or the workspace joins a service network. `off` gives every sandboxed command full outbound networking through the daemon's NAT, and no approval card appears for egress because there is nothing left to grant. Global only: a workspace file cannot change it. |
-| `sandbox_project_files` | no | `off` | `on` lets a workspace's `.robi/sandbox.toml` narrow the sandbox values above, and name services and `[env]` entries that have no global key. `off` ignores the file. A project file can never choose `sandbox_mechanism`. With `on`, the file's `[files]` table can also open named floor files such as `.env.local` under every mechanism, once the user approves that list on a `shell` card, and hide others. |
+| `sandbox_project_files` | no | `off` | `on` lets a workspace's `.robi/sandbox.toml` narrow the sandbox values above, and name services and `[env]` entries that have no global key. `off` ignores the file. The file's `mechanism` (`os`, `container`, or `microvm`) replaces `sandbox_mechanism` for that workspace only once the user approves it on a `shell` card; a different value asks again. With `on`, the file's `[files]` table can also open named floor files such as `.env.local` under every mechanism, once the user approves that list on a `shell` card, and hide others. |
 | `worktree_branch_prefix` | no | `robi/` | Branch prefix for a session's worktree. The workspace table's `branch_prefix` wins, then this. May contain `/`; must pass `git check-ref-format --branch` once a name is appended. |
 | `worktree_max_per_workspace` | no | `8` | Live worktrees one workspace may hold, 1 to 64. Removed and merged trees do not count. Over it the submit is refused, naming the least recently used session that has one and pointing at the worktrees list. Not on either settings page; edit `config.toml`. |
 | `worktree_idle_days` | no | `14` | Days a tree may sit idle before the idle job removes it, keeping its chat and saving uncommitted work. 0 to 365; `0` keeps idle trees. |
 | `worktree_merge_strategy` | no | `rebase` | The strategy the merge dialog starts on: `merge`, `squash`, or `rebase`. |
 | `worktree_host_setup` | no | `on` | `off` refuses every `[worktrees.host]` section on this machine and never runs its teardown. `on` lets the approval card ask, which is the only thing that ever lets repository code run outside the sandbox. |
 
-The container keys are read only when `sandbox_mechanism` is `container`; they are
-otherwise stored and unused. The **Settings → Sandbox** screen writes all eight.
+The container keys are read only when `sandbox_mechanism` is `container` or `microvm`
+(the VM uses `sandbox_memory_mb` and `sandbox_cpus`; `sandbox_image`,
+`sandbox_runtime`, and `sandbox_pids_limit` do not apply to it); they are otherwise
+stored and unused. The VM's image is `sandbox_microvm_image`, or the `[microvm]`
+table of `.robi/sandbox.toml`:
+
+```toml
+[microvm]
+image = "ghcr.io/acme/agent-docker:3"     # a registry reference, or
+# image_archive = ".robi/images/agent.tar" # a `docker save` or OCI archive
+```
+
+Set one of the two. A relative `image_archive` is joined to the workspace root; an
+absolute one is allowed, `~` is not. Robi imports the archive into the microVM's own
+image cache and imports it again when the file's contents change. The table is checked
+under every mechanism and used only by `microvm`. See
+[The image](../design/tools/microvm-sandbox.md#the-image). Under `microvm`,
+`sandbox_network = "off"` opens `public` for every call, and the host, private
+ranges, and cloud metadata stay unreachable either way. The **Settings → Sandbox** screen writes all nine.
 
 `config.toml` may also hold `worktree_setup_grants`: the `[worktrees]` setup digests
 the user approved, space separated. The worktree route writes it, never the settings
@@ -124,6 +143,12 @@ user approved, as space-separated SHA-256 digests of the workspace path and its
 entries. The `shell` tool writes it. It is not on the list above, so the HTTP
 routes cannot read or write it. Remove a digest, or the key, to be asked again.
 See [Opening protected files](../design/tools/container-sandbox.md#opening-protected-files).
+
+`config.toml` may also hold `sandbox_mechanism_grants`: the workspace `mechanism`
+values the user approved, as space-separated SHA-256 digests of the workspace path
+and the value. The `shell` tool writes it, and the HTTP routes cannot read or write
+it. Remove a digest, or the key, to be asked again. See
+[Choosing the mechanism per workspace](../design/tools/container-sandbox.md#choosing-the-mechanism-per-workspace).
 
 Any key not on this list is refused. `lsp` is gone with the language-server
 tools (S4): writing it returns `unknown setting: lsp`. MCP reads

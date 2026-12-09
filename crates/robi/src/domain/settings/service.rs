@@ -108,18 +108,20 @@ impl SettingsService {
         {
             return Err(ServiceError::BadRequest(format!("{key} must be on or off")));
         }
-        // A sandbox setting chooses a mechanism and a network posture. Both are
-        // two-value, and the wrong value must not be stored silently: an
+        // A sandbox setting chooses a mechanism and a network posture. The wrong
+        // value must not be stored silently: an
         // unreadable one falls back to the narrower default at resolve time,
         // which hides the mistake.
         if key == keys::SANDBOX_MECHANISM
             && value != keys::MECHANISM_OS
             && value != keys::MECHANISM_CONTAINER
+            && value != keys::MECHANISM_MICROVM
         {
             return Err(ServiceError::BadRequest(format!(
-                "{key} must be {} or {}",
+                "{key} must be {}, {}, or {}",
                 keys::MECHANISM_OS,
-                keys::MECHANISM_CONTAINER
+                keys::MECHANISM_CONTAINER,
+                keys::MECHANISM_MICROVM
             )));
         }
         if key == keys::SANDBOX_NETWORK && value != keys::NETWORK_ON && value != keys::NETWORK_OFF {
@@ -136,7 +138,16 @@ impl SettingsService {
             super::open_command::validate_open_command(&value).map_err(ServiceError::BadRequest)?;
         }
         if key == keys::SANDBOX_IMAGE {
-            validate_image(&value)?;
+            validate_image(key, &value)?;
+        }
+        if key == keys::SANDBOX_MICROVM_IMAGE {
+            validate_image(key, &value)?;
+            if keys::looks_like_host_path(&value) {
+                return Err(ServiceError::BadRequest(format!(
+                    "{key} must be a registry image, not a host path, got {value}. \
+                     Name a local archive with image_archive in .robi/sandbox.toml"
+                )));
+            }
         }
         if key == keys::SANDBOX_RUNTIME && !is_container_name(&value) {
             return Err(ServiceError::BadRequest(format!(
@@ -195,15 +206,14 @@ fn require_known(key: &str) -> Result<crate::domain::settings::keys::KnownSettin
 ///
 /// Not a shell word, so this rejects whitespace and a leading dash rather than
 /// trying to parse a full reference grammar.
-fn validate_image(value: &str) -> Result<(), ServiceError> {
+fn validate_image(key: &str, value: &str) -> Result<(), ServiceError> {
     let ok =
         !value.is_empty() && !value.starts_with('-') && !value.chars().any(char::is_whitespace);
     if ok {
         Ok(())
     } else {
         Err(ServiceError::BadRequest(format!(
-            "{} must look like `repo/name[:tag]`, got {value}",
-            keys::SANDBOX_IMAGE
+            "{key} must look like `repo/name[:tag]`, got {value}"
         )))
     }
 }
@@ -330,6 +340,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_mechanism_accepts_its_three_values_and_nothing_else() {
+        let service = service();
+        for value in ["os", "container", "microvm"] {
+            service
+                .set(keys::SANDBOX_MECHANISM, value.into(), false)
+                .await
+                .unwrap();
+        }
+        let error = service
+            .set(keys::SANDBOX_MECHANISM, "firecracker".into(), false)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            ServiceError::BadRequest("sandbox_mechanism must be os, container, or microvm".into())
+        );
+    }
+
+    #[tokio::test]
     async fn get_many_returns_keys_in_request_order() {
         let service = service();
         let settings = service
@@ -353,6 +382,29 @@ mod tests {
             error,
             ServiceError::BadRequest("value must not be empty".into())
         );
+    }
+
+    #[tokio::test]
+    async fn the_microvm_image_must_be_a_registry_reference() {
+        let service = service();
+        for value in ["/", "./rootfs", "~/agent", "C:/rootfs"] {
+            let error = service
+                .set(keys::SANDBOX_MICROVM_IMAGE, value.into(), false)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(&error, ServiceError::BadRequest(message) if message.contains("not a host path")),
+                "{value}: {error:?}"
+            );
+        }
+        service
+            .set(
+                keys::SANDBOX_MICROVM_IMAGE,
+                "ghcr.io/acme/vm:3".into(),
+                false,
+            )
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

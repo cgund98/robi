@@ -15,6 +15,7 @@ help:
 	@echo "  make openapi-spec  - write $(OPENAPI_SPEC)"
 	@echo "  make docs          - build the mdBook documentation"
 	@echo "  make docs-serve    - serve the docs locally and open a browser"
+	@echo "  make microvm-runtime - fetch the pinned microsandbox runtime for the microvm sandbox"
 	@echo "  make specs         - check the Quint state specs (needs quint)"
 
 .PHONY: api
@@ -52,6 +53,10 @@ test:
 	# The `tui` feature is off by default, so the workspace run above never
 	# compiles it.
 	$(CARGO) test -p robi --features tui
+
+.PHONY: microvm-runtime
+microvm-runtime:
+	scripts/microvm-runtime.sh
 
 .PHONY: openapi-spec
 openapi-spec:

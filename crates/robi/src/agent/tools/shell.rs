@@ -163,9 +163,17 @@ impl Tool for Shell {
         {
             return ApprovalDecision::AllowImmediately;
         }
-        // The workspace's `[files]` table opens floor files, and the user has not
-        // approved this list yet. The card says so through `approval_reason`.
-        if self.ctx.workspace_files().await.pending_reason().is_some() {
+        // The workspace's `[files]` table opens floor files, or its `mechanism`
+        // differs from the user's, and the user has not approved it yet. The
+        // card says so through `approval_reason`.
+        if self.ctx.workspace_files().await.pending_reason().is_some()
+            || self
+                .ctx
+                .workspace_mechanism()
+                .await
+                .pending_reason()
+                .is_some()
+        {
             return ApprovalDecision::NeedsApproval;
         }
         if self.read_only() {
@@ -197,8 +205,30 @@ impl Tool for Shell {
         ApprovalDecision::AllowImmediately
     }
 
-    async fn approval_reason(&self, _args: &Value) -> Option<String> {
-        self.ctx.workspace_files().await.pending_reason()
+    async fn approval_reason(&self, args: &Value) -> Option<String> {
+        let mechanism = self.ctx.workspace_mechanism().await;
+        let mut parts: Vec<String> = Vec::new();
+        parts.extend(mechanism.pending_reason());
+        parts.extend(self.ctx.workspace_files().await.pending_reason());
+        // A microVM's policy is fixed when it boots, so approving the network for
+        // one call opens it for the session. The card has to say so. Approving
+        // this card also approves a pending `mechanism`, so it is the intended
+        // mechanism that decides.
+        let network = args.get("network").and_then(Value::as_str) == Some("unrestricted");
+        if network
+            && mechanism.intended() == crate::agent::sandbox::container::config::Mechanism::MicroVm
+        {
+            parts.push(
+                "Network access stays open for the rest of this session, not just this call. \
+                 The host, private ranges, and cloud metadata stay unreachable."
+                    .to_owned(),
+            );
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join("\n"))
+        }
     }
 
     async fn execute(&self, args: Value, run: ToolRun) -> Result<Value, ToolError> {
@@ -235,11 +265,27 @@ impl Tool for Shell {
                     "sandbox could not be applied: {error}"
                 )));
             }
-            // The approval covers the list the card showed. A list edited since
-            // has a different reason, stays unapproved, and its files stay masked.
+            // The approval covers what the card showed. A list or a mechanism
+            // edited since has a different reason, stays unapproved, and the
+            // files stay masked or the global mechanism stays. The card may hold
+            // several reasons, so each is looked for in it.
+            let shown = run.approval_reason.as_deref().unwrap_or_default();
             if let Some(reason) = files.pending_reason() {
-                if run.approval_reason.as_deref() == Some(reason.as_str()) {
+                if shown.contains(reason.as_str()) {
                     self.ctx.grant_workspace_files(&files.digest).await?;
+                }
+            }
+            let mechanism = self.ctx.workspace_mechanism().await;
+            if let Some(error) = &mechanism.error {
+                return Err(ToolError::Failed(format!(
+                    "sandbox could not be applied: {error}"
+                )));
+            }
+            if let Some(reason) = mechanism.pending_reason() {
+                if shown.contains(reason.as_str()) {
+                    self.ctx
+                        .grant_workspace_mechanism(&mechanism.digest)
+                        .await?;
                 }
             }
         }
@@ -432,9 +478,10 @@ impl Tool for Shell {
             self.ctx.session_id,
         );
         let request = {
-            let settings = self.ctx.settings.clone();
-            let mechanism =
-                crate::agent::sandbox::container::config::mechanism(settings.as_deref()).await;
+            // The global `sandbox_mechanism`, or the workspace's own once the
+            // user approved it. Read after the grant above, so the approving call
+            // already runs under it.
+            let mechanism = self.ctx.workspace_mechanism().await.effective();
             // A project file is opt-in: `sandbox_project_files` must be on before a
             // checked-in `sandbox.toml` can name an image or widen egress.
             let project_files_on = self
@@ -447,6 +494,7 @@ impl Tool for Shell {
                 .with_project_dir(&self.ctx.workspace_root)
                 .with_mechanism(mechanism)
                 .with_registry(crate::agent::sandbox::container::Registry::global())
+                .with_microvm_registry(crate::agent::sandbox::microvm::Registry::global())
         };
         let output = launch(request).await.map_err(ToolError::Failed)?;
         drop(temp_guard);
@@ -462,6 +510,10 @@ impl Tool for Shell {
         // call: the model can see it already starts there.
         if let Some(cwd) = &output.cwd {
             payload["cwd"] = json!(cwd);
+        }
+        // Said once, by the call that opened the network for the session.
+        if let Some(notice) = &output.notice {
+            payload["notice"] = json!(notice);
         }
         if profile.sandboxed {
             if let Some(hint) = blocked_hint(&output.stderr, &self.ctx.root) {
@@ -606,6 +658,7 @@ fn path_in_denial(line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::sandbox::container::config::Mechanism;
     use crate::agent::tools::test_harness::harness;
     use tokio_util::sync::CancellationToken;
 
@@ -908,6 +961,85 @@ mod tests {
                 .contains("from-env-test"),
             "{stale}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_workspace_mechanism_waits_for_approval_and_shares_the_card_with_files() {
+        use crate::domain::settings::keys;
+        let harness = harness().await;
+        std::fs::write(harness.root.join(".env.local"), "TOKEN=from-env-local\n").unwrap();
+        let (ctx, store) = files_context(
+            &harness,
+            "mechanism = \"os\"\n[files]\nallow_read = [\".env.local\"]\n",
+        )
+        .await;
+        // The user chose the container; the workspace asks for `os`.
+        store
+            .set(keys::SANDBOX_MECHANISM, "container".to_owned(), false)
+            .await
+            .unwrap();
+        let tool = Shell::new(Arc::clone(&ctx), ShellAccess::ReadWrite);
+        let args = json!({"command": "cat .env.local"});
+
+        assert_eq!(
+            tool.requires_approval(&args).await,
+            ApprovalDecision::NeedsApproval
+        );
+        let reason = tool.approval_reason(&args).await.expect("a reason");
+        assert!(reason.contains("mechanism = \"os\""), "{reason}");
+        assert!(reason.contains("\"container\""), "{reason}");
+        assert!(reason.contains("read        .env.local"), "{reason}");
+        assert_eq!(
+            ctx.workspace_mechanism().await.effective(),
+            Mechanism::Container
+        );
+
+        // One card, both approvals: the call runs under `os` and opens the file.
+        let ran = tool
+            .execute(args.clone(), approved(Some(reason)))
+            .await
+            .unwrap();
+        assert_eq!(ran["exit_code"], 0, "{ran}");
+        assert!(
+            ran["stdout"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("from-env-local"),
+            "{ran}"
+        );
+        assert_eq!(ctx.workspace_mechanism().await.effective(), Mechanism::Os);
+        assert_eq!(
+            tool.requires_approval(&args).await,
+            ApprovalDecision::AllowImmediately
+        );
+
+        // A changed value is a new question, and until it is answered the
+        // user's mechanism stands.
+        std::fs::write(
+            harness.root.join(".robi/sandbox.toml"),
+            "mechanism = \"microvm\"\n[files]\nallow_read = [\".env.local\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            tool.requires_approval(&args).await,
+            ApprovalDecision::NeedsApproval
+        );
+        assert_eq!(
+            ctx.workspace_mechanism().await.effective(),
+            Mechanism::Container
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unknown_workspace_mechanism_refuses_the_call() {
+        let harness = harness().await;
+        let (ctx, _) = files_context(&harness, "mechanism = \"firecracker\"\n").await;
+        let tool = Shell::new(ctx, ShellAccess::ReadWrite);
+        let err = tool
+            .execute(json!({"command": "true"}), approved(None))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("firecracker"), "{err}");
     }
 
     #[tokio::test]

@@ -994,6 +994,11 @@ impl Worktrees {
         crate::agent::sandbox::container::Registry::global()
             .release(session)
             .await;
+        // A microVM shares the tree through virtio-fs, which does not follow a
+        // directory made again at the same path either.
+        crate::agent::sandbox::microvm::Registry::global()
+            .release(session)
+            .await;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1043,12 +1048,19 @@ impl Worktrees {
             deny_reads: Vec::new(),
             deny_writes: Vec::new(),
         };
-        let mechanism =
-            crate::agent::sandbox::container::config::mechanism(self.settings.as_deref()).await;
         let project_files_on = self
             .setting(keys::SANDBOX_PROJECT_FILES)
             .await
             .is_some_and(|value| value == keys::PROJECT_FILES_ON);
+        // The workspace's own `mechanism` once the user approved it on a `shell`
+        // card; setup shows no card, so until then the global one applies.
+        let mechanism = crate::agent::sandbox::project_mechanism::resolve(
+            self.settings.as_deref(),
+            workspace_root,
+            project_files_on,
+        )
+        .await
+        .effective();
         let registry = crate::agent::sandbox::container::Registry::global();
         let commands = sandbox.setup.commands();
         let total = commands.len();
@@ -1065,7 +1077,8 @@ impl Worktrees {
             .with_settings(self.settings.as_deref(), project_files_on)
             .with_project_dir(workspace_root)
             .with_mechanism(mechanism)
-            .with_registry(registry);
+            .with_registry(registry)
+            .with_microvm_registry(crate::agent::sandbox::microvm::Registry::global());
             let outcome = crate::agent::sandbox::launch(launch).await;
             log.command(command, &outcome).await;
             match &outcome {

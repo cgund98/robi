@@ -4487,7 +4487,7 @@ fn the_sandbox_section_shows_the_defaults_the_first_read_wrote() {
         screen.contains("OS"),
         "the mechanism is a word, not `os`: {screen}"
     );
-    assert!(screen.contains("robi/agent:0.1.0"), "{screen}");
+    assert!(screen.contains("cgundlach13/robi-agent:0.1.0"), "{screen}");
     assert!(screen.contains("Memory (MiB)"), "{screen}");
     assert!(screen.contains("4096"), "{screen}");
     assert!(

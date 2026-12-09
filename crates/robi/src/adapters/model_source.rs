@@ -214,9 +214,32 @@ impl ModelSource for SettingsModelSource {
         };
         // Resolved before the blocking call: the prompt needs to know whether the
         // workspace will be mounted at `/workspace` or stay at its host path.
-        let container_sandbox =
-            crate::agent::sandbox::container::config::mechanism(Some(self.settings.as_ref())).await
-                == crate::agent::sandbox::Mechanism::Container;
+        // A workspace's own `mechanism` counts even before it is approved: a
+        // sandboxed command cannot run until its card is answered, and it then
+        // runs under that mechanism.
+        let container_sandbox = match &workspace {
+            Some(root) => {
+                let project_files_on = self
+                    .settings
+                    .get(keys::SANDBOX_PROJECT_FILES)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|setting| setting.value == keys::PROJECT_FILES_ON);
+                crate::agent::sandbox::project_mechanism::resolve(
+                    Some(self.settings.as_ref()),
+                    &crate::agent::worktree::paths::workspace_root_of(root),
+                    project_files_on,
+                )
+                .await
+                .intended()
+            }
+            None => {
+                crate::agent::sandbox::container::config::mechanism(Some(self.settings.as_ref()))
+                    .await
+            }
+        }
+        .is_isolated();
         let tools_for_prompt = Arc::clone(&tools);
         settings.system_prompt = crate::agent::blocking::call(move || {
             crate::agent::prompt::assemble_session(crate::agent::prompt::SessionPrompt {

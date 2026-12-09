@@ -1131,7 +1131,7 @@ column rail would leave the pane nothing to show.
 | `Text` | models, numbers (`worktree_idle_days` among them), URLs, the three path lists, the container's image and runtime | the buffer, or `remove(key)` when it is empty |
 | `Secret` | the four credentials | the buffer, and **nothing** when it is empty |
 | `Toggle` | the five `on`/`off` keys plus `sandbox_project_files` | the flipped word |
-| `Choice` | the four effort keys (optional), `sandbox_mechanism`, `sandbox_network`, `worktree_merge_strategy` (fixed) | the next value, wrapping |
+| `Choice` | the four effort keys (optional), `sandbox_mechanism` (`os`, `container`, `microvm`), `sandbox_network`, `worktree_merge_strategy` (fixed) | the next value, wrapping |
 
 `Choice` exists because a stored value is not always a word a reader recognises —
 `sandbox_network` is `on` and means `Sandboxed` — and because it makes a mistake
@@ -1143,7 +1143,7 @@ keys the service would otherwise answer with a `400`.
 **An empty value deletes, and the default returns.** `SettingsService::set`
 refuses an empty string, so "clear this" is `remove(key)`; the read that follows
 writes the key's default back through the store. For the container's five fields
-that is `robi/agent:0.1.0`, `runc`, `4096`, `2`, `512`. The GUI cannot do this:
+that is `cgundlach13/robi-agent:0.1.0`, `runc`, `4096`, `2`, `512`. The GUI cannot do this:
 its `onBlur` cannot tell "cleared" from "unchanged", so it reverts. A terminal has
 an explicit `Enter`, which can.
 
@@ -1621,7 +1621,7 @@ collapsed directories, docs-tray width, UI scale.
   six section titles to `SettingsLayout.tsx`'s pages.
 - the surface: `Ctrl-,` and `/settings` land on General with the rail's six
   titles; the Sandbox page shows the defaults the first read wrote (`OS`,
-  `robi/agent:0.1.0`, `4096`, `Sandboxed`, `off`); a 50-column frame folds the rail
+  `cgundlach13/robi-agent:0.1.0`, `4096`, `Sandboxed`, `off`); a 50-column frame folds the rail
   and names the section in the title. A stored credential draws bullets and
   `plain(key)` is `None`, which is the reduction asserted rather than assumed.
 - the writes: the second `Enter` sends exactly one `SaveSetting` with the

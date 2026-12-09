@@ -47,6 +47,18 @@ pub fn workspace_dir(workspace_root: &Path) -> PathBuf {
     workspace_root.join(WORKTREES_DIR)
 }
 
+/// The workspace root a session root belongs to: the main checkout for a tree
+/// at `<workspace>/.robi/worktrees/<id>`, and the root itself otherwise. Path
+/// logic only; a tree made under an older location maps to itself.
+pub fn workspace_root_of(session_root: &Path) -> PathBuf {
+    session_root
+        .parent()
+        .filter(|parent| parent.ends_with(WORKTREES_DIR))
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .map_or_else(|| session_root.to_path_buf(), Path::to_path_buf)
+}
+
 /// The setup log beside a worktree: `<worktree>.log`.
 ///
 /// Every setup command and its full output, appended. Beside the tree for the
@@ -78,6 +90,15 @@ pub fn snapshot_ref(session: SessionId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tree_maps_to_its_workspace_and_a_root_to_itself() {
+        let root = Path::new("/repo/app");
+        let tree = worktree_path(root, SessionId::new());
+        assert_eq!(workspace_root_of(&tree), root);
+        assert_eq!(workspace_root_of(root), root);
+        assert_eq!(workspace_root_of(Path::new("/")), Path::new("/"));
+    }
     use uuid::Uuid;
 
     #[test]

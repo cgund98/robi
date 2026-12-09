@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+#
+# Build the microVM guest image on this machine and export it as an archive
+# under .robi/images. Point a workspace at the result to validate the microvm
+# sandbox locally:
+#
+#   ./.robi/build_vm.ssh
+#
+# then in .robi/sandbox.toml:
+#
+#   [microvm]
+#   image_archive = ".robi/images/agent-docker-arm64.tar"
+#
+# The image is built from resources/docker/agent-docker.Dockerfile. The base it
+# builds on is cgundlach13/robi-agent:0.1.0, the same image the container
+# sandbox uses.
+#
+# Environment overrides:
+#   PLATFORM   buildx platform (default: this host's architecture)
+#   BASE       agent base image the Dockerfile builds FROM
+#   TAG        image tag written into the archive
+#
+# Robi does not read the local Docker daemon. The archive is how the image
+# reaches the VM. Building for a foreign platform needs qemu emulation set up
+# first; building for this host does not.
+set -euo pipefail
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+repo_root=$(cd -- "$script_dir/.." && pwd)
+
+platform=${PLATFORM:-}
+if [ -z "$platform" ]; then
+  case "$(uname -m)" in
+    arm64 | aarch64) platform=linux/arm64 ;;
+    x86_64 | amd64) platform=linux/amd64 ;;
+    *)
+      echo "unknown host arch '$(uname -m)'; set PLATFORM=linux/arm64 or linux/amd64" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+base=${BASE:-cgundlach13/robi-agent:0.1.0}
+tag=${TAG:-robi/agent-docker:dev}
+archive="$repo_root/.robi/images/agent-docker-${platform#linux/}.tar"
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "docker is required and was not found on PATH" >&2
+  exit 1
+fi
+if ! docker buildx version >/dev/null 2>&1; then
+  echo "docker buildx is required; install the plugin or run 'docker buildx install'" >&2
+  exit 1
+fi
+
+if ! docker info >/dev/null 2>&1; then
+  echo "cannot reach the Docker daemon; start Docker and try again" >&2
+  exit 1
+fi
+
+mkdir -p "$(dirname -- "$archive")"
+
+# `type=docker` writes a `docker save` tarball straight to the file, so the
+# image never has to be loaded into the daemon. The context is the Dockerfile's
+# directory: it copies dockerd-entrypoint.sh from there and nothing else.
+docker buildx build \
+  --platform "$platform" \
+  --build-arg BASE="$base" \
+  --tag "$tag" \
+  --file "$repo_root/resources/docker/agent-docker.Dockerfile" \
+  --output "type=docker,dest=$archive" \
+  "$repo_root/resources/docker"
+
+echo
+echo "Wrote $archive ($platform)."
+echo
+echo "Add this to .robi/sandbox.toml:"
+echo
+echo "  [microvm]"
+echo "  image_archive = \"${archive#"$repo_root"/}\""

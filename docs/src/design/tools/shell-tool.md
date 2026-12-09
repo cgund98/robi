@@ -106,7 +106,11 @@ flowchart TD
 This table describes the default `os` mechanism, which ships and stays the
 default. A second mechanism runs the command in a gVisor container over the
 Docker API, on macOS as well as Linux; `sandbox_mechanism` selects it. See
-[container-sandbox.md](container-sandbox.md).
+[container-sandbox.md](container-sandbox.md). A third runs it in a libkrun virtual
+machine with its own Docker daemon, for worktree sessions on Apple silicon and on
+Linux with KVM; see [microvm-sandbox.md](microvm-sandbox.md). Under `microvm` an
+approved `network: "unrestricted"` call opens the network for the rest of the
+session, and the tool result carries a `notice` saying so.
 
 ### Filesystem
 
@@ -183,6 +187,11 @@ in `.robi/sandbox.toml`, under every mechanism. Opening needs
 [Opening protected files](container-sandbox.md#opening-protected-files).
 When a denial names a floor file, the tool result's `hint` points at that
 table.
+
+The same file can set the workspace's own `mechanism`. It replaces
+`sandbox_mechanism` for that workspace once the user approves it on a card, and
+one card can approve it together with a `[files]` list; see
+[Choosing the mechanism per workspace](container-sandbox.md#choosing-the-mechanism-per-workspace).
 
 ### Network
 

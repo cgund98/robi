@@ -40,7 +40,10 @@ sudo apt install bubblewrap
 
 The `container` sandbox is separate and optional. It needs a Docker daemon and
 the `sandbox_mechanism = "container"` setting; without either, the default
-mechanism runs and the container setting is not used.
+mechanism runs and the container setting is not used. The `microvm` sandbox is a
+third value of the same setting: the **MECHANISM** field in the settings screen
+cycles `os`, `container`, `microvm`. It needs the runtime from
+`make microvm-runtime` and refuses a session that is not in its own worktree.
 
 ## Run it
 

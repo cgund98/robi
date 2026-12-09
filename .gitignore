@@ -32,6 +32,7 @@ robi.db-shm
 #.idea/
 .gopi/plans
 .robi/plans
+.robi/images
 
 # mdBook build output
 docs/book/

@@ -10,6 +10,7 @@
 - [Reviewing changes with git](guides/code-review.md)
 - [MCP servers](guides/mcp-servers.md)
 - [Session worktrees](guides/worktrees.md)
+- [Your own microVM image](guides/microvm-image.md)
 - [Releases](guides/releases.md)
 
 # Concepts
@@ -55,6 +56,7 @@
         - [Path rules and grants](design/tools/path-rules.md)
         - [Shell tool](design/tools/shell-tool.md)
         - [Container sandbox](design/tools/container-sandbox.md)
+        - [MicroVM sandbox](design/tools/microvm-sandbox.md)
         - [Web tools](design/tools/web-tools.md)
     - [Workspace]()
         - [Context and compaction](design/workspace/context-management.md)

@@ -117,7 +117,7 @@ key, because a user writes it by hand and checks it into the repository.
 ```toml
 # <workspace>/.robi/sandbox.toml
 mechanism = "container"
-image = "robi/agent:1"
+image = "cgundlach13/robi-agent:0.1.0"
 runtime = "runc"
 memory_mb = 8192
 cpus = 4
@@ -131,8 +131,8 @@ project that changes `memory_mb` keeps the user's `image`.
 
 | Field | Global key | Global default | Range |
 |---|---|---|---|
-| `mechanism` | `sandbox_mechanism` | `os` | `os`, `container` |
-| `image` | `sandbox_image` | `robi/agent:1` | `repo/name[:tag]` |
+| `mechanism` | `sandbox_mechanism` | `os` | `os`, `container`, `microvm`; in the workspace file, only once approved. See [Choosing the mechanism per workspace](#choosing-the-mechanism-per-workspace) |
+| `image` | `sandbox_image` | `cgundlach13/robi-agent:0.1.0` | `repo/name[:tag]`; the container's only, never booted by `microvm` |
 | `runtime` | `sandbox_runtime` | `runc` | a name in the daemon's runtime map |
 | `memory_mb` | `sandbox_memory_mb` | `4096` | 512 to 65536 |
 | `cpus` | `sandbox_cpus` | `2` | 1 to the host CPU count |
@@ -141,6 +141,7 @@ project that changes `memory_mb` keeps the user's `image`.
 | `service_network` | — | unset | an existing Docker network; workspace file only |
 | `env` | — | empty | `KEY = "value"`; workspace file only |
 | `[files]` | — | empty | `allow_read`, `allow_write`, `hide`; workspace file only, under every mechanism. See [Opening protected files](#opening-protected-files) |
+| `[microvm]` | `sandbox_microvm_image` (reference only) | `robi/agent-docker:1` | one of `image` or `image_archive`; checked under every mechanism, used only by `microvm`. See [The image](microvm-sandbox.md#the-image) |
 
 The global keys join the existing whitelist in
 `domain/settings/keys.rs`; the values are strings there, so they reuse
@@ -171,8 +172,10 @@ cloned repository widen its own egress. A per-file hash acknowledgement, so one
 workspace can trust a file without trusting every other, is a later refinement;
 the machine-wide switch is the first version.
 
-`mechanism` is the exception: it is absent from the workspace file entirely. A
-repository does not get to decide whether its own code is containerised.
+`mechanism` needs more than the switch. It decides whether a repository's commands
+run in a container, a VM, or on the host, so a declaration that differs from the
+user's `sandbox_mechanism` also waits for an approval card, like the `[files]` allow
+lists. See [Choosing the mechanism per workspace](#choosing-the-mechanism-per-workspace).
 
 Resolution happens once per call, in this order:
 
@@ -295,6 +298,59 @@ runs with those files masked, and the next call asks.
 refuse it, and a sandboxed command with approved egress cannot approve its own
 list through the local API. Delete a digest, or the key, to ask again.
 
+A card can hold more than one reason: a pending `mechanism`, the `[files]` list,
+and the microVM's "network stays open" note. The shell records each pending grant
+whose reason appears in the text the card showed, so approving one card approves
+everything on it. (Before 2026-12-09 the `[files]` grant needed the card text to
+equal its reason exactly, so a card that also carried the microVM network note
+never recorded the grant.)
+
+#### Choosing the mechanism per workspace
+
+```toml
+# <workspace>/.robi/sandbox.toml
+mechanism = "microvm"   # os, container, or microvm
+```
+
+`sandbox::project_mechanism` reads the key from the workspace root's file, never
+from a session's worktree, whose copy the agent can edit. It applies only when:
+
+1. `sandbox_project_files` is `on`; and
+2. the value equals `sandbox_mechanism`, or the user approved it on a `shell`
+   card:
+
+```text
+This workspace's .robi/sandbox.toml sets mechanism = "os": sandboxed commands would
+run on this machine under Seatbelt or bubblewrap, outside any container or VM,
+instead of under your sandbox_mechanism, "microvm".
+```
+
+Approving records a SHA-256 of the canonical workspace path and the value in
+`sandbox_mechanism_grants`, which, like `sandbox_file_grants`, is not a known
+setting and is written only by the shell. The approving call already runs under
+the new mechanism. A different value asks again. A grant is for the value, not
+the pair: changing `sandbox_mechanism` later does not ask again.
+
+Until the card is approved, every sandboxed call asks, and any that run use the
+user's `sandbox_mechanism`. An unknown value (`mechanism = "vm"`) refuses every
+sandboxed call with the reason, as an invalid `[files]` table does; it never
+falls back to `os`. A downgrade is asked about the same way as an upgrade:
+the order of the mechanisms is not a strict ranking (only `microvm` runs
+Docker, only `os` works without a daemon or a VM), so the user decides each
+change.
+
+Three readers use it:
+
+| Reader | Mechanism used |
+|---|---|
+| `shell` dispatch | the approved declaration, else the global one |
+| Worktree `[worktrees.sandbox]` setup | the same; setup shows no card, so an unapproved declaration does not apply |
+| The system prompt's `/workspace` wording (`model_source.rs`) | the declaration, approved or not: a sandboxed call cannot run until its card is answered |
+
+`config::resolve` accepts the key so that `deny_unknown_fields` passes, and never
+applies it: `Config::mechanism` is set from the dispatch's choice in
+`launch_container` and `launch_microvm`.
+
 The read tools apply the allow lists only once a `shell` approval has recorded
 the grant. A subagent's `shell` cannot ask, so it is refused while the list is
 unapproved, and the parent agent runs the command instead.
@@ -318,17 +374,19 @@ the user to add it to [files].allow_read in .robi/sandbox.toml.
 
 **Settings → Sandbox** is a tab in `src/features/settings/SandboxSettings.tsx`,
 registered in `SettingsLayout.tsx` (`ITEMS`) and routed at `/settings/sandbox` in
-`src/app/SolidApp.tsx`. It reads and writes the eight keys through the generic
+`src/app/SolidApp.tsx`. It reads and writes the sandbox keys through the generic
 `/api/v1/settings` routes, so there is no sandbox-specific endpoint and no DTO:
-`SETTING_KEYS` in `src/api/settings.ts` names them and `getSettings` loads all
-eight in one request.
+`SETTING_KEYS` in `src/api/settings.ts` names them and `getSettings` loads them
+all in one request.
 
-The tab has four sections, in the order a user meets the decision:
+The sandbox sections, in the order a user meets the decision (the tab also holds
+Paths and Worktrees):
 
 | Section | Control | Keys |
 |---|---|---|
-| Mechanism | segmented `OS` / `Container` | `sandbox_mechanism` |
+| Mechanism | segmented `OS` / `Container` / `MicroVM` | `sandbox_mechanism` |
 | Container | image and runtime text fields, memory, CPU, and process-limit number fields | `sandbox_image`, `sandbox_runtime`, `sandbox_memory_mb`, `sandbox_cpus`, `sandbox_pids_limit` |
+| MicroVM | image text field | `sandbox_microvm_image` |
 | Network | segmented `Sandboxed` / `Open` | `sandbox_network` |
 | Project files | switch | `sandbox_project_files` |
 
@@ -1164,10 +1222,10 @@ The user performs these steps once per machine. The harness does the rest.
    runsc version release-20240916.0
    ```
 
-4. Build the agent image, or let the first call pull `robi/agent:1`:
+4. Build the agent image, or let the first call pull `cgundlach13/robi-agent:0.1.0`:
 
    ```sh
-   $ docker build -t robi/agent:1 \
+   $ docker build -t cgundlach13/robi-agent:0.1.0 \
        -f resources/docker/agent-base.Dockerfile resources/docker
    ```
 
@@ -1202,13 +1260,24 @@ $ curl -X PUT http://127.0.0.1:1431/api/v1/settings/sandbox_mechanism \
     -H 'content-type: application/json' -d '{"value":"container"}'
 ```
 
-The setting is global, not per workspace: `mechanism` is absent from
-`.robi/sandbox.toml`, so a repository cannot decide whether its own code is
-containerised. A workspace file tunes the container — image, limits, services,
+The setting is global. A workspace can declare its own `mechanism` in
+`.robi/sandbox.toml`, which applies only after the user approves it (see
+[Choosing the mechanism per workspace](#choosing-the-mechanism-per-workspace)).
+The rest of the workspace file tunes the container — image, limits, services,
 environment — for a machine that already runs one.
 
 The harness creates `robi-egress` and the cache volumes on first use. Remove them
 only when the user asks, with `docker network rm` or `docker volume rm`.
+
+A third value, `microvm`, runs each session in a virtual machine with its own
+Docker daemon, for work that needs `docker compose` to validate. The two differ in
+who draws the boundaries. Here the commands run as the host UID with no
+capabilities and Docker builds the mount table, so the harness can mask a floor
+file or deny a path. In the microVM the agent is root, so only the host's share
+table, network policy, environment, and disks hold, and a session that needs a mask
+is refused instead. It runs worktree sessions only, and `services` and
+`service_network` do not apply to it: the service runs in the guest. See
+[microvm-sandbox.md](microvm-sandbox.md).
 
 ## Rejected alternatives
 
@@ -1351,7 +1420,7 @@ only when the user asks, with `docker network rm` or `docker volume rm`.
   KiB. A `full_log` field on `CommandOutput`, written by the sandbox to the
   session directory and read by the compressor, would keep a 1 GiB build log
   without raising the tool-result ceiling.
-- **A project-pinned image.** `robi/agent:1` is one image for every repository.
+- **A project-pinned image.** `cgundlach13/robi-agent:0.1.0` is one image for every repository.
   A `.robi/agent.Dockerfile` in the workspace would let a project pin its
   toolchain without touching the global image.
 - **Rootless Docker and Podman.** `bollard` can reach a rootless socket. The

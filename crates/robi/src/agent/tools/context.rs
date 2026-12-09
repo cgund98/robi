@@ -151,6 +151,35 @@ impl ToolContext {
         }
     }
 
+    /// The workspace's `mechanism` declaration and whether it is approved.
+    ///
+    /// Read from the workspace root, not the session's worktree, like the rest
+    /// of the sandbox settings. Only the global value unless
+    /// `sandbox_project_files` is on.
+    pub async fn workspace_mechanism(
+        &self,
+    ) -> crate::agent::sandbox::project_mechanism::WorkspaceMechanism {
+        use crate::domain::settings::keys;
+        let project_files_on =
+            self.setting_value(keys::SANDBOX_PROJECT_FILES).await == keys::PROJECT_FILES_ON;
+        crate::agent::sandbox::project_mechanism::resolve(
+            self.settings.as_deref(),
+            &self.workspace_root,
+            project_files_on,
+        )
+        .await
+    }
+
+    /// Records the user's approval of one workspace `mechanism`.
+    pub async fn grant_workspace_mechanism(&self, digest: &str) -> Result<(), ToolError> {
+        let Some(settings) = &self.settings else {
+            return Ok(());
+        };
+        crate::agent::sandbox::project_mechanism::grant(settings.as_ref(), digest)
+            .await
+            .map_err(ToolError::Failed)
+    }
+
     /// Records the user's approval of one `[files]` allow list.
     pub async fn grant_workspace_files(&self, digest: &str) -> Result<(), ToolError> {
         use crate::domain::settings::keys;

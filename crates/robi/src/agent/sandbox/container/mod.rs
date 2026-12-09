@@ -322,6 +322,7 @@ impl Sandbox {
             truncated,
             killed,
             cwd: Some(cwd),
+            notice: None,
         })
     }
 

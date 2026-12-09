@@ -3,18 +3,21 @@
 //! The host builds the profile. The child cannot widen it. `robi-core` does
 //! not use this module.
 //!
-//! Two mechanisms run that profile. [`Mechanism::Os`] is Seatbelt on macOS and
+//! Three mechanisms run that profile. [`Mechanism::Os`] is Seatbelt on macOS and
 //! bubblewrap on Linux, and it is the default. [`Mechanism::Container`] is a
-//! gVisor container over the Docker API, available on both platforms. Neither
-//! replaces the other.
+//! gVisor container over the Docker API, available on both platforms.
+//! [`Mechanism::MicroVm`] is a libkrun virtual machine with its own Docker. None
+//! replaces the others.
 
 mod bwrap;
 pub mod container;
 mod env;
 mod launch;
 pub mod masks;
+pub mod microvm;
 mod profile;
 pub mod project_files;
+pub mod project_mechanism;
 mod seatbelt;
 
 pub use env::{command_env, install_path_wrappers, EnvInput};
@@ -52,6 +55,9 @@ pub struct CommandOutput {
     /// host's. The tool reports it so the model does not have to run `pwd` to
     /// learn where it is, and does not guess a `cd`.
     pub cwd: Option<String>,
+    /// A line the tool result should carry, beyond the output. Today: the first
+    /// approved call under `microvm` opened the network for the whole session.
+    pub notice: Option<String>,
 }
 
 /// Everything one call needs beyond the profile.
@@ -68,6 +74,8 @@ pub struct Launch<'a> {
     pub project_trusted: bool,
     /// The session's containers, reused across calls.
     pub registry: Option<&'a container::Registry>,
+    /// The session's microVMs, reused across calls.
+    pub microvm_registry: Option<&'a microvm::Registry>,
     /// Where `.robi/sandbox.toml` is read from: the workspace root. A worktree
     /// session's profile names its tree, whose copy of the file is whatever
     /// commit the tree was cut from, and which the agent can edit. `None` reads
@@ -93,6 +101,7 @@ impl<'a> Launch<'a> {
             settings: None,
             project_trusted: false,
             registry: None,
+            microvm_registry: None,
             project_dir: None,
         }
     }
@@ -129,6 +138,12 @@ impl<'a> Launch<'a> {
         self.registry = Some(registry);
         self
     }
+
+    /// Attaches the session registry the microvm mechanism reuses.
+    pub fn with_microvm_registry(mut self, registry: &'a microvm::Registry) -> Self {
+        self.microvm_registry = Some(registry);
+        self
+    }
 }
 
 /// Run `command` with `profile` under the selected mechanism.
@@ -143,6 +158,7 @@ pub async fn launch(request: Launch<'_>) -> Result<CommandOutput, String> {
     match request.mechanism {
         Mechanism::Os => launch_os(profile, request.command, request.cancel, request.timeout).await,
         Mechanism::Container => launch_container(request).await,
+        Mechanism::MicroVm => launch_microvm(request).await,
     }
 }
 
@@ -199,18 +215,44 @@ async fn launch_container(request: Launch<'_>) -> Result<CommandOutput, String> 
     )
     .await
     .map_err(|err| format!("sandbox could not be applied: {err}"))?;
-    // A workspace that keeps the `os` mechanism must not pay for the container:
-    // resolving the config is cheap, but only this branch asks for the daemon.
-    if config.mechanism == Mechanism::Os {
-        return launch_os(
-            request.profile,
-            request.command,
-            request.cancel,
-            request.timeout,
-        )
-        .await;
-    }
+    // The dispatch chose this branch from the workspace's effective mechanism
+    // (`project_mechanism`), which may differ from the global one `resolve` read.
+    let config = container::config::Config {
+        mechanism: request.mechanism,
+        ..config
+    };
     container::launch(
+        registry,
+        request.profile,
+        request.command,
+        request.cancel,
+        request.timeout,
+        request.session,
+        config,
+    )
+    .await
+    .map_err(|err| format!("sandbox could not be applied: {err}"))
+}
+
+async fn launch_microvm(request: Launch<'_>) -> Result<CommandOutput, String> {
+    let Some(registry) = request.microvm_registry else {
+        return Err(
+            "sandbox could not be applied: the microvm sandbox needs a session registry".to_owned(),
+        );
+    };
+    let config = container::config::resolve(
+        request.settings,
+        request.config_dir(),
+        request.project_trusted,
+    )
+    .await
+    .map_err(|err| format!("sandbox could not be applied: {err}"))?;
+    // As for the container: the dispatch's mechanism, not the global one.
+    let config = container::config::Config {
+        mechanism: request.mechanism,
+        ..config
+    };
+    microvm::launch(
         registry,
         request.profile,
         request.command,

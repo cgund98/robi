@@ -20,8 +20,8 @@
 # memory_mb = 8192
 # pids_limit = 1024
 
-# Container image and runtime. Defaults are `robi/agent:0.1.0` and `runsc`.
-# image = "robi/agent:0.1.0"
+# Container image and runtime. Defaults are `cgundlach13/robi-agent:0.1.0` and `runsc`.
+# image = "cgundlach13/robi-agent:0.1.0"
 # runtime = "runc"
 
 # --- Services ----------------------------------------------------------------
@@ -60,6 +60,9 @@
 # Present means on: each chat session gets its own git worktree and branch, made
 # before its first turn. Deleting this table returns every session to the
 # workspace root. See docs/src/design/workspace/worktrees.md.
+
+[microvm]
+image_archive = ".robi/images/agent-docker-arm64.tar"
 
 [worktrees]
 # Files copied from the workspace root into each new worktree before any setup
