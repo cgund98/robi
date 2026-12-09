@@ -447,6 +447,7 @@ mod tests {
             }),
             chat_session_service: Arc::clone(&sessions),
             chat_message_service: Arc::new(ChatMessageService {
+                namer: None,
                 sessions,
                 runtime: Arc::new(Unused),
                 store: Arc::new(Unused),

@@ -25,10 +25,11 @@ use crate::{
         chat_runtime::{AgentFactory, SerializedChatRuntime},
         chat_session::repo::SqliteChatSessionRepository,
         locks::FileLocks,
-        model_source::SettingsModelSource,
+        model_source::{ModelSource, SettingsModelSource},
         originals::BlobOriginals,
         session_blobs::{evacuate_sqlite, SessionBlobs},
         session_data::SessionCleanup,
+        session_title::SessionTitler,
         settings::TomlSettingsStore,
         sqlite,
         workspace::repo::SqliteWorkspaceRepository,
@@ -270,14 +271,17 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
     }
     let runtime_worktrees = worktrees.clone();
     let worktrees_for_sweep = worktrees.clone();
+    // One source for both the session actors and the session namer, so a model or
+    // key written while the process runs is what the next of either uses.
+    let models: Arc<dyn ModelSource> = Arc::new(SettingsModelSource::new(
+        Arc::clone(&settings),
+        Arc::clone(&image_source) as Arc<dyn ImageSource>,
+    ));
     let runtime = Arc::new(SerializedChatRuntime::new(AgentFactory {
         store: Arc::clone(&store),
         locks: Arc::clone(&locks) as Arc<dyn Locks>,
         events: Arc::new(BusEventSink::new(Arc::clone(&event_bus))),
-        models: Arc::new(SettingsModelSource::new(
-            Arc::clone(&settings),
-            Arc::clone(&image_source) as Arc<dyn ImageSource>,
-        )),
+        models: Arc::clone(&models),
         tools,
         config: LoopConfig::default(),
         sessions: Some(Arc::clone(&chat_session_service)),
@@ -329,6 +333,11 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
         }),
         chat_session_service: Arc::clone(&chat_session_service),
         chat_message_service: Arc::new(ChatMessageService {
+            namer: Some(Arc::new(SessionTitler {
+                models,
+                sessions: Arc::clone(&chat_session_service),
+                worktrees: worktrees.clone(),
+            })),
             sessions: chat_session_service,
             runtime,
             store,

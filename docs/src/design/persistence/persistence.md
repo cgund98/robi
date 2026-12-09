@@ -16,7 +16,7 @@ in the [roadmap](../../roadmap.md). Read it before writing code in
 | Chat rendering | `docs/src/design/shell/chat-ui.md` (M2) |
 | API keys and other settings | This page, under [Settings](#settings). They do not go in this database. A later `SettingsStore` can keep secrets in the OS keychain |
 | Where the app's home directory lives | Settings use `~/.robi`. The database file stays on `ROBI_DATABASE_URL` |
-| Auto-title after a completed turn | [chat-runtime.md](../shell/chat-runtime.md). This page fixes that the title starts unset, and that a later write does not replace one already stored |
+| The title: naming it from the first message, and the fallback after a completed turn | [chat-runtime.md](../shell/chat-runtime.md). This page fixes that the title starts unset, and that a later write does not replace one already stored |
 | The original a compressed result points at, the tool result payload, and image bytes | `~/.robi/sessions/<session_id>/blobs.redb`. [shell-output.md](../compression/shell-output.md) for a shell call. [mcp-output.md](../compression/mcp-output.md) for an MCP call. Deleting the session deletes the directory |
 
 ## Problem
@@ -114,7 +114,7 @@ Index: `(created_at DESC, id DESC)`.
 |---|---|---|
 | `id` | `TEXT PRIMARY KEY` | `SessionId`, UUIDv7, minted in the adapter |
 | `workspace_id` | `TEXT NOT NULL` | `WorkspaceId`. References `workspaces(id)` `ON DELETE CASCADE`. A chat session does not move workspaces |
-| `title` | `TEXT` | Null until set. At most 200 characters. The model writes it after the first turn when it is still null |
+| `title` | `TEXT` | Null until set. At most 200 characters. The model writes it from the first message the session receives, and the post-turn fallback writes it when that call failed or had no text |
 | `path_allow_read` | `TEXT NOT NULL` | JSON array of regexes. `[]` on create. Appended to the empty built-in allow list. A more specific match lets that read through a deny |
 | `path_allow_write` | `TEXT NOT NULL` | JSON array of regexes. `[]` on create. Appended to the empty built-in allow list. A more specific match lets that write through a deny |
 | `path_deny_read` | `TEXT NOT NULL` | JSON array of regexes. `[]` on create. Appended after the built-in read denies |
@@ -211,9 +211,11 @@ so a symlink and its target are one workspace. `name` is the last path
 component. `GET /workspaces` orders by `created_at DESC, id DESC`.
 
 `POST` body for a chat session is `{ "workspace_id", "title"?, "mode"?, "model_config"?, "worktree"? }`. Omitted, null, and `""` are stored
-as null. After a turn completes, the model writes a title when the column is
-still null. A title passed on create is kept, and the model does not replace
-it. That call is specified in [chat-runtime.md](../shell/chat-runtime.md).
+as null. The model writes a title from the first message the session is sent,
+and after a completed turn when that did not happen. Either write happens only
+while the column is still null. A title passed on create is kept, and the model
+does not replace it. Both calls are specified in
+[chat-runtime.md](../shell/chat-runtime.md).
 `mode` is `ask`, `plan`, or `agent`. Omitted stores `agent`.
 `model_config` is `{ "agent"?, "ask"?, "plan"? }`. Each mode object is
 `{ "model"?, "reasoning_effort"? }`. Omitted stores `{}`.
@@ -433,8 +435,8 @@ rules are in [events-sse.md](../shell/events-sse.md).
    `Message` value is already the document. A JSON `body` keeps approval and
    execution status in the one structure a restart reads back.
 7. **Copying the first user message into the title.** Rejected. The model writes
-   a short title after the first turn. The stored title stays null until that
-   write, or until create or a rename supplies one.
+   a short title from that message. The stored title stays null until its answer
+   lands, or until create or a rename supplies one.
 8. **Cursor pagination.** Rejected for this list. Add it if a workspace grows
    past what one response should carry.
 

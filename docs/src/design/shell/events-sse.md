@@ -154,7 +154,7 @@ These are not core `Event`s. Build them with `EventEnvelope::from_payload`.
 | `type` | `source` | `subject` | `data` | When |
 |---|---|---|---|---|
 | `robi.session.v1.created` | `robi/session` | session id | `{ "session_id" }` | After a session row is stored |
-| `robi.session.v1.updated` | `robi/session` | session id | `{ "session_id", "title"?, "turn_display"? }` | After any stored field changes, including a generated title. `title` is set when the change is a rename. `turn_display` is set when the display summary changes |
+| `robi.session.v1.updated` | `robi/session` | session id | `{ "session_id", "title"?, "turn_display"? }` | After any stored field changes, including a generated title. `title` is set when the change is a rename, and when a send named the session from its first message. `turn_display` is set when the display summary changes |
 | `robi.session.v1.deleted` | `robi/session` | session id | `{ "session_id" }` | After the session row is removed |
 | `robi.session.v1.worktree` | `robi/session` | session id | `{ "session_id", "phase", "command", "index", "total", "started_at" }` | Before each worktree setup step runs. `phase` is `create`, `host`, or `sandbox`; `index` counts from 1. The state itself arrives on `robi.session.v1.updated` |
 | `robi.app.v1.error` | `robi/app` | `app` | `{ "message" }` | A failure the user should see. `message` is short text. The first publisher is an MCP server that failed to start |

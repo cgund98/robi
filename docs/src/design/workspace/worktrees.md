@@ -164,10 +164,16 @@ it. Two things keep them out of the way:
 
 ### The branch name
 
-`<prefix><short session id>` when the tree is made. When the title task writes the
-session's first title, the branch is renamed once to
+`<prefix><short session id>` when the tree is made. When the session's first
+title is written, the branch is renamed once to
 `<prefix><title slug>-<short id>`, only while it has no upstream. A later title
 rename does not rename the branch.
+
+The first title is usually written from the first message, which can land while
+the tree is still `preparing`, when a rename does nothing. The runtime renames
+there as well, at the moment the build finishes and only when the row has a
+title. Both paths call the same idempotent rename, so a session named before its
+tree was ready still ends up on the title branch.
 
 ## The approval
 

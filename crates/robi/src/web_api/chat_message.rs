@@ -935,6 +935,7 @@ mod tests {
             workspace_service,
             chat_session_service: Arc::clone(&sessions),
             chat_message_service: Arc::new(ChatMessageService {
+                namer: None,
                 sessions,
                 runtime,
                 store,
