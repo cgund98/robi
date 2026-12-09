@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.1.14](https://github.com/cgund98/robi/compare/v0.1.13...v0.1.14) (2026-12-09)
+
+
+### Features
+
+* handle worktree lifecycle in UI ([6f543da](https://github.com/cgund98/robi/commit/6f543dafacb3439bf565a366668804e9fa2f291a))
+* implement better title estimation on first chat message ([91a9927](https://github.com/cgund98/robi/commit/91a99273562b082117011e1350e706c3043c4dac))
+* implement better title estimation on first chat message ([dd41d17](https://github.com/cgund98/robi/commit/dd41d173c77377ea4b01a48d743860a42093f034))
+* restore GUI navbar ([c4b6d0e](https://github.com/cgund98/robi/commit/c4b6d0ea6c49aee4f0205fbf42ddde08cd55fe98))
+* support worktree isolation for parallel workers ([1ae1a4a](https://github.com/cgund98/robi/commit/1ae1a4a459bc363d5e9fc516fd68c114e9c16916))
+
+
+### Bug Fixes
+
+* add updated screenshot of TUI in README ([563df13](https://github.com/cgund98/robi/commit/563df136d5a4166bdaf64a0d2d722f18b2d27183))
+* enable worktrees without sandbox.toml ([df1f685](https://github.com/cgund98/robi/commit/df1f685624f9064fe0facb4cb2930f957b74bf13))
+* remove disabled tools ([57438de](https://github.com/cgund98/robi/commit/57438de0c3373e012d678360532f1e6eb5d246b5))
+* render agent errors in TUI without disappearing ([bb0e615](https://github.com/cgund98/robi/commit/bb0e61526f72da81a04ec34660e3c582c6d54f29))
+* update cargo lock ([2775e25](https://github.com/cgund98/robi/commit/2775e254aca595fbfc4ba3650ae0ab71301171e8))
+
 ## [0.1.13](https://github.com/cgund98/robi/compare/v0.1.12...v0.1.13) (2026-12-06)
 
 
