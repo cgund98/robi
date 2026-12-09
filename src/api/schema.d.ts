@@ -260,6 +260,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/editors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_editors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/stream": {
         parameters: {
             query?: never;
@@ -445,23 +461,39 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["open_workspace_file"];
+        post: operations["open_path"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{id}/path": {
+    "/api/v1/workspaces/{id}/paths/resolve": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get: operations["resolve_workspace_path"];
+        get?: never;
         put?: never;
-        post?: never;
+        post: operations["resolve_paths"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{id}/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reveal_path"];
         delete?: never;
         options?: never;
         head?: never;
@@ -520,10 +552,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description The canonical absolute path of a file inside the workspace. */
-        AbsolutePath: {
-            absolute: string;
-        };
         AcceptedInstruction: {
             /**
              * @description `accepted` when a turn starts or is queued, `held` when the instruction
@@ -701,6 +729,23 @@ export interface components {
             /** @description Shown to the model when `decision` is `reject`. Omitted uses a default. */
             reason?: string | null;
         };
+        /** @description One editor robi knows. */
+        EditorEntry: {
+            /** @description `zed`, `cursor`, `vscode`, `vscode-insiders`, `system`, or `custom`. */
+            id: string;
+            name: string;
+        };
+        /** @description What robi found and what a click opens with. */
+        EditorList: {
+            /** @description The stored `editor` setting. Absent is Auto. */
+            configured?: string | null;
+            /** @description The known editors found on this machine, in Auto order. */
+            detected: components["schemas"]["EditorEntry"][];
+            /** @description Every known editor, in Auto order. */
+            known: components["schemas"]["EditorEntry"][];
+            /** @description What a click opens with now. */
+            resolved: components["schemas"]["EditorEntry"];
+        };
         /**
          * @description One file attachment as the client sends it. The client sends the file's raw
          *     bytes base64-encoded; the server decodes them, verifies they are text, and
@@ -839,15 +884,21 @@ export interface components {
             ask?: null | components["schemas"]["ModeOverridePatch"];
             plan?: null | components["schemas"]["ModeOverridePatch"];
         };
-        /** @description Open one workspace file with the stored `file_open_command`. */
-        OpenWorkspaceFile: {
+        OpenPath: {
+            /** @description Open with this editor instead of the `editor` setting. */
+            editor?: string | null;
             /**
              * Format: int32
-             * @description 1-based line. Omitted when the click has no line.
+             * @description 1-based line. Ignored for a folder.
              */
             line?: number | null;
-            /** @description Workspace-relative path. `..` and a path that resolves outside the root are refused. */
-            path: string;
+            /**
+             * @description Root-relative path. Absent or blank opens the root as a folder. `..` and
+             *     a path that resolves outside the root are refused.
+             */
+            path?: string | null;
+            /** @description Resolve in this session's worktree while it is on disk. */
+            session_id?: string | null;
         };
         /** @description A directory under `.robi/worktrees` that no session's tree accounts for. */
         OrphanBody: {
@@ -866,6 +917,28 @@ export interface components {
              */
             snapshot?: string | null;
             uncommitted: number;
+        };
+        ResolvePaths: {
+            /** @description Candidate paths from a reply, as written. At most 200. */
+            paths: string[];
+            session_id?: string | null;
+        };
+        ResolvedPathEntry: {
+            /**
+             * @description `file`, `dir`, or `missing`. `~`, a path outside the root, and the root
+             *     itself are `missing`.
+             */
+            kind: string;
+            path: string;
+        };
+        ResolvedPaths: {
+            /** @description One entry per request path, in order. */
+            paths: components["schemas"]["ResolvedPathEntry"][];
+        };
+        RevealPath: {
+            /** @description Root-relative path. Absent or blank reveals the root. */
+            path?: string | null;
+            session_id?: string | null;
         };
         SetSetting: {
             /**
@@ -968,7 +1041,7 @@ export interface components {
             content: string;
             path: string;
         };
-        /** @description Where a session's work lives, when its workspace opts into worktrees. */
+        /** @description Where a session's work lives, when the chat's worktree toggle is on. */
         WorktreeBody: {
             /** @description The commit the branch started from, as a full SHA. */
             base: string;
@@ -1785,6 +1858,29 @@ export interface operations {
             };
         };
     };
+    list_editors: {
+        parameters: {
+            query?: {
+                /** @description Look for editors again */
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Known, detected, and resolved editors */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditorList"];
+                };
+            };
+        };
+    };
     stream_events: {
         parameters: {
             query?: {
@@ -2055,8 +2151,10 @@ export interface operations {
     read_workspace_file: {
         parameters: {
             query: {
-                /** @description Workspace-relative path. A path that leaves the workspace is 400. */
+                /** @description Root-relative path. A path that leaves the root is 400. */
                 path: string;
+                /** @description Read from this session's worktree while it is on disk */
+                session_id?: string;
             };
             header?: never;
             path: {
@@ -2198,7 +2296,7 @@ export interface operations {
             };
         };
     };
-    open_workspace_file: {
+    open_path: {
         parameters: {
             query?: never;
             header?: never;
@@ -2210,7 +2308,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["OpenWorkspaceFile"];
+                "application/json": components["schemas"]["OpenPath"];
             };
         };
         responses: {
@@ -2221,14 +2319,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The command failed to start or exited within 10 seconds */
+            /** @description The path is outside the root, the editor is not installed, or it failed to start or exited within 10 seconds */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description file_open_command is not set */
+            /** @description The workspace or session does not exist, or the session is in another workspace */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2237,12 +2335,9 @@ export interface operations {
             };
         };
     };
-    resolve_workspace_path: {
+    resolve_paths: {
         parameters: {
-            query: {
-                /** @description Workspace-relative path. A path that leaves the workspace is 400. */
-                path: string;
-            };
+            query?: never;
             header?: never;
             path: {
                 /** @description Workspace id */
@@ -2250,16 +2345,59 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolvePaths"];
+            };
+        };
         responses: {
-            /** @description Canonical absolute path inside the workspace */
+            /** @description What each path names inside the root */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AbsolutePath"];
+                    "application/json": components["schemas"]["ResolvedPaths"];
                 };
+            };
+            /** @description More than 200 paths */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    reveal_path: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevealPath"];
+            };
+        };
+        responses: {
+            /** @description The file manager was started */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The path is outside the root, or the file manager failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -323,7 +323,7 @@ touches `AppState`, and it is the only place a `.await` exists:
 | `SaveSetting` | `settings_service.set` / `.remove`; the secret flag is re-read from `known_setting`, never carried on the action |
 | `LoadMcpConfig` | `workspace_service.get_workspace`, then `McpHub::config_files` on `blocking::call`; the file text is dropped |
 | `Attach` | resolve, read, sniff, slice, and classify one file the reader named |
-| `OpenFile` | the lifted file opener: configured `file_open_command` only |
+| `OpenFile` | `agent::workspace::launch`: the session's root, the resolved editor, then the opener on `blocking::call` |
 
 `SubmitOutcome::AwaitingApproval` is unreachable from the real runtime — nothing
 constructs it outside `web_api`'s mapping, which turns it into a `Conflict` — so
@@ -394,7 +394,7 @@ the index itself, so nothing in the frame carries an index line.
 | Audit log | settings surface: a paged service-call table, `Enter` expands a body |
 | `Composer` attachments | `/attach` and `/detach`; images by path |
 | `MermaidDiagram` | source fence |
-| `OpenedFile`, `openWorkspaceFile` | `/open <file>`, configured program only |
+| `FilePreview`, `openPath` | `/open [path]`, in the resolved editor |
 
 ## Not built
 
@@ -403,7 +403,7 @@ the index itself, so nothing in the frame carries an index line.
 |---|---|
 | **Review surface** — diff list, file tree, approve/reject, reject-with-reason | Off in the GUI as S2, and there is no terminal equivalent worth writing. `git diff` is the review path, and the edit tools already write session baselines for it. A TUI copy would put a surface the product removed back in front of the user |
 | **Docs surface** — tree, viewer, find, search, editor | Off in the GUI as S5. Not replaced. The agent still reads and edits docs through the existing tools; a human reads them in their editor |
-| **In-app file peek** (`OpenedFile` dialog) | The GUI needs a second destination so a path can render inside the app. `/open` has one destination — the configured program — so there is no dialog and no `fileOpenPatterns` split to reproduce |
+| **In-app file preview** (`FilePreview` dialog) | The GUI needs a second destination so a path can render inside the app. `/open` has one destination — the editor — so there is no dialog to reproduce |
 | In-terminal markdown editor | Roadmap non-goal: "not a code editor" |
 | Clipboard image paste, drag-and-drop | No terminal protocol worth the complexity. Paths only, through `/attach`. Pasting *text* does work: see [the keyboard model](#keyboard-model) |
 | Image and diagram rendering | No portable cell-accurate graphics; the source is shown, and an image is a `[name, 1.2 MB]` chip |
@@ -1051,7 +1051,7 @@ it is answered with a notice rather than a decision.
 | `/settings` | none | `Ctrl-,` | the settings surface |
 | `/attach` | `<path>` | — | put a file or an image on this message |
 | `/detach` | optional `name` | — | take that attachment off, or every one |
-| `/open` | `<path>` | — | open a workspace file in the configured program |
+| `/open` | optional `path` | — | open a path, or the session's folder, in the editor |
 | `/worktree` | none | — | give the next chat its own worktree, or take that back |
 | `/worktrees` | none | — | the worktrees list for the open workspace |
 | `/merge` | optional branch | — | the merge view for the open session, targeting that branch or the main checkout's |
@@ -1065,7 +1065,7 @@ the exceptions with no argument: every chord worth giving them is taken, and the
 list is opened rarely enough that the command is the way in. They print no key in the menu, because `· ` with nothing after it reads as a
 column that failed to render.
 
-`Arg` is `None`, `Optional` or `Required` in the table, so `/open <path>`,
+`Arg` is `None`, `Optional` or `Required` in the table, so `/open [path]`,
 `/attach <path>` and `/detach [name]` are three entries and no new parser. A
 command given an argument it does not take is refused by name rather than ignored.
 
@@ -1073,8 +1073,10 @@ command given an argument it does not take is refused by name rather than ignore
 their path rules: `/attach` resolves a relative path against the workspace and
 also accepts `~` and an absolute one, because reading a file the reader named is
 what they asked for and the caps bound what comes back; `/open` refuses both,
-because it hands the path to a program that will show it in the workspace the
-reader is working in, and the route it mirrors refuses the same three.
+because it hands the path to an editor that will show it in the root the reader
+is working in. That root is the session's worktree while it is on disk, and the
+workspace root once the tree is merged, removed, or missing. `/open` with no path
+opens that root as a folder.
 
 **`/attach path:40-80` attaches those lines.** The suffix is recognised only when
 everything after the last `:` is digits or digits-dash-digits, so `a:b.rs` and
@@ -1172,8 +1174,8 @@ lands. The file *text* is not read into the app: the terminal never becomes an
 editor, and a config file is one `cat` away.
 
 **Two surfaces are deliberately absent.** *Display* is a webview UI scale with no
-terminal meaning; `file_open_patterns` and `file_open_command` configure `/open`,
-which is T6. A row whose feature has not shipped is a row that lies.
+terminal meaning. **Editor** (`editor`) and **Custom command**
+(`file_open_command`) are in General, because `/open` reads them.
 
 ### The audit log
 
@@ -1207,7 +1209,8 @@ Logic a `web_api` controller owned and the TUI also needs is lifted into
 (`domain::chat_message::attachment`), the pickable model list
 (`adapters::model_source::pickable_models`), the user-invocable skills
 (`agent::skills::user_invocable`), model and effort resolution
-(`effective_choice`), and the file opener (`agent::workspace::{argv_for, open}`).
+(`effective_choice`), and the file opener (`agent::workspace::launch` for the
+root and the editor, `agent::workspace::{argv, open}` for the command line).
 The audit log is the exception: the webview's lives in the client over HTTP, so
 the terminal records its own on `effects::dispatch`.
 
@@ -1378,11 +1381,12 @@ collapsed directories, docs-tray width, UI scale.
   rather than drawing escape codes into a file.
 - **Quit with a turn running.** Confirm; on confirm, `Stop` then exit, so the
   transcript is left resolvable. Never drop the process mid-turn.
-- **`/open` with no configured program, or a program that hangs.** An unset
-  `file_open_command` is one message under the composer, never a fallback to
-  another program. A configured program is waited on for at most 10 seconds and
-  then left running, so a hanging editor cannot freeze the frame; the TUI never
-  suspends its own terminal for it.
+- **`/open` with an editor that is not installed, or one that hangs.** An
+  editor the setting names but detection did not find is one message under the
+  composer (`Cursor is not installed`), never a fallback to another program.
+  Auto picks the first editor found, then the system app. The editor is waited on
+  for at most 10 seconds and then left running, so a hanging editor cannot freeze
+  the frame; the TUI never suspends its own terminal for it.
 
 ## Testing
 
@@ -1524,10 +1528,10 @@ collapsed directories, docs-tray width, UI scale.
   lines, past the band's forty-line cap — and `Esc` returns with the selection
   where it was.
 - The `/` command surface: `/open` on a path inside the workspace issues one
-  `OpenFile`; an absolute path, a `~` path, and a blank argument each produce a
-  footer error and no action. An unset command comes back as `OpenFailed` with no
-  program started, so the fallback this design rules out is a test failure, not a
-  code review.
+  `OpenFile` with the open session; `/open` alone issues one for the session's
+  folder; an absolute path and a `~` path each produce a footer error and no
+  action. An editor that is not installed comes back as `OpenFailed` with no
+  program started.
 - Attachments: `/attach src/app.rs:40-80` issues one read carrying the whole
   argument, because the range is the effect's to split; a blank argument and a
   two-line one refuse with no read; a file already attached refuses by its source;

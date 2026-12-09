@@ -1,9 +1,9 @@
-use std::path::{Path as FsPath, PathBuf};
+use std::path::Path as FsPath;
 
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{get, post, put},
+    routing::{get, put},
     Json, Router,
 };
 use chrono::{DateTime, Utc};
@@ -36,8 +36,6 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/workspaces/{id}/mcp/trust",
             put(trust_mcp_project).delete(untrust_mcp_project),
         )
-        .route("/api/v1/workspaces/{id}/path", get(resolve_workspace_path))
-        .route("/api/v1/workspaces/{id}/open", post(open_workspace_file))
         .route("/api/v1/workspaces/{id}/file", get(read_workspace_file))
         .with_state(state)
 }
@@ -370,94 +368,12 @@ fn rfc3339(timestamp: DateTime<Utc>) -> String {
 
 #[derive(Debug, Deserialize)]
 pub struct PathQuery {
-    /// Workspace-relative path. `..` and a path that resolves outside the root are refused.
+    /// Root-relative path. `..` and a path that resolves outside the root are refused.
     pub path: String,
-}
-
-/// The canonical absolute path of a file inside the workspace.
-#[derive(Serialize, utoipa::ToSchema)]
-pub struct AbsolutePath {
-    pub absolute: String,
-}
-
-#[axum::debug_handler]
-#[utoipa::path(
-    get,
-    path = "/api/v1/workspaces/{id}/path",
-    params(
-        ("id" = String, Path, description = "Workspace id"),
-        ("path" = String, Query, description = "Workspace-relative path. A path that leaves the workspace is 400.")
-    ),
-    responses(
-        (status = 200, description = "Canonical absolute path inside the workspace", body = AbsolutePath)
-    )
-)]
-pub async fn resolve_workspace_path(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Query(query): Query<PathQuery>,
-) -> Result<Json<AbsolutePath>, ServiceError> {
-    let id = parse_workspace_id(&id)?;
-    let workspace = state.workspace_service.get_workspace(id).await?;
-    let root = PathBuf::from(&workspace.root);
-    let relative = query.path;
-    let absolute = crate::agent::blocking::call(move || {
-        crate::agent::workspace::absolute_inside(&root, &relative)
-    })
-    .await
-    .map_err(ServiceError::BadRequest)??;
-    Ok(Json(AbsolutePath {
-        absolute: absolute.display().to_string(),
-    }))
-}
-
-/// Open one workspace file with the stored `file_open_command`.
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
-pub struct OpenWorkspaceFile {
-    /// Workspace-relative path. `..` and a path that resolves outside the root are refused.
-    pub path: String,
-    /// 1-based line. Omitted when the click has no line.
+    /// The session whose root the path is in: its worktree while that is on
+    /// disk, else the workspace root. Absent is the workspace root.
     #[serde(default)]
-    pub line: Option<u32>,
-}
-
-#[axum::debug_handler]
-#[utoipa::path(
-    post,
-    path = "/api/v1/workspaces/{id}/open",
-    params(("id" = String, Path, description = "Workspace id")),
-    request_body = OpenWorkspaceFile,
-    responses(
-        (status = 204, description = "The editor was started, or it was still running after 10 seconds"),
-        (status = 400, description = "The command failed to start or exited within 10 seconds"),
-        (status = 404, description = "file_open_command is not set")
-    )
-)]
-pub async fn open_workspace_file(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(body): Json<OpenWorkspaceFile>,
-) -> Result<StatusCode, ServiceError> {
-    let id = parse_workspace_id(&id)?;
-    let workspace = state.workspace_service.get_workspace(id).await?;
-    let setting = state
-        .settings_service
-        .get(crate::domain::settings::keys::FILE_OPEN_COMMAND)
-        .await?;
-    let Some(template) = setting.value.filter(|value| !value.trim().is_empty()) else {
-        return Err(ServiceError::NotFound(
-            crate::domain::settings::keys::FILE_OPEN_COMMAND.into(),
-        ));
-    };
-    let root = PathBuf::from(&workspace.root);
-    let relative = body.path;
-    let line = body.line;
-    crate::agent::blocking::call(move || {
-        crate::agent::workspace::open(&root, &relative, line, &template)
-    })
-    .await
-    .map_err(ServiceError::BadRequest)??;
-    Ok(StatusCode::NO_CONTENT)
+    pub session_id: Option<String>,
 }
 
 /// UTF-8 text the file viewer can show. Larger files are refused.
@@ -476,7 +392,8 @@ pub struct WorkspaceFile {
     path = "/api/v1/workspaces/{id}/file",
     params(
         ("id" = String, Path, description = "Workspace id"),
-        ("path" = String, Query, description = "Workspace-relative path. A path that leaves the workspace is 400.")
+        ("path" = String, Query, description = "Root-relative path. A path that leaves the root is 400."),
+        ("session_id" = Option<String>, Query, description = "Read from this session's worktree while it is on disk")
     ),
     responses(
         (status = 200, description = "UTF-8 text of the file", body = WorkspaceFile)
@@ -488,8 +405,7 @@ pub async fn read_workspace_file(
     Query(query): Query<PathQuery>,
 ) -> Result<Json<WorkspaceFile>, ServiceError> {
     let id = parse_workspace_id(&id)?;
-    let workspace = state.workspace_service.get_workspace(id).await?;
-    let root = PathBuf::from(&workspace.root);
+    let root = super::editor::root_for(&state, id, query.session_id.as_deref()).await?;
     let relative = query.path.trim().to_owned();
     let path = relative.clone();
     let content = crate::agent::blocking::call(move || read_inside(&root, &relative))

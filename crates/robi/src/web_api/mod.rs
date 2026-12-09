@@ -17,6 +17,7 @@ use crate::web_api::state::AppState;
 
 pub mod chat_message;
 pub mod chat_session;
+pub mod editor;
 pub mod error;
 pub mod events;
 pub mod models;
@@ -30,6 +31,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/health", get(health_check))
         .with_state(state.clone())
         .merge(workspace::router(state.clone()))
+        .merge(editor::router(state.clone()))
         .merge(chat_session::router(state.clone()))
         .merge(worktree::router(state.clone()))
         .merge(chat_message::router(state.clone()))
@@ -96,8 +98,10 @@ async fn health_check() -> &'static str {
         workspace::get_mcp_config,
         workspace::trust_mcp_project,
         workspace::untrust_mcp_project,
-        workspace::resolve_workspace_path,
-        workspace::open_workspace_file,
+        editor::list_editors,
+        editor::open_path,
+        editor::reveal_path,
+        editor::resolve_paths,
         workspace::read_workspace_file,
         chat_session::create_chat_session,
         chat_session::list_chat_sessions,
@@ -136,8 +140,13 @@ async fn health_check() -> &'static str {
         workspace::SkillEntry,
         workspace::McpServer,
         workspace::McpConfig,
-        workspace::AbsolutePath,
-        workspace::OpenWorkspaceFile,
+        editor::EditorList,
+        editor::EditorEntry,
+        editor::OpenPath,
+        editor::RevealPath,
+        editor::ResolvePaths,
+        editor::ResolvedPaths,
+        editor::ResolvedPathEntry,
         workspace::WorkspaceFile,
         chat_session::CreateChatSession,
         chat_session::UpdateChatSession,

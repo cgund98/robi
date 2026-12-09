@@ -19,7 +19,7 @@ export const SETTING_KEYS = {
   pathAllowRead: 'path_allow_read',
   pathAllowWrite: 'path_allow_write',
   pathEntries: 'path_entries',
-  fileOpenPatterns: 'file_open_patterns',
+  editor: 'editor',
   fileOpenCommand: 'file_open_command',
   maxIterations: 'max_iterations',
   subagentMaxIterations: 'subagent_max_iterations',

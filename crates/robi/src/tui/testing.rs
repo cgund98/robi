@@ -5138,7 +5138,7 @@ fn open_issues_one_call_for_a_workspace_relative_path() {
 }
 
 #[test]
-fn open_refuses_an_absolute_path_a_tilde_and_a_blank_one() {
+fn open_refuses_an_absolute_path_and_a_tilde() {
     let (mut app, _, _) = booted(80, 24);
     for (line, expected) in [
         (
@@ -5149,7 +5149,6 @@ fn open_refuses_an_absolute_path_a_tilde_and_a_blank_one() {
             "/open ~/notes.md",
             "/open takes a path inside this workspace, not ~",
         ),
-        ("/open   ", "/open needs an argument"),
     ] {
         command(&mut app, line);
         assert!(opens(&mut app).is_empty(), "{line} issued a call");
@@ -5160,14 +5159,33 @@ fn open_refuses_an_absolute_path_a_tilde_and_a_blank_one() {
 }
 
 #[test]
-fn an_unset_open_command_is_the_effect_error_and_not_a_fallback() {
+fn open_with_no_path_opens_the_session_folder() {
+    let (mut app, _, session) = booted(80, 24);
+    command(&mut app, "/open");
+    let calls: Vec<_> = app
+        .take_actions()
+        .into_iter()
+        .filter_map(|action| match action {
+            Action::OpenFile {
+                session: open,
+                path,
+                ..
+            } => Some((open, path)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls, vec![(Some(session), String::new())]);
+}
+
+#[test]
+fn an_editor_that_is_not_installed_is_the_effect_error() {
     let (mut app, _, _) = booted(80, 24);
     app.update(Msg::Done(ActionOutcome::OpenFailed {
-        message: "no file open command is set \u{2014} set one in Ctrl-,".to_owned(),
+        message: "Cursor is not installed".to_owned(),
     }));
     let notice = app.notice().expect("a notice");
     assert!(notice.is_error());
-    assert!(notice.text.contains("no file open command is set"));
+    assert!(notice.text.contains("Cursor is not installed"));
 }
 
 #[test]

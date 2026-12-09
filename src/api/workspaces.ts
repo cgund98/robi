@@ -28,9 +28,13 @@ export async function createWorkspace(root: string): Promise<Workspace> {
   )
 }
 
-export async function readWorkspaceFile(id: string, path: string): Promise<string> {
+export async function readWorkspaceFile(
+  id: string,
+  path: string,
+  sessionId: string | null = null
+): Promise<string> {
   const result = await api.GET('/api/v1/workspaces/{id}/file', {
-    params: { path: { id }, query: { path } }
+    params: { path: { id }, query: sessionId ? { path, session_id: sessionId } : { path } }
   })
   if (result.data) {
     return result.data.content
@@ -38,37 +42,6 @@ export async function readWorkspaceFile(id: string, path: string): Promise<strin
   throw new ApiError(
     statusOf(result.response as { status: number } | undefined),
     errorMessage(result.error, 'Failed to read file')
-  )
-}
-
-export async function openWorkspaceFileCommand(
-  id: string,
-  path: string,
-  line?: number
-): Promise<void> {
-  const result = await api.POST('/api/v1/workspaces/{id}/open', {
-    params: { path: { id } },
-    body: line === undefined ? { path } : { path, line }
-  })
-  if (result.response.ok) {
-    return
-  }
-  throw new ApiError(
-    statusOf(result.response as { status: number } | undefined),
-    errorMessage(result.error, 'Failed to open file')
-  )
-}
-
-export async function resolveWorkspacePath(id: string, path: string): Promise<string> {
-  const result = await api.GET('/api/v1/workspaces/{id}/path', {
-    params: { path: { id }, query: { path } }
-  })
-  if (result.data) {
-    return result.data.absolute
-  }
-  throw new ApiError(
-    statusOf(result.response as { status: number } | undefined),
-    errorMessage(result.error, 'Failed to resolve path')
   )
 }
 

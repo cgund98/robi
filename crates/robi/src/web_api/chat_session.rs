@@ -650,7 +650,7 @@ fn rfc3339(timestamp: DateTime<Utc>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::domain::chat_session::lease::MemoryLocks;
     use std::sync::{Arc, Mutex};
 
@@ -701,12 +701,12 @@ mod tests {
     }
 
     /// Records every `stop` it was asked to perform.
-    struct RecordingRuntime {
+    pub(crate) struct RecordingRuntime {
         stopped: Mutex<Vec<SessionId>>,
     }
 
     impl RecordingRuntime {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self {
                 stopped: Mutex::new(Vec::new()),
             }
@@ -752,7 +752,7 @@ mod tests {
         }
     }
 
-    async fn state_with(runtime: Arc<dyn ChatRuntime>) -> AppState {
+    pub(crate) async fn state_with(runtime: Arc<dyn ChatRuntime>) -> AppState {
         let url = format!(
             "sqlite://file:robi-delete-{}?mode=memory&cache=shared",
             Uuid::now_v7().simple()

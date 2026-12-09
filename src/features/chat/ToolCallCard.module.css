@@ -249,6 +249,12 @@
   cursor: default;
 }
 
+/* The path menu's chevron (`PathMenu`) is faint until the row is hovered or focused. */
+.editRow:hover [data-path-menu],
+.editRow:focus-within [data-path-menu] {
+  opacity: 1;
+}
+
 .editPath {
   min-width: 0;
   overflow: hidden;

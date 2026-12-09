@@ -17,6 +17,7 @@ pub use config::{
     ServerPreview,
 };
 pub use connect::RmcpOpener;
+pub(crate) use env::login_path;
 pub use host::{register_list, NameIndex, Registered};
 pub(crate) use names::registered_name;
 pub use session::{Listed, ListedTool, McpSession, OpenSpec, SessionOpener};

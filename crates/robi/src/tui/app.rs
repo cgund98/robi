@@ -1455,26 +1455,19 @@ impl App {
         }
     }
 
-    /// `/open <path>`: hand a workspace file to the configured program.
+    /// `/open [path]`: hand a path to the configured editor. No path opens the
+    /// session's root folder: its worktree while that is on disk.
     ///
-    /// Four refusals, all of them about what may be named: a path is *in the
-    /// workspace*, so an absolute one and a `~` one are refused here rather than in
-    /// the opener (which resolves what it is given), and an unset command is the
-    /// effect's refusal because reading the setting is I/O.
+    /// The refusals are about what may be named: a path is *in the workspace*,
+    /// so an absolute one and a `~` one are refused here rather than in the
+    /// opener (which resolves what it is given). An editor that is not
+    /// installed is the effect's refusal, because finding it is I/O.
     fn open_file(&mut self, argument: Option<String>) {
         let Some(workspace) = self.view.active_workspace_id else {
             self.notice = Some(Notice::error("no workspace is open"));
             return;
         };
-        let Some(path) = argument else {
-            self.notice = Some(Notice::error("/open needs an argument"));
-            return;
-        };
-        let path = path.trim().to_owned();
-        if path.is_empty() {
-            self.notice = Some(Notice::error("/open needs an argument"));
-            return;
-        }
+        let path = argument.unwrap_or_default().trim().to_owned();
         if path.contains('\n') {
             self.notice = Some(Notice::error("/open takes one path on one line"));
             return;
@@ -1494,6 +1487,7 @@ impl App {
         self.notice = None;
         self.actions.push(Action::OpenFile {
             workspace,
+            session: self.view.open_session_id,
             path,
             line: None,
         });

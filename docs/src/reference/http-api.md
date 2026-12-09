@@ -44,9 +44,16 @@ handler that takes 2 seconds or longer is logged at warning with its duration.
 | `GET` | `/api/v1/workspaces/{id}/mcp/config` | The user and project MCP config text. |
 | `PUT` | `/api/v1/workspaces/{id}/mcp/trust` | Trust the project MCP file's current bytes. `400` when there is no project file. Answers with the config. |
 | `DELETE` | `/api/v1/workspaces/{id}/mcp/trust` | Clear the stored hash, so the project servers stay off. Answers with the config. |
-| `GET` | `/api/v1/workspaces/{id}/path` | `{"absolute"}`. Query `path` is workspace-relative. A blank path, the workspace root, or a path that resolves outside the root is `400`. |
-| `POST` | `/api/v1/workspaces/{id}/open` | Body `{"path", "line?"}`. Runs `file_open_command` for that file. `204` when the program is still running after 10 seconds or exits 0 sooner. `400` with `{"error"}` when it cannot start or exits non-zero inside that window. `404` when the command is unset. |
-| `GET` | `/api/v1/workspaces/{id}/file` | `{"path","content"}`. UTF-8 text of that file, at most 1 MiB. A directory, a larger file, or a non-UTF-8 file is `400`. A missing file is `404`. |
+| `POST` | `/api/v1/workspaces/{id}/open` | Body `{"path?", "line?", "session_id?", "editor?"}`. Opens the path in the editor `editor` names, or in the `editor` setting's choice. A blank or absent path opens the root as a folder. With `session_id`, the root is that session's worktree while it is on disk, and the workspace root once it is merged, removed, or missing. `204` when the editor exits 0 or is still running after 10 seconds. `400` when the path leaves the root, the editor is not installed, `custom` has no `file_open_command`, or the program fails inside that window. `404` when the session is in another workspace. |
+| `POST` | `/api/v1/workspaces/{id}/reveal` | Body `{"path?", "session_id?"}`. Shows the path in Finder (`open -R`), or opens its folder with `xdg-open` on Linux. `204`. |
+| `POST` | `/api/v1/workspaces/{id}/paths/resolve` | Body `{"paths", "session_id?"}`, at most 200 paths. `{"paths": [{"path", "kind"}]}` in request order, `kind` one of `file`, `dir`, `missing`. A `~` path, a path that leaves the root, and the root itself are `missing`. More than 200 is `400`. |
+| `GET` | `/api/v1/workspaces/{id}/file` | `{"path","content"}`. UTF-8 text of that file, at most 1 MiB. Query `path`, and `session_id` to read from that session's root. A directory, a larger file, or a non-UTF-8 file is `400`. A missing file is `404`. |
+
+## Editors
+
+| Method | Path | Returns |
+|---|---|---|
+| `GET` | `/api/v1/editors` | `{"known", "detected", "configured?", "resolved"}`. `known` lists every editor Robi can drive, `detected` the ones found on this machine, both in Auto order. `resolved` is what a click opens with now. Detection runs once per process; `?refresh=true` runs it again. |
 
 ## Chat sessions
 

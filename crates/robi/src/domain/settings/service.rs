@@ -129,8 +129,8 @@ impl SettingsService {
                 keys::NETWORK_OFF
             )));
         }
-        if key == keys::FILE_OPEN_PATTERNS {
-            validate_open_patterns(&value)?;
+        if key == keys::EDITOR {
+            super::editor::validate(&value).map_err(ServiceError::BadRequest)?;
         }
         if key == keys::FILE_OPEN_COMMAND {
             super::open_command::validate_open_command(&value).map_err(ServiceError::BadRequest)?;
@@ -276,38 +276,6 @@ fn validate_value(value: &str) -> Result<(), ServiceError> {
         return Err(ServiceError::BadRequest("value must not be empty".into()));
     }
     Ok(())
-}
-
-/// Each non-blank line is a glob matched against the whole workspace-relative path.
-///
-/// `*` is any run of characters, including `/`. `?` is one character. Everything
-/// else is literal.
-fn validate_open_patterns(value: &str) -> Result<(), ServiceError> {
-    for line in value.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Err(err) = regex::Regex::new(&glob_to_regex(line)) {
-            return Err(ServiceError::BadRequest(format!(
-                "file_open_patterns has an invalid pattern: {err}"
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn glob_to_regex(pattern: &str) -> String {
-    let mut out = String::from("^");
-    for ch in pattern.chars() {
-        match ch {
-            '*' => out.push_str(".*"),
-            '?' => out.push('.'),
-            other => out.push_str(&regex::escape(&other.to_string())),
-        }
-    }
-    out.push('$');
-    out
 }
 
 #[cfg(test)]
@@ -497,12 +465,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn file_open_patterns_accept_a_glob() {
+    async fn editor_accepts_a_known_id_and_refuses_another() {
         let service = service();
         service
-            .set(keys::FILE_OPEN_PATTERNS, "*.rs\n*.png".into(), false)
+            .set(keys::EDITOR, "zed".into(), false)
             .await
             .unwrap();
+        service
+            .set(keys::EDITOR, "custom".into(), false)
+            .await
+            .unwrap();
+        let error = service
+            .set(keys::EDITOR, "emacs".into(), false)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, ServiceError::BadRequest(message) if message.starts_with("editor must be one of")),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]

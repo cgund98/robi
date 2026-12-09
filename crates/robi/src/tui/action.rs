@@ -189,9 +189,12 @@ pub enum Action {
         /// another chat — the same generation rule, keyed by session.
         session: Option<SessionId>,
     },
-    /// Open one workspace file with the configured `file_open_command`.
+    /// Open a path in the configured editor. An empty path is the root folder.
     OpenFile {
         workspace: WorkspaceId,
+        /// The open session, whose worktree the path resolves in while it is on
+        /// disk. `None` is the workspace root.
+        session: Option<SessionId>,
         path: String,
         /// 1-based line to land on. `/open` has none; a card's path could.
         line: Option<u32>,

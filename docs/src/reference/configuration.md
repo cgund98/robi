@@ -29,9 +29,7 @@ path_allow_write = """
 path_entries = """
 ~/pnpm
 """
-file_open_patterns = """
-*.png
-"""
+editor = "zed"
 file_open_command = "zed {file_path}:{line}"
 web_search_approval = "on"
 web_fetch_approval = "on"
@@ -95,8 +93,8 @@ files and later reads always agree.
 | `path_allow_read` | no | none | Newline-separated paths appended to every session's read allow list. A line starting with `~/` is that user's home directory. Read from the store each time a tool builds the path filter or the shell profile. |
 | `path_allow_write` | no | none | Newline-separated paths appended to every session's write allow list. A line starting with `~/` is that user's home directory. Read from the store each time a tool builds the path filter or the shell profile. |
 | `path_entries` | no | none | Newline-separated directories appended to the sandbox `PATH` and to an MCP stdio child's `PATH`. Each directory is also appended to the read allow list. A line starting with `~/` is that user's home directory. Read from the store each time a shell or an MCP stdio child builds its environment. |
-| `file_open_patterns` | no | none | Newline-separated globs. `*` matches any run of characters, including `/`, and `?` matches one character. A workspace-relative path that matches one opens outside the file viewer when its name is clicked on an edit card. Anything else opens in the file viewer. Absent matches nothing. |
-| `file_open_command` | no | none | One line. `{file_path}` is the absolute path and `{line}` is the 1-based line of the first change. A click with no line drops `{line}` and a colon before it. The line is split on whitespace into arguments; double quotes group one argument. It is not a shell command. Absent uses the system app. The desktop app posts the path to `POST /api/v1/workspaces/{id}/open` and waits up to 10 seconds. A program still running then has started. A failure to start, or a non-zero exit inside that window, is shown on the edit card. |
+| `editor` | no | none | The editor a clicked path opens in: `zed`, `cursor`, `vscode`, `vscode-insiders`, `system` (the operating system's app for the file), or `custom` (runs `file_open_command`). Absent is Auto: `custom` when `file_open_command` is set, else the first editor found on this machine in the order Zed, Cursor, VS Code, VS Code Insiders, else `system`. Any other value is refused. Read on every open. |
+| `file_open_command` | no | none | The command `custom` runs. One line. `{file_path}` is the absolute path and `{line}` is the 1-based line. A click with no line drops `{line}` and a colon before it. A folder is passed as `{file_path}` with no line. The line is split on whitespace into arguments; double quotes group one argument. It is not a shell command. Robi waits up to 10 seconds. A program still running then has started. A failure to start, or a non-zero exit inside that window, is shown where the click was. |
 | `web_search_approval` | no | `on` | `on` asks before every `web_search`. `off` runs the search without a card. Read when the session actor starts. |
 | `web_fetch_approval` | no | `on` | `on` asks the first time a host is fetched in the session. `off` fetches without a card. Read when the session actor starts. |
 | `sandbox_mechanism` | no | `os` | `os` runs commands under Seatbelt on macOS or bubblewrap on Linux. `container` runs them in a gVisor container over the Docker API. Read before every `shell` command. |

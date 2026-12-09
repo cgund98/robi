@@ -8,7 +8,26 @@ vi.mock('../../api/sessions', async (importOriginal) => ({
   getWorktree: vi.fn()
 }))
 
+vi.mock('../../api/editors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/editors')>()),
+  listEditors: vi.fn().mockResolvedValue({
+    known: [
+      { id: 'zed', name: 'Zed' },
+      { id: 'cursor', name: 'Cursor' }
+    ],
+    detected: [
+      { id: 'zed', name: 'Zed' },
+      { id: 'cursor', name: 'Cursor' }
+    ],
+    resolved: { id: 'zed', name: 'Zed' }
+  }),
+  openInEditor: vi.fn().mockResolvedValue(undefined)
+}))
+
+import { openInEditor } from '../../api/editors'
 import { getWorktree } from '../../api/sessions'
+import { editors } from '../../state/editorStore'
+import { patchWorkspaces } from '../../state/workspaceStore'
 import { patchWorktrees, worktrees } from '../../state/worktreeStore'
 import { WorktreeChip } from './WorktreeChip'
 
@@ -166,5 +185,22 @@ describe('WorktreeChip', () => {
     expect(menuItem(menu, 'Merge…')).toBeUndefined()
     expect(menuItem(menu, 'Worktrees…')).toBeDefined()
     expect(getWorktree).not.toHaveBeenCalled()
+  })
+
+  it('opens the session folder in the resolved editor, also once the tree is merged', async () => {
+    vi.mocked(getWorktree).mockResolvedValue(detail)
+    patchWorkspaces({ activeWorkspaceId: 'w1' })
+    await editors.load()
+    for (const state of ['ready', 'merged']) {
+      vi.mocked(openInEditor).mockClear()
+      const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree({ state })} />)
+      const menu = openMenu(container)
+      await settle()
+      choose(menuItem(menu, 'Open in Zed')!)
+      await settle()
+      expect(openInEditor).toHaveBeenCalledWith({ workspaceId: 'w1', sessionId: 's1' })
+      mounted.splice(0).forEach((dispose) => dispose())
+      document.body.innerHTML = ''
+    }
   })
 })

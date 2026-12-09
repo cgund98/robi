@@ -600,48 +600,18 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
         },
         Action::OpenFile {
             workspace,
+            session,
             path,
             line,
-        } => match state
-            .settings_service
-            .get(crate::domain::settings::keys::FILE_OPEN_COMMAND)
-            .await
-        {
-            Err(error) => ActionOutcome::OpenFailed {
-                message: error.to_string(),
-            },
-            Ok(setting) => match setting.value.filter(|value| !value.trim().is_empty()) {
-                // No command is a refusal, never a fallback: `$EDITOR` and a
-                // system opener are both what this design rules out.
-                None => ActionOutcome::OpenFailed {
-                    message: "no file open command is set \u{2014} set one in Ctrl-,".to_owned(),
+        } => match open_in_editor(state, workspace, session, &path, line).await {
+            Ok(()) => ActionOutcome::Opened {
+                path: if path.is_empty() {
+                    ".".to_owned()
+                } else {
+                    path
                 },
-                Some(template) => {
-                    let row = match state.workspace_service.get_workspace(workspace).await {
-                        Ok(row) => row,
-                        Err(error) => {
-                            return ActionOutcome::OpenFailed {
-                                message: error.to_string(),
-                            };
-                        }
-                    };
-                    let root = canonical_root(&row.root);
-                    let opened = path.clone();
-                    // The opener waits for an early exit, so it cannot run on the
-                    // runtime.
-                    match blocking::call(move || {
-                        crate::agent::workspace::open(&root, &opened, line, &template)
-                    })
-                    .await
-                    {
-                        Ok(Ok(())) => ActionOutcome::Opened { path },
-                        Ok(Err(error)) => ActionOutcome::OpenFailed {
-                            message: error.to_string(),
-                        },
-                        Err(message) => ActionOutcome::OpenFailed { message },
-                    }
-                }
             },
+            Err(message) => ActionOutcome::OpenFailed { message },
         },
         Action::LoadMcpConfig { workspace } => match mcp_paths(state, workspace).await {
             Ok(paths) => ActionOutcome::McpConfig(paths),
@@ -1114,6 +1084,38 @@ pub async fn save_view(options: &Options, view: &persist::ViewState) {
         Ok(Err(error)) => tracing::warn!(%error, "could not save the view state on exit"),
         Err(error) => tracing::warn!(%error, "could not save the view state on exit"),
     }
+}
+
+/// `/open`: resolve the session's root and the editor, then start it. The
+/// opener waits for an early exit, so it runs off the runtime.
+async fn open_in_editor(
+    state: &AppState,
+    workspace: robi_core::ids::WorkspaceId,
+    session: Option<robi_core::ids::SessionId>,
+    path: &str,
+    line: Option<u32>,
+) -> Result<(), String> {
+    use crate::agent::workspace::{launch, open, program_for, target_inside};
+
+    let root = launch::root_for(
+        &state.workspace_service,
+        &state.chat_session_service,
+        workspace,
+        session,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    let (choice, detected) = launch::choose(&state.settings_service, None)
+        .await
+        .map_err(|error| error.to_string())?;
+    let program = program_for(&choice, &detected).map_err(|error| error.to_string())?;
+    let path = path.to_owned();
+    blocking::call(move || {
+        let target = target_inside(&root, &path, line)?;
+        open(&program, &root, &target)
+    })
+    .await?
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

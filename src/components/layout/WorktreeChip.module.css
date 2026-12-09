@@ -166,3 +166,28 @@
   cursor: default;
   user-select: none;
 }
+
+/* "Open in…": the other editors and the file manager. */
+.subTrigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.subTrigger[data-expanded] {
+  background: var(--bg-surface-hover);
+}
+
+.subPanel {
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  min-width: 10rem;
+  padding: var(--space-1);
+  background: var(--bg-canvas);
+  border: 1px solid var(--ink-faint);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+  font-size: 13px;
+}

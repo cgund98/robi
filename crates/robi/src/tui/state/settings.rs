@@ -23,7 +23,7 @@ use ratatui::crossterm::event::KeyEvent;
 use ratatui::style::Style;
 use ratatui_textarea::TextArea;
 
-use crate::domain::settings::keys;
+use crate::domain::settings::{editor, keys};
 
 /// How a field is edited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +47,9 @@ pub struct Choice {
     /// `true` for the four effort keys, where an absent value means "inherit" and
     /// is a real choice rather than a gap.
     pub optional: bool,
+    /// What an absent value reads as: `inherit` for the effort keys, `Auto` for
+    /// the editor.
+    pub unset: &'static str,
     pub options: &'static [(&'static str, &'static str)],
 }
 
@@ -72,7 +75,7 @@ impl Choice {
     /// the options — a hand-edited `config.toml` still has to be readable here.
     pub fn label(&self, current: Option<&str>) -> String {
         match current {
-            None if self.optional => "inherit".to_owned(),
+            None if self.optional => self.unset.to_owned(),
             None => "—".to_owned(),
             Some(value) => self
                 .options
@@ -96,13 +99,28 @@ const fn field(key: &'static str, label: &'static str, kind: Kind) -> Field {
     Field { key, label, kind }
 }
 
+const EDITOR: Choice = Choice {
+    optional: true,
+    unset: "Auto",
+    options: &[
+        ("zed", "Zed"),
+        ("cursor", "Cursor"),
+        ("vscode", "VS Code"),
+        ("vscode-insiders", "VS Code Insiders"),
+        (editor::SYSTEM, "System default"),
+        (editor::CUSTOM, "Custom command"),
+    ],
+};
+
 const EFFORT: Choice = Choice {
     optional: true,
+    unset: "inherit",
     options: &[("low", "Low"), ("medium", "Medium"), ("high", "High")],
 };
 
 const MECHANISM: Choice = Choice {
     optional: false,
+    unset: "\u{2014}",
     options: &[
         (keys::MECHANISM_OS, "OS"),
         (keys::MECHANISM_CONTAINER, "Container"),
@@ -113,12 +131,14 @@ const MECHANISM: Choice = Choice {
 /// a setting's word and its meaning disagree in this table.
 const NETWORK: Choice = Choice {
     optional: false,
+    unset: "\u{2014}",
     options: &[(keys::NETWORK_ON, "Sandboxed"), (keys::NETWORK_OFF, "Open")],
 };
 
 /// How the merge dialog lands a branch by default.
 const MERGE_STRATEGY: Choice = Choice {
     optional: false,
+    unset: "\u{2014}",
     options: &[
         ("merge", "Merge"),
         ("squash", "Squash"),
@@ -559,10 +579,11 @@ static GENERAL: &[Field] = &[
         Kind::Text,
     ),
     field(keys::TOOL_TIMEOUT_SECONDS, "Tool timeout", Kind::Text),
-    // `/open` needs a program to hand the file to, and a terminal-only install has
-    // no other way to set one. `file_open_patterns` stays out: the terminal has no
-    // viewer to route to, so there is nothing to match a pattern against.
-    field(keys::FILE_OPEN_COMMAND, "Open command", Kind::Text),
+    // `/open` hands a path to this editor. Auto is the first one installed, in
+    // the order Zed, Cursor, VS Code. A terminal-only install has no other way to
+    // set either.
+    field(keys::EDITOR, "Editor", Kind::Choice(EDITOR)),
+    field(keys::FILE_OPEN_COMMAND, "Custom command", Kind::Text),
 ];
 
 /// Model providers: `ModelProvidersSettings`.
@@ -665,6 +686,7 @@ mod tests {
                     keys::WORKTREE_MERGE_STRATEGY => {
                         crate::domain::chat_session::model::MergeStrategy::parse(value).is_ok()
                     }
+                    keys::EDITOR => editor::validate(value).is_ok(),
                     _ => matches!(*value, "low" | "medium" | "high"),
                 };
                 assert!(

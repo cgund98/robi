@@ -159,7 +159,7 @@ shows no window. A finished `write_file`, `edit_file`, or
 (`scratch/test.md`, `../gopi/test.md`, `/tmp/test.md`), the `+` / `−` counts beside
 it, and 4 diff lines starting at the first added or removed line. Context above that change stays out of the closed card. Added and removed lines carry a left accent in
 `--diff-add` or `--diff-del`. Clicking the `+` / `−` counts while the card is closed opens the rest, at most 24
-lines, then `N more lines` when the change is longer. Clicking the name follows **Open externally** in General (`file_open_patterns`), whether the card is open or closed. A workspace-relative path that matches one line opens outside the viewer. **Open command** (`file_open_command`), when set, is `POST /api/v1/workspaces/{id}/open` with the first changed line. The request waits up to 10 seconds. A program that fails to start, or exits non-zero inside that window, shows the API error on the card. An empty command opens in the system app, in the desktop window, through `GET /api/v1/workspaces/{id}/path`. Any other path opens in the file viewer on **Current**. **Diff** and **Previous** are there when this session still has a change for that path. A path with no change is the file on disk, from `GET /api/v1/workspaces/{id}/file`, and those two controls stay off. A running call shows a spinner.
+lines, then `N more lines` when the change is longer. Clicking the name, whether the card is open or closed, opens the file in the editor ([Paths and the editor](#paths-and-the-editor)) at the first changed line; a markdown file opens in the preview instead. A program that fails to start, or exits non-zero inside 10 seconds, shows the API error on the card. A right-click on the name, or the chevron after it, opens the path menu, whose **Peek** shows the file in the preview. A running call shows a spinner.
 A failed call shows the verb and target in `--danger`. Clicking a row that has a result or an error opens
 the body: numbered file text, match lines, paths, or the error. The row stays
 closed until that click. Every opened body is a bordered panel, the same shape as a shell card: the header sits
@@ -212,6 +212,55 @@ still where the call is approved or rejected. The next `turn_started` clears
 that notice so a later pause can post again. A failed turn posts **Robi**
 with the failure message the same way, and the in-app notice keeps that
 message either way. The browser shell does not post one.
+
+## Paths and the editor
+
+**Which editor.** `GET /api/v1/editors` says what Robi found and what a click
+opens with (`state/editorStore.ts`, loaded once and again after a settings
+change). The `editor` setting picks one; unset is Auto, the first editor found
+in the order Zed, Cursor, VS Code, then the system app. Settings → General →
+**Editor** is a choice menu of **Auto (Zed)**, every known editor (one that was
+not found says so), **System default**, and **Custom command**, which shows the
+`file_open_command` field. **Rescan** looks for editors again.
+
+**Which root.** Every open sends the session. The API resolves the path in that
+session's worktree while it is on disk, and in the workspace root once the tree
+is merged, removed, or missing, so a link never opens a copy the agent did not
+edit and never fails for a tree that is gone.
+
+**Paths in replies.** `remarkPathLinks` (`features/editor/pathLinks.ts`) marks
+path-like text and inline code in an assistant reply: a token starting with
+`./`, `../`, or `/`, one with a `/` between two name characters, or a bare file
+name with an extension. `:12`, `:12:4`, `:12-20`, and `#L12` give the line.
+Code blocks, links, URLs, and emails are left alone. A marked path is plain text
+until `POST /api/v1/workspaces/{id}/paths/resolve` says it is a file or a
+directory in the session's root; only then is it an `--accent` link. Paths are
+checked as written, against the root, with no search by name. Links rendered
+within 30 ms share one request per session, at most 200 paths each, and the
+answers are cached; a `missing` answer is asked again after 15 seconds, since
+the agent may create the file. The newest reply of a running turn is not linked
+until the turn ends, so the text does not shift as it streams. A relative
+markdown link to something other than a `.md` page is treated the same way.
+
+A click on a link opens it in the resolved editor at its line, except a
+markdown file (`.md`, `.markdown`), which opens in the preview. A link in a
+reply has no menu and keeps the browser's own right-click. A failure goes to
+the shell's error notices.
+
+The edit card's file name has the path menu: a chevron after the name, faint
+until the row is hovered or focused, or a right-click on the name. It lists
+**Open in** each other detected editor (and the resolved one, for a markdown
+file), **Reveal in Finder**, **Peek** for any other file, and **Copy path**.
+
+**The preview** (`features/editor/FilePreview.tsx`) is one Kobalte dialog,
+mounted once in the chat shell and opened through `showPreview`. It reads the
+file from `GET /api/v1/workspaces/{id}/file` with the session, so it shows the
+same copy the editor would open. A markdown file is rendered in the
+transcript's document style, in a centred column, and scrolled to the block
+holding the line when one was given; a relative link to another markdown file
+opens that file in the same dialog. Any other file is monospace text. The header
+holds the path, **Open in Zed** (named for the resolved editor), which opens the
+path at the same line and shows a failure under the header, and **Close**.
 
 ## Mermaid diagrams
 
@@ -314,8 +363,12 @@ text. The branch, path, base, and log rows each end in a clipboard button that
 copies the value (the full base SHA for the base) and shows a check for a moment
 without closing the menu. Below a rule, **Worktrees…** opens the worktrees
 dialog, **Merge…** opens the merge dialog while the tree is `ready` and no merge
-runs, and **Open folder** follows in the desktop app. A removed or merged tree
-has no path row, no counts, and no **Merge…**.
+runs, then **Open in Zed** (named for the resolved editor) opens the session's
+folder, and **Open in…** lists the other detected editors and **Reveal in
+Finder**. A removed or merged tree has no path row, no counts, and no
+**Merge…**; its open items open the main checkout, because the tree is gone. A
+session in the workspace root has no menu, so the bar shows a `CodeBracket`
+button after **No worktree** that opens the workspace root the same way.
 
 Above the composer:
 

@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.1.13"
+    "version": "0.1.14"
   },
   "paths": {
     "/api/v1/chat_sessions": {
@@ -868,6 +868,37 @@
         }
       }
     },
+    "/api/v1/editors": {
+      "get": {
+        "tags": [
+          "editor"
+        ],
+        "operationId": "list_editors",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "description": "Look for editors again",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Known, detected, and resolved editors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events/stream": {
       "get": {
         "tags": [
@@ -1215,8 +1246,17 @@
           {
             "name": "path",
             "in": "query",
-            "description": "Workspace-relative path. A path that leaves the workspace is 400.",
+            "description": "Root-relative path. A path that leaves the root is 400.",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "query",
+            "description": "Read from this session's worktree while it is on disk",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -1389,9 +1429,9 @@
     "/api/v1/workspaces/{id}/open": {
       "post": {
         "tags": [
-          "workspace"
+          "editor"
         ],
-        "operationId": "open_workspace_file",
+        "operationId": "open_path",
         "parameters": [
           {
             "name": "id",
@@ -1407,7 +1447,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OpenWorkspaceFile"
+                "$ref": "#/components/schemas/OpenPath"
               }
             }
           },
@@ -1418,20 +1458,20 @@
             "description": "The editor was started, or it was still running after 10 seconds"
           },
           "400": {
-            "description": "The command failed to start or exited within 10 seconds"
+            "description": "The path is outside the root, the editor is not installed, or it failed to start or exited within 10 seconds"
           },
           "404": {
-            "description": "file_open_command is not set"
+            "description": "The workspace or session does not exist, or the session is in another workspace"
           }
         }
       }
     },
-    "/api/v1/workspaces/{id}/path": {
-      "get": {
+    "/api/v1/workspaces/{id}/paths/resolve": {
+      "post": {
         "tags": [
-          "workspace"
+          "editor"
         ],
-        "operationId": "resolve_workspace_path",
+        "operationId": "resolve_paths",
         "parameters": [
           {
             "name": "id",
@@ -1441,27 +1481,68 @@
             "schema": {
               "type": "string"
             }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolvePaths"
+              }
+            }
           },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What each path names inside the root",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedPaths"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "More than 200 paths"
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{id}/reveal": {
+      "post": {
+        "tags": [
+          "editor"
+        ],
+        "operationId": "reveal_path",
+        "parameters": [
           {
-            "name": "path",
-            "in": "query",
-            "description": "Workspace-relative path. A path that leaves the workspace is 400.",
+            "name": "id",
+            "in": "path",
+            "description": "Workspace id",
             "required": true,
             "schema": {
               "type": "string"
             }
           }
         ],
-        "responses": {
-          "200": {
-            "description": "Canonical absolute path inside the workspace",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AbsolutePath"
-                }
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevealPath"
               }
             }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The file manager was started"
+          },
+          "400": {
+            "description": "The path is outside the root, or the file manager failed"
           }
         }
       }
@@ -1576,18 +1657,6 @@
   },
   "components": {
     "schemas": {
-      "AbsolutePath": {
-        "type": "object",
-        "description": "The canonical absolute path of a file inside the workspace.",
-        "required": [
-          "absolute"
-        ],
-        "properties": {
-          "absolute": {
-            "type": "string"
-          }
-        }
-      },
       "AcceptedInstruction": {
         "type": "object",
         "required": [
@@ -2124,6 +2193,59 @@
           }
         }
       },
+      "EditorEntry": {
+        "type": "object",
+        "description": "One editor robi knows.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`zed`, `cursor`, `vscode`, `vscode-insiders`, `system`, or `custom`."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "EditorList": {
+        "type": "object",
+        "description": "What robi found and what a click opens with.",
+        "required": [
+          "known",
+          "detected",
+          "resolved"
+        ],
+        "properties": {
+          "configured": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The stored `editor` setting. Absent is Auto."
+          },
+          "detected": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EditorEntry"
+            },
+            "description": "The known editors found on this machine, in Auto order."
+          },
+          "known": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EditorEntry"
+            },
+            "description": "Every known editor, in Auto order."
+          },
+          "resolved": {
+            "$ref": "#/components/schemas/EditorEntry",
+            "description": "What a click opens with now."
+          }
+        }
+      },
       "FileAttachmentInput": {
         "type": "object",
         "description": "One file attachment as the client sends it. The client sends the file's raw\nbytes base64-encoded; the server decodes them, verifies they are text, and\nstores the decoded text. The server also decides whether the file is inside\nthe workspace, from `absolute_path` — the client does not classify it.",
@@ -2536,25 +2658,38 @@
           }
         }
       },
-      "OpenWorkspaceFile": {
+      "OpenPath": {
         "type": "object",
-        "description": "Open one workspace file with the stored `file_open_command`.",
-        "required": [
-          "path"
-        ],
         "properties": {
+          "editor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Open with this editor instead of the `editor` setting."
+          },
           "line": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int32",
-            "description": "1-based line. Omitted when the click has no line.",
+            "description": "1-based line. Ignored for a folder.",
             "minimum": 0
           },
           "path": {
-            "type": "string",
-            "description": "Workspace-relative path. `..` and a path that resolves outside the root are refused."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Root-relative path. Absent or blank opens the root as a folder. `..` and\na path that resolves outside the root are refused."
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Resolve in this session's worktree while it is on disk."
           }
         }
       },
@@ -2601,6 +2736,76 @@
           "uncommitted": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "ResolvePaths": {
+        "type": "object",
+        "required": [
+          "paths"
+        ],
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Candidate paths from a reply, as written. At most 200."
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ResolvedPathEntry": {
+        "type": "object",
+        "required": [
+          "path",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`file`, `dir`, or `missing`. `~`, a path outside the root, and the root\nitself are `missing`."
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "ResolvedPaths": {
+        "type": "object",
+        "required": [
+          "paths"
+        ],
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolvedPathEntry"
+            },
+            "description": "One entry per request path, in order."
+          }
+        }
+      },
+      "RevealPath": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Root-relative path. Absent or blank reveals the root."
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -2939,7 +3144,7 @@
       },
       "WorktreeBody": {
         "type": "object",
-        "description": "Where a session's work lives, when its workspace opts into worktrees.",
+        "description": "Where a session's work lives, when the chat's worktree toggle is on.",
         "required": [
           "path",
           "branch",

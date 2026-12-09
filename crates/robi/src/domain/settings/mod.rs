@@ -3,6 +3,7 @@
 //! No files and no HTTP. The TOML files live in `adapters`, and the routes
 //! live in `web_api`.
 
+pub mod editor;
 pub mod keys;
 pub mod open_command;
 pub mod service;

@@ -33,6 +33,20 @@ pub fn session_root(worktree: Option<&Worktree>, workspace_root: &Path) -> PathB
     }
 }
 
+/// [`session_root`], or the workspace root when the worktree's directory is
+/// gone from disk.
+///
+/// For opening a path in an editor or linking one in a reply: a merged or
+/// removed tree already falls back, and so does one deleted by hand, so a click
+/// lands on the host's copy instead of failing. Blocking: one `stat`.
+pub fn existing_session_root(worktree: Option<&Worktree>, workspace_root: &Path) -> PathBuf {
+    let root = session_root(worktree, workspace_root);
+    if root != workspace_root && !root.is_dir() {
+        return workspace_root.to_path_buf();
+    }
+    root
+}
+
 /// The paths a session's shell must not read or write because they belong to
 /// other sessions.
 ///
@@ -100,6 +114,18 @@ mod tests {
                 "{state:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_tree_missing_from_disk_opens_in_the_workspace() {
+        let workspace = std::env::temp_dir();
+        let gone = worktree(WorktreeState::Ready, "/robi-test/no/such/tree");
+        assert_eq!(existing_session_root(Some(&gone), &workspace), workspace);
+        let merged = worktree(WorktreeState::Merged, "/robi-test/no/such/tree");
+        assert_eq!(existing_session_root(Some(&merged), &workspace), workspace);
+        let here = worktree(WorktreeState::Ready, &workspace.display().to_string());
+        let other = workspace.join("robi-no-such-workspace");
+        assert_eq!(existing_session_root(Some(&here), &other), workspace);
     }
 
     #[test]

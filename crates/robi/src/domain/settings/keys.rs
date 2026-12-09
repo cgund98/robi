@@ -108,15 +108,15 @@ pub const PATH_ALLOW_WRITE: &str = "path_allow_write";
 /// Each one is also a read allow. A line may start with `~/`. Not a secret.
 pub const PATH_ENTRIES: &str = "path_entries";
 
-/// Newline-separated globs. `*` matches any run of characters, including `/`.
-/// A workspace-relative path that matches one is opened in the system app.
-/// Anything else opens in the file viewer. Not a secret. Absent matches nothing.
-pub const FILE_OPEN_PATTERNS: &str = "file_open_patterns";
+/// The editor a clicked path opens in. An id from [`super::editor::KNOWN`],
+/// `system`, or `custom`. Not a secret. Absent is Auto: the first editor found,
+/// in the order of [`super::editor::KNOWN`]. See [`super::editor::resolve`].
+pub const EDITOR: &str = "editor";
 
-/// Command that opens a path matched by [`FILE_OPEN_PATTERNS`].
+/// The argv template the `custom` [`EDITOR`] runs.
 ///
 /// `{file_path}` is the absolute path and `{line}` is a 1-based line.
-/// Not a secret. Absent uses the system opener.
+/// Not a secret. With [`EDITOR`] unset, a set template makes the editor `custom`.
 pub const FILE_OPEN_COMMAND: &str = "file_open_command";
 
 /// Model turns allowed in one primary-agent run. Not a secret.
@@ -398,7 +398,7 @@ pub fn known_setting(key: &str) -> Option<KnownSetting> {
         | PATH_ALLOW_READ
         | PATH_ALLOW_WRITE
         | PATH_ENTRIES
-        | FILE_OPEN_PATTERNS
+        | EDITOR
         | FILE_OPEN_COMMAND => Some(KnownSetting {
             secret: false,
             default_value: None,

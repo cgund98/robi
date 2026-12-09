@@ -1,13 +1,11 @@
 import { BarsBottomLeft, CommandLine, Document, MagnifyingGlass } from '../../components/ui/icons'
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 
-import { isTauri } from '@tauri-apps/api/core'
-
 import { getToolOriginal } from '../../api/messages'
-import { getSetting, SETTING_KEYS } from '../../api/settings'
-import { OpenCommandError, openWorkspaceFile } from '../../infra/openWorkspaceFile'
-import { OpenedFile } from './OpenedFile'
-import { matchesOpenPattern } from './openFile'
+import { openLabel } from '../../state/editorStore'
+import { openPath } from '../editor/open'
+import { isMarkdownPath, showPreview } from '../editor/preview'
+import { PathMenu } from '../editor/PathMenu'
 import { type AgentPhase } from '../../state/chatStore'
 import { chat } from '../../state/chatStore'
 import styles from './ToolCallCard.module.css'
@@ -52,7 +50,6 @@ export function ToolCallCard(props: {
   onDecide: (decision: 'approve' | 'reject') => void
   sessionId?: string | null
 }) {
-  const [viewPath, setViewPath] = createSignal<string | null>(null)
   const [openError, setOpenError] = createSignal<string | null>(null)
   const summary = () => toolSummary(props.call)
   const decision = () => needsDecision(props.call, props.phase)
@@ -73,7 +70,6 @@ export function ToolCallCard(props: {
 
   return (
     <>
-      <OpenedFile path={viewPath()} onClose={() => setViewPath(null)} />
       <Show
         when={!decision()}
         fallback={
@@ -84,8 +80,10 @@ export function ToolCallCard(props: {
             busy={props.busy}
             onDecide={props.onDecide}
             onOpenPath={(path, line) =>
-              void openSelectedFile(path, line, setViewPath, setOpenError)
+              void openSelectedFile(props.sessionId ?? null, path, line, setOpenError)
             }
+            onPeekPath={(path) => showPreview({ path, sessionId: props.sessionId ?? null })}
+            sessionId={props.sessionId ?? null}
             openError={openError()}
           />
         }
@@ -98,8 +96,10 @@ export function ToolCallCard(props: {
             expansionKey={props.call.id}
             preview={preview()!}
             onOpenPath={(path, line) =>
-              void openSelectedFile(path, line, setViewPath, setOpenError)
+              void openSelectedFile(props.sessionId ?? null, path, line, setOpenError)
             }
+            onPeekPath={(path) => showPreview({ path, sessionId: props.sessionId ?? null })}
+            sessionId={props.sessionId ?? null}
             openError={openError()}
           />
         </Show>
@@ -190,6 +190,8 @@ function ApprovalBody(props: {
   busy: boolean
   onDecide: (decision: 'approve' | 'reject') => void
   onOpenPath: (path: string, line?: number) => void
+  onPeekPath: (path: string) => void
+  sessionId: string | null
   openError: string | null
 }) {
   const suggestion = () => editSuggestion(props.call)
@@ -203,6 +205,8 @@ function ApprovalBody(props: {
           preview={suggestion()!}
           actions={actions}
           onOpenPath={props.onOpenPath}
+          onPeekPath={props.onPeekPath}
+          sessionId={props.sessionId}
           openError={props.openError}
         />
       }
@@ -427,27 +431,26 @@ function ApprovalActions(props: {
   )
 }
 
+/**
+ * Open a card's path at its first changed line: a markdown file in the in-app
+ * preview, anything else in the editor. A failure shows on the card.
+ */
 async function openSelectedFile(
+  sessionId: string | null,
   path: string,
   line: number | undefined,
-  openInApp: (path: string) => void,
   setOpenError: (message: string | null) => void
 ) {
   setOpenError(null)
-  try {
-    const setting = await getSetting(SETTING_KEYS.fileOpenPatterns)
-    if (isTauri() && matchesOpenPattern(path, setting.value ?? '')) {
-      await openWorkspaceFile(path, line)
-      return
-    }
-  } catch (err: unknown) {
-    if (err instanceof OpenCommandError) {
-      setOpenError(err.message)
-      return
-    }
-    // A missing setting, or an opener that fails, still opens the file here.
+  if (isMarkdownPath(path)) {
+    showPreview({ path, sessionId, line })
+    return
   }
-  openInApp(path)
+  try {
+    await openPath({ sessionId, path, line })
+  } catch (err: unknown) {
+    setOpenError(err instanceof Error ? err.message : 'Failed to open file')
+  }
 }
 
 function EditDiff(props: {
@@ -455,9 +458,12 @@ function EditDiff(props: {
   preview: EditPreview
   actions?: JSX.Element
   onOpenPath: (path: string, line?: number) => void
+  onPeekPath: (path: string) => void
+  sessionId: string | null
   openError?: string | null
 }) {
   const [open, setOpen] = createOpen(`${props.expansionKey}:diff`)
+  const [menuOpen, setMenuOpen] = createSignal(false)
   const canExpand = () =>
     props.preview.lines.length > EDIT_VISIBLE_LINES || props.preview.hidden > 0
   const visible = () => {
@@ -475,14 +481,34 @@ function EditDiff(props: {
           <button
             type="button"
             class={`${styles.editPath} ${styles.editPathOpen}`}
-            title={`Open ${props.preview.path}`}
+            title={
+              isMarkdownPath(props.preview.path)
+                ? `Preview ${props.preview.path}`
+                : `${openLabel()}: ${props.preview.path}`
+            }
             onClick={() => {
               const line = props.preview.lines.find((entry) => entry.kind !== 'context')
               props.onOpenPath(props.preview.path, line?.lineNo)
             }}
+            onContextMenu={(event) => {
+              event.preventDefault()
+              setMenuOpen(true)
+            }}
           >
             {props.preview.path}
           </button>
+          <PathMenu
+            target={{ sessionId: props.sessionId, path: props.preview.path }}
+            label={props.preview.path}
+            open={menuOpen()}
+            onOpenChange={setMenuOpen}
+            onPeek={
+              isMarkdownPath(props.preview.path)
+                ? undefined
+                : () => props.onPeekPath(props.preview.path)
+            }
+            includeResolved={isMarkdownPath(props.preview.path)}
+          />
           <button
             type="button"
             class={styles.editCounts}

@@ -45,7 +45,7 @@ pub enum Arg {
     None,
     /// Zero or one. `/rename` opens the prompt, `/rename Ship it` sets it.
     Optional,
-    /// Exactly one. `/attach <path>`, `/open <path>`.
+    /// Exactly one. `/attach <path>`.
     Required,
 }
 
@@ -155,9 +155,9 @@ pub const BUILT_INS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "open",
-        arg: Arg::Required,
+        arg: Arg::Optional,
         key: "",
-        about: "open a workspace file in your editor",
+        about: "open a path, or the session's folder, in your editor",
         built_in: BuiltIn::Open,
     },
     CommandSpec {
@@ -341,18 +341,13 @@ mod tests {
 
     #[test]
     fn a_required_argument_is_demanded_and_then_passed_through() {
-        for name in ["attach", "open"] {
-            assert_eq!(
-                refusal(&format!("/{name}")),
-                format!("/{name} needs an argument")
-            );
-            assert_eq!(
-                run(&format!("/{name} src/app.rs:40-80"))
-                    .argument
-                    .as_deref(),
-                Some("src/app.rs:40-80")
-            );
-        }
+        assert_eq!(refusal("/attach"), "/attach needs an argument");
+        assert_eq!(
+            run("/attach src/app.rs:40-80").argument.as_deref(),
+            Some("src/app.rs:40-80")
+        );
+        // `/open` alone opens the session's folder, so its argument is optional.
+        assert_eq!(run("/open").argument, None);
     }
 
     #[test]

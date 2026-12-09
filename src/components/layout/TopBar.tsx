@@ -1,4 +1,8 @@
 import type { Worktree } from '../../api/sessions'
+import { openPath, reporting } from '../../features/editor/open'
+import { editors, openLabel } from '../../state/editorStore'
+import { CodeBracket } from '../ui/icons'
+import { onMount, Show } from 'solid-js'
 import { OverflowMenu } from './OverflowMenu'
 import styles from './TopBar.module.css'
 import { WorktreeChip } from './WorktreeChip'
@@ -22,6 +26,10 @@ export type TopBarProps = {
  * bar. The title sits at the bar's left; the branch and the overflow at its right.
  */
 export function TopBar(props: TopBarProps) {
+  onMount(() => editors.ensure())
+  // A worktree session opens its tree from the chip's menu. One in the
+  // workspace root has no chip menu, so the bar carries the action.
+  const inRoot = () => !props.worktree || props.worktree.state === 'root'
   return (
     <header
       class={props.collapsed ? `${styles.bar} ${styles.barCollapsed}` : styles.bar}
@@ -34,6 +42,20 @@ export function TopBar(props: TopBarProps) {
       </div>
       <div class={styles.actions}>
         <WorktreeChip sessionId={props.sessionId ?? null} worktree={props.worktree} />
+        <Show when={props.sessionId && inRoot() ? props.sessionId : null}>
+          {(id) => (
+            <button
+              type="button"
+              class={styles.iconButton}
+              title={openLabel()}
+              aria-label={openLabel()}
+              data-testid="open-in-editor"
+              onClick={() => reporting(() => openPath({ sessionId: id() }), id())}
+            >
+              <CodeBracket size={15} aria-hidden="true" />
+            </button>
+          )}
+        </Show>
         <OverflowMenu />
       </div>
     </header>

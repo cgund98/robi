@@ -16,6 +16,7 @@ import { chat } from '../../state/chatStore'
 import { sidebar } from '../../state/sidebarStore'
 import { workspaces } from '../../state/workspaceStore'
 import { ChatPanel } from '../../features/chat/ChatPanel'
+import { FilePreview } from '../../features/editor/FilePreview'
 import { Composer } from '../../features/chat/Composer'
 import { DeleteSessionDialog } from '../../features/chat/DeleteSessionDialog'
 import { EmptyGreeting } from '../../features/chat/EmptyGreeting'
@@ -342,6 +343,7 @@ export function ChatChrome() {
         onRemoved={(id) => void chat.refreshSession(id)}
       />
       <MergeDialog onChanged={(id) => void chat.refreshSession(id)} />
+      <FilePreview />
       <Show when={renameTarget()}>
         {(target) => (
           <RenameSessionDialog

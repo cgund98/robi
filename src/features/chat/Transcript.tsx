@@ -314,6 +314,7 @@ function TurnView(props: {
             {(id) => (
               <AssistantBlock
                 message={assistantById().get(id)!}
+                streaming={open() && assistant()[assistant().length - 1]?.id === id}
                 sessionId={props.sessionId}
                 phase={props.phase}
                 deciding={props.deciding}
@@ -330,6 +331,8 @@ function TurnView(props: {
 
 function AssistantBlock(props: {
   message: ChatMessage
+  /** The newest reply of a turn still running. Its paths link once it ends. */
+  streaming: boolean
   sessionId?: string | null
   phase: AgentPhase
   deciding: boolean
@@ -345,7 +348,11 @@ function AssistantBlock(props: {
     >
       <Show when={text()}>
         <div class={styles.prose}>
-          <AssistantMarkdown text={props.message.content} />
+          <AssistantMarkdown
+            text={props.message.content}
+            sessionId={props.sessionId ?? null}
+            linkPaths={!props.streaming}
+          />
         </div>
       </Show>
       <For each={props.message.tool_calls.map((call) => call.id)}>

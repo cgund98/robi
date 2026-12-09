@@ -4,21 +4,18 @@ import { deleteSetting, getSettings, putSetting, SETTING_KEYS } from '../../api/
 import styles from './Settings.module.css'
 import { workspaces } from '../../state/workspaceStore'
 import { DisplaySettings } from './DisplaySettings'
+import { EditorSettings } from './EditorSettings'
 import { ModelDefaults } from './ModelDefaults'
 
 export function GeneralSettings() {
   const active = () =>
     workspaces.workspaces.find((workspace) => workspace.id === workspaces.activeWorkspaceId) ?? null
-  const [openPatterns, setOpenPatterns] = createSignal('')
-  const [openCommand, setOpenCommand] = createSignal('')
   const [maxIterations, setMaxIterations] = createSignal('50')
   const [subagentIterations, setSubagentIterations] = createSignal('50')
   const [subagentTimeout, setSubagentTimeout] = createSignal('120')
   const [toolTimeout, setToolTimeout] = createSignal('120')
   const [error, setError] = createSignal<string | null>(null)
   const saved = {
-    openPatterns: '',
-    openCommand: '',
     iterations: '50',
     subagentIterations: '50',
     subagentTimeout: '120',
@@ -35,21 +32,13 @@ export function GeneralSettings() {
     let cancelled = false
     void (async () => {
       try {
-        const [
-          iterations,
-          subagent,
-          subagentTimeoutSetting,
-          toolTimeoutSetting,
-          openPatternsSetting,
-          openCommandSetting
-        ] = await getSettings([
-          SETTING_KEYS.maxIterations,
-          SETTING_KEYS.subagentMaxIterations,
-          SETTING_KEYS.subagentTimeoutSeconds,
-          SETTING_KEYS.toolTimeoutSeconds,
-          SETTING_KEYS.fileOpenPatterns,
-          SETTING_KEYS.fileOpenCommand
-        ])
+        const [iterations, subagent, subagentTimeoutSetting, toolTimeoutSetting] =
+          await getSettings([
+            SETTING_KEYS.maxIterations,
+            SETTING_KEYS.subagentMaxIterations,
+            SETTING_KEYS.subagentTimeoutSeconds,
+            SETTING_KEYS.toolTimeoutSeconds
+          ])
         if (cancelled) {
           return
         }
@@ -57,20 +46,14 @@ export function GeneralSettings() {
         const childTurns = subagent.value ?? '50'
         const childTimeout = subagentTimeoutSetting.value ?? '120'
         const shellTimeout = toolTimeoutSetting.value ?? '120'
-        const patterns = openPatternsSetting.value ?? ''
-        const command = openCommandSetting.value ?? ''
         saved.iterations = turns
         saved.subagentIterations = childTurns
         saved.subagentTimeout = childTimeout
         saved.toolTimeout = shellTimeout
-        saved.openPatterns = patterns
-        saved.openCommand = command
         setMaxIterations(turns)
         setSubagentIterations(childTurns)
         setSubagentTimeout(childTimeout)
         setToolTimeout(shellTimeout)
-        setOpenPatterns(patterns)
-        setOpenCommand(command)
       } catch (err: unknown) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : 'Failed to load settings')
@@ -131,54 +114,7 @@ export function GeneralSettings() {
           </div>
         </div>
       </section>
-      <section class={styles.section}>
-        <h2 class={styles.sectionTitle}>Files</h2>
-        <p class={styles.sectionHint}>
-          A path that matches a line opens outside the file viewer. Every other path opens in the
-          file viewer. One glob per line. `*` matches any run of characters.
-        </p>
-        <div class={styles.card}>
-          <PathBlock
-            label="Open externally"
-            hint="Matched against the whole workspace-relative path, such as *.rs. An empty list opens every file in the viewer."
-            ariaLabel="External open patterns"
-            value={openPatterns()}
-            onInput={setOpenPatterns}
-            onBlur={() =>
-              void savePaths(
-                SETTING_KEYS.fileOpenPatterns,
-                openPatterns(),
-                'openPatterns',
-                setOpenPatterns
-              )
-            }
-          />
-          <div class={styles.row}>
-            <div class={styles.copy}>
-              <div class={styles.label}>Open command</div>
-              <div class={styles.hint}>
-                {`Used for a path that matches. {file_path} is the file and {line} is the line. Empty uses the app the system uses for that file.`}
-              </div>
-            </div>
-            <input
-              class={`${styles.input} ${styles.control}`}
-              spellcheck={false}
-              aria-label="External open command"
-              placeholder="zed {file_path}:{line}"
-              value={openCommand()}
-              onInput={(event) => setOpenCommand(event.currentTarget.value)}
-              onBlur={() =>
-                void savePaths(
-                  SETTING_KEYS.fileOpenCommand,
-                  openCommand(),
-                  'openCommand',
-                  setOpenCommand
-                )
-              }
-            />
-          </div>
-        </div>
-      </section>
+      <EditorSettings />
       <section class={styles.section}>
         <h2 class={styles.sectionTitle}>Agent</h2>
         <p class={styles.sectionHint}>The turn budget for the main conversation.</p>
@@ -293,31 +229,6 @@ function NumberRow(props: {
       <input
         class={`${styles.input} ${styles.control} ${styles.number}`}
         inputMode="numeric"
-        aria-label={props.ariaLabel}
-        value={props.value}
-        onInput={(event) => props.onInput(event.currentTarget.value)}
-        onBlur={() => props.onBlur()}
-      />
-    </div>
-  )
-}
-
-function PathBlock(props: {
-  label: string
-  hint: string
-  ariaLabel: string
-  value: string
-  onInput: (value: string) => void
-  onBlur: () => void
-}) {
-  return (
-    <div class={styles.block}>
-      <div class={styles.label}>{props.label}</div>
-      <div class={styles.hint}>{props.hint}</div>
-      <textarea
-        class={styles.area}
-        rows={4}
-        spellcheck={false}
         aria-label={props.ariaLabel}
         value={props.value}
         onInput={(event) => props.onInput(event.currentTarget.value)}

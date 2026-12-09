@@ -1,0 +1,57 @@
+/* A path in a reply that opens in the editor, or in the preview for markdown. */
+.link {
+  color: var(--accent);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.link:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: var(--radius-sm);
+}
+
+/* Inline code inside a link keeps its chip and takes the link colour. */
+.link code {
+  color: inherit;
+}
+
+/* The edit card's chevron for the other actions: faint until the path is hovered or focused. */
+.more {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  vertical-align: middle;
+  cursor: pointer;
+  opacity: 0.35;
+  transition: opacity 120ms ease;
+}
+
+/* The card's own rule brightens it while its row is hovered. */
+.more:hover,
+.more:focus-visible,
+.more[data-expanded] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .more {
+    transition: none;
+  }
+}
+
+.more:hover {
+  background: var(--bg-surface-hover);
+  color: var(--ink);
+}

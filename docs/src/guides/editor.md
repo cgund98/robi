@@ -9,52 +9,94 @@ Robi does not replace that editor. It has no buffer, no tabs of open source
 files, and no keybindings for writing code. Day-to-day editing stays in the
 program you already use.
 
-## Open a changed file
+## Pick your editor
 
-A click on a path name in a tool-call card follows **Open externally** in
-**Settings → General → Files**.
+Robi looks for Zed, Cursor, VS Code, and VS Code Insiders on this machine. On
+macOS it finds the app in `/Applications` or `~/Applications`, or by Spotlight,
+and runs the command-line tool inside the app, so you do not need to install the
+`code` or `zed` shell command first. On Linux it looks for `zed`, `cursor`, and
+`code` on your login shell's `PATH`.
 
-1. Under **Open externally**, put one glob per line. `*` matches any run of
-   characters, including `/`. `*.rs` matches every Rust file. An empty list
-   opens every path in Robi's plain-text peek.
-2. Under **Open command**, set how a match opens. Leave it empty to use the
-   app your system uses for that file.
-3. Click the path on an edit card. A path that matches a glob opens outside
-   Robi. Any other path opens in the peek.
+**Settings → General → Editor** shows what it found. **Auto** is the first one
+found, in the order Zed, Cursor, VS Code. Pick another to use it instead.
+**System default** opens a file in the app your system uses for its type.
+**Rescan** looks again, for an editor you installed while Robi was running.
 
-The line Robi passes is the first added or removed line in that card. A click
-with no changed line opens the file without a line.
-
-## Point the command at your editor
-
-**Open command** is one line. `{file_path}` is the absolute path.
-`{line}` is that 1-based line.
+In `~/.robi/config.toml` the key is `editor`:
 
 ```toml
-file_open_command = "zed {file_path}:{line}"
+editor = "cursor"
 ```
 
-That starts `zed` with one argument, the path and line joined by a colon, the
-form Zed's CLI expects. A few others:
+The values are `zed`, `cursor`, `vscode`, `vscode-insiders`, `system`, and
+`custom`. The full key list is in [Configuration](../reference/configuration.md).
 
-| Editor | Command |
-|---|---|
-| Zed | `zed {file_path}:{line}` |
-| VS Code | `code --goto "{file_path}:{line}"` |
-| Cursor | `cursor --goto "{file_path}:{line}"` |
+## Open a path
 
+Robi opens a path in three places:
+
+- **A path in a reply.** When the agent writes a path, such as
+  `./robi/plans` or `src/api/sessions.ts:42`, Robi checks whether it exists in
+  the session's folder. If it does, it is a link. A click opens it, at the line
+  when the reply gave one (`:42`, `:42:5`, `:42-60`, or `#L42`). Paths are
+  checked as written, from the root of the folder; a bare `mod.rs` that is not
+  at the root stays text. A reply that is still streaming gets its links when
+  it ends.
+- **The file name on an edit card.** A click opens the file at the first
+  changed line.
+- **The branch chip.** **Open in Zed** (or your editor) opens the session's
+  folder. A session without a worktree has an open button in the window bar
+  instead.
+
+A markdown file, such as a plan or a spec, opens in a preview inside Robi
+instead, so you can read it without leaving the chat. The preview renders the
+page, and a link to another markdown file opens that one in the same window.
+**Open in Zed** (or your editor) at the top opens the file there when you want
+to change it.
+
+On an edit card, a right-click on the file name, or the faint chevron after
+it, gives the other choices: another detected editor, **Reveal in Finder**,
+**Peek** (any other file as plain text, inside Robi), and **Copy path**.
+
+Robi opens the folder along with the file, so the editor shows it in that
+project's window.
+
+## Paths in a worktree
+
+A session with its own worktree opens its worktree's copy of a file: the one
+the agent changed. Once that worktree is merged or removed, or its folder is
+deleted, the same link opens the file in your main checkout instead.
+
+## Use your own command
+
+Pick **Custom command** to run a command of your own. It is one line.
+`{file_path}` is the absolute path. `{line}` is the 1-based line.
+
+```toml
+editor = "custom"
+file_open_command = "subl {file_path}:{line}"
+```
+
+That starts `subl` with one argument, the path and line joined by a colon.
 Double quotes group one argument, so a path with a space stays one argument.
 The line is not run in a shell. When the click has no line, Robi drops `{line}`
-and a colon immediately before it, so `zed {file_path}:{line}` becomes
-`zed /abs/path`.
+and a colon immediately before it, so `subl {file_path}:{line}` becomes
+`subl /abs/path`. A folder is passed as `{file_path}` with no line.
 
-The same key is `file_open_command` in `~/.robi/config.toml`. The full key list
-is in [Configuration](../reference/configuration.md).
+If `editor` is unset and `file_open_command` is set, Robi uses the command, so
+a command you set before this setting existed keeps working.
 
-Robi waits up to 10 seconds after it starts the program. An editor that is
-still running then has opened. A program that cannot start, or that exits
-non-zero inside that window, shows the error on the tool-call card and leaves the
-peek closed.
+## When an open fails
+
+Robi waits up to 10 seconds after it starts the editor. An editor that is still
+running then has opened. A program that cannot start, or exits non-zero inside
+that window, shows the error: on the edit card for a card's file name, and at
+the top of the window for anything else. An editor you picked that Robi did not
+find says so, such as `Cursor is not installed`; Robi does not fall back to
+another one.
+
+In the terminal app, `/open src/main.rs` opens a path the same way, and `/open`
+alone opens the session's folder. The editor is under General in `Ctrl-,`.
 
 ## How Robi edits
 

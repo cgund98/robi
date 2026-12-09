@@ -24,5 +24,5 @@ mod roots;
 mod lifecycle_tests;
 
 pub use lifecycle::{Orphan, ParkResult, Pruned, WorktreeEntry, WorktreeList};
-pub use roots::{other_session_denies, session_root};
+pub use roots::{existing_session_root, other_session_denies, session_root};
 pub use service::{Detail, Gate, Preparation, Removal, WorktreeAction, Worktrees};

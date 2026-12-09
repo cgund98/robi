@@ -3,11 +3,13 @@ import remarkGfm from 'remark-gfm'
 import { Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 
+import { PathLink } from '../editor/PathLink'
+import { decodeHref, relativeLinkCandidate, remarkPathLinks } from '../editor/pathLinks'
 import { resolveMarkdownLink } from './docLink'
 import styles from './AssistantMarkdown.module.css'
 import { MermaidDiagram } from './MermaidDiagram'
 
-const remarkPlugins = [remarkGfm]
+const remarkPlugins = [remarkGfm, remarkPathLinks]
 
 type MdNode = {
   position?: { start?: { line?: number }; end?: { line?: number } }
@@ -62,32 +64,62 @@ function MarkdownLink(props: {
   children?: unknown
   docPath?: string
   onDocLink?: (path: string) => void
+  sessionId?: string | null
+  linkPaths?: boolean
 }) {
-  const target = () =>
+  const docTarget = () =>
     props.href && props.docPath && props.onDocLink
       ? resolveMarkdownLink(props.docPath, props.href)
       : null
+  // A path the reply wrote in prose or code, marked by `remarkPathLinks`.
+  const found = () => decodeHref(props.href)
+  // A relative link the reply wrote itself, to something other than a page.
+  const relative = () => (docTarget() ? null : relativeLinkCandidate(props.href))
   return (
     <Show
-      when={target()}
+      when={found()}
       fallback={
-        <a href={props.href} target="_blank" rel="noreferrer">
-          {props.children as never}
-        </a>
+        <Show
+          when={docTarget()}
+          fallback={
+            <Show
+              when={props.linkPaths && relative()}
+              fallback={
+                <a href={props.href} target="_blank" rel="noreferrer">
+                  {props.children as never}
+                </a>
+              }
+            >
+              {(candidate) => (
+                <PathLink candidate={candidate()} sessionId={props.sessionId ?? null}>
+                  {props.children as never}
+                </PathLink>
+              )}
+            </Show>
+          }
+        >
+          <a
+            href={props.href}
+            onClick={(event) => {
+              event.preventDefault()
+              const next = docTarget()
+              if (next) {
+                props.onDocLink?.(next)
+              }
+            }}
+          >
+            {props.children as never}
+          </a>
+        </Show>
       }
     >
-      <a
-        href={props.href}
-        onClick={(event) => {
-          event.preventDefault()
-          const next = target()
-          if (next) {
-            props.onDocLink?.(next)
-          }
-        }}
-      >
-        {props.children as never}
-      </a>
+      {(candidate) => (
+        <Show when={props.linkPaths} fallback={props.children as never}>
+          <PathLink candidate={candidate()} sessionId={props.sessionId ?? null}>
+            {props.children as never}
+          </PathLink>
+        </Show>
+      )}
     </Show>
   )
 }
@@ -108,6 +140,10 @@ export function AssistantMarkdown(props: {
   document?: boolean
   docPath?: string
   onDocLink?: (path: string) => void
+  /** The session whose root reply paths resolve in. */
+  sessionId?: string | null
+  /** Turn paths that exist into links. Off while the reply is still streaming. */
+  linkPaths?: boolean
 }) {
   return (
     <div class={props.document ? `${styles.markdown} ${styles.document}` : styles.markdown}>
@@ -132,7 +168,13 @@ export function AssistantMarkdown(props: {
               }
             : {}),
           a: (link) => (
-            <MarkdownLink href={link.href} docPath={props.docPath} onDocLink={props.onDocLink}>
+            <MarkdownLink
+              href={link.href}
+              docPath={props.docPath}
+              onDocLink={props.onDocLink}
+              sessionId={props.sessionId}
+              linkPaths={props.linkPaths}
+            >
               {link.children}
             </MarkdownLink>
           )

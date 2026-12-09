@@ -1,11 +1,11 @@
-import { isTauri } from '@tauri-apps/api/core'
 import { DropdownMenu } from '@kobalte/core/dropdown-menu'
-import { openPath } from '@tauri-apps/plugin-opener'
-import { createResource, createSignal, Show } from 'solid-js'
+import { createResource, createSignal, For, onMount, Show } from 'solid-js'
 
 import { getWorktree, type Worktree } from '../../api/sessions'
+import { editors, openLabel, otherEditors } from '../../state/editorStore'
 import { worktrees } from '../../state/worktreeStore'
-import { Check, ChevronDown, Clipboard, GitBranch } from '../ui/icons'
+import { openPath, reporting, revealInFileManager, revealLabel } from '../../features/editor/open'
+import { Check, ChevronDown, ChevronRight, Clipboard, GitBranch } from '../ui/icons'
 import styles from './WorktreeChip.module.css'
 
 /** States with a tree on disk, or on its way there. */
@@ -57,6 +57,7 @@ export type WorktreeChipProps = {
 export function WorktreeChip(props: WorktreeChipProps) {
   const [open, setOpen] = createSignal(false)
   const [copied, setCopied] = createSignal<string | null>(null)
+  onMount(() => editors.ensure())
   // Read on each open: the counts change as the agent works.
   const holdsTree = () => Boolean(props.worktree && HOLDS_A_TREE.has(props.worktree.state))
   const [detail] = createResource(
@@ -171,13 +172,47 @@ export function WorktreeChip(props: WorktreeChipProps) {
                     </DropdownMenu.Item>
                   )}
                 </Show>
-                <Show when={isTauri() && holdsTree()}>
-                  <DropdownMenu.Item
-                    class={styles.item}
-                    onSelect={() => void openPath(worktree().path).catch(() => {})}
-                  >
-                    Open folder
-                  </DropdownMenu.Item>
+                <Show when={props.sessionId}>
+                  {(id) => (
+                    <>
+                      <DropdownMenu.Item
+                        class={styles.item}
+                        onSelect={() => reporting(() => openPath({ sessionId: id() }), id())}
+                      >
+                        {openLabel()}
+                      </DropdownMenu.Item>
+                      <DropdownMenu.Sub>
+                        <DropdownMenu.SubTrigger class={`${styles.item} ${styles.subTrigger}`}>
+                          <span>Open in…</span>
+                          <ChevronRight size={12} aria-hidden="true" />
+                        </DropdownMenu.SubTrigger>
+                        <DropdownMenu.Portal>
+                          <DropdownMenu.SubContent class={styles.subPanel}>
+                            <For each={otherEditors()}>
+                              {(editor) => (
+                                <DropdownMenu.Item
+                                  class={styles.item}
+                                  onSelect={() =>
+                                    reporting(() => openPath({ sessionId: id() }, editor.id), id())
+                                  }
+                                >
+                                  {editor.name}
+                                </DropdownMenu.Item>
+                              )}
+                            </For>
+                            <DropdownMenu.Item
+                              class={styles.item}
+                              onSelect={() =>
+                                reporting(() => revealInFileManager({ sessionId: id() }), id())
+                              }
+                            >
+                              {revealLabel()}
+                            </DropdownMenu.Item>
+                          </DropdownMenu.SubContent>
+                        </DropdownMenu.Portal>
+                      </DropdownMenu.Sub>
+                    </>
+                  )}
                 </Show>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
