@@ -22,6 +22,9 @@
 
   --code-bg: #1a1a19;
   --code-ink: #d4d3cb;
+  /* Tool cards: the header and arguments, then the result one neutral step darker. */
+  --tool-head-bg: #242423;
+  --tool-output-bg: #181817;
 
   --rule: #2a2a28;
 

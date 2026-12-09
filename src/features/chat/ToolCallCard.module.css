@@ -164,7 +164,7 @@
   overflow: auto;
   border: 1px solid var(--rule);
   border-radius: var(--radius-md);
-  background: var(--code-bg);
+  background: var(--tool-output-bg);
   color: var(--code-ink);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -361,15 +361,15 @@
   margin-bottom: var(--space-2);
   border: 1px solid var(--rule);
   border-radius: var(--radius-md);
-  background: var(--code-bg);
+  background: var(--tool-head-bg);
 }
 
-/* Collapsed shell card: one command line and the last few output lines, no scroll. */
+/* Collapsed shell card: the last few output lines, no scroll. */
 .shellPreview {
   margin: 0;
   overflow: hidden;
   padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--rule);
+  background: var(--tool-output-bg);
   color: var(--code-ink);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -378,18 +378,13 @@
 }
 
 .shellPreviewCommand {
-  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.shellPreviewOutput {
-  display: block;
-}
-
 .retrieve {
-  border-top: 1px solid var(--rule);
+  background: var(--tool-output-bg);
 }
 
 .retrieveMeta,
@@ -431,7 +426,7 @@
   max-height: 22rem;
   overflow: auto;
   padding: var(--space-2) var(--space-3) var(--space-3);
-  border-top: 1px solid var(--rule);
+  background: var(--tool-output-bg);
   color: var(--code-ink);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -505,15 +500,22 @@
   overflow: hidden;
 }
 
-.shellCommand {
-  display: block;
-  margin-bottom: var(--space-2);
+/* The arguments: the command, or an MCP call's JSON, on the card's own fill above the output. */
+.shellCommand,
+.toolArgs {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  color: var(--code-ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.shellCommand:last-child {
-  margin-bottom: 0;
+.toolArgs {
+  max-height: 12rem;
+  overflow: auto;
 }
 
 .prompt {
@@ -568,7 +570,7 @@
   margin-bottom: var(--space-2);
   border: 1px solid var(--rule);
   border-radius: var(--radius-md);
-  background: var(--code-bg);
+  background: var(--tool-head-bg);
 }
 
 .delegateTitle {
@@ -622,6 +624,50 @@
   cursor: pointer;
 }
 
+/* A running call's output region: the output fill, three dots that pulse in turn. */
+.outputPending {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: calc(1.45em + var(--space-2) * 2);
+  padding: 0 var(--space-3);
+  background: var(--tool-output-bg);
+  font-size: 12px;
+}
+
+/* Under output already shown, the dots sit on the next line, not a padded block of their own. */
+.outputPendingAfter {
+  height: auto;
+  padding-bottom: var(--space-2);
+}
+
+.pendingDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+  animation: pending-pulse 1.2s ease-in-out infinite;
+}
+
+.pendingDot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.pendingDot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes pending-pulse {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -629,6 +675,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .pendingDot {
+    animation: none;
+    opacity: 0.6;
+  }
+
   .spinner {
     animation: none;
     border-top-color: var(--accent);

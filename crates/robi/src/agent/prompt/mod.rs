@@ -325,6 +325,9 @@ mod tests {
         assert!(plan.contains(".robi/plans/.gitignore"));
         assert!(plan.contains("`- [ ]` for open and `- [x]` for done"));
         assert!(plan.contains("List `.robi/plans` first"));
+        assert!(plan.contains("`.robi/plans/<name>/PLAN.md`"));
+        assert!(plan.contains("`.robi/plans/<name>/TODO.md`"));
+        assert!(!plan.contains("the directory name"));
 
         let agent = prompt_for(
             AgentMode::Agent,

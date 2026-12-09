@@ -142,15 +142,61 @@ Ns**, measured from the user message to the last message in that turn.
 A turn that is still running, or waiting on approval, does not show it.
 
 Tool rows from later iterations of the same turn sit in that same stack, with
-no extra gap between quiet rows. An edit card has a little space above and
-below it. A shell card has a little space above and below it, so two panels do not touch.
+no extra gap between quiet rows.
+
+### Folded runs
+
+A turn's assistant messages read as reply text and **runs**: the tool calls
+with no reply text between them, across as many messages as they span. A run
+folds into one quiet line once a reply with text follows it in the same turn.
+The run the agent is working on has no reply after it, so it stays open while
+the turn runs: the user watches every call since the last reply, the first run
+of a turn included. When the next reply streams in, the run above it folds. A
+user message folds the last run of the turn before it too, so a user who
+interrupts after a series of calls and sends their own message sees that run
+fold, from the moment the message shows as sent. The newest turn, when it ends
+without a reply (an error or a stop) and nothing follows it, leaves its last run
+open. A run that holds a call waiting on approval never folds.
+
+The folded line is in `--ink-muted`, then a chevron. It counts calls by kind, in
+the order each kind first appears, joined with `, `:
+
+| Tool | Phrase |
+|------|--------|
+| `shell` | `ran N commands` |
+| `web_search` | `searched the web N times` (`once` for one) |
+| `web_fetch` | `fetched N pages` |
+| `delegate` | `ran N agents` |
+| `retrieve` | `retrieved N outputs` |
+| `grant` | `requested N grants` |
+| `skill` | `loaded N skills` |
+| MCP and any other | `called N tools` |
+
+Then `, N rejected` in `--ink-faint` for calls the user refused, and `, N
+failed` in `--danger` for calls that failed, were cancelled, or timed out, each
+only when above zero. A rejected call is never also counted as failed. So
+**Ran 4 commands, 1 failed**. A click opens the run in place, showing the cards
+as below, and a second click folds it. The click is remembered across
+transcript refreshes, as a card's is. The rule is `turnItems` and the label is
+`runLabel` in `src/features/chat/toolRuns.ts`.
+
+### Cards
+
+An edit card has a little space above and below it. A shell card has a little space above and below it, so two panels do not touch.
 It opens itself while its command runs, and collapses when the command finishes,
 so a finished call defaults to closed. That auto-open is not a user choice and is
 not remembered. A click is: opening or closing a card sticks across transcript
 refreshes. A closed shell card is still a bordered panel: the row, then the
 command on one truncated line, then the last four lines of output, which is what
 a command's failure is usually about. It does not scroll. An open shell card
-shows the whole command and output in a body that scrolls, eight lines tall. A finished read is a quiet line: an icon, a verb (`Read`, `Grepped`, `Found`,
+shows the whole command, then the output in a body that scrolls, eight lines
+tall. The command, open or closed, is syntax colored; see
+[Shell command highlighting](visual-style.md#shell-command-highlighting). The card is two regions with no rule between them: the row and the
+command on `--tool-head-bg`, and the output under them on `--tool-output-bg`, one
+neutral step darker. While the command runs, the output region ends with three dots in `--ink-muted` that pulse in turn: the whole region when there is no output yet, or a line under the output so far. The dots hold still under `prefers-reduced-motion`. A finished command with no output shows only the first region.
+An opened MCP card splits its arguments and result the same way, and the
+retrieve body, the other result panels, and the delegate answer sit on
+`--tool-output-bg`. A `skill` call is a quiet line too: a book icon, **Load skill**, and the skill id. It does not open: the skill's body goes to the model, not the user, so there is nothing to show. A load that failed (an unknown or manual-only skill) opens to the error like any failed row. A finished read is a quiet line: an icon, a verb (`Read`, `Grepped`, `Found`,
 `Listed`), and the path or pattern. A `read_file` call that names `offset` and
 `limit` adds the inclusive window after the path, in `--ink-faint`, as `L240-299`.
 `limit` alone is `L1-N`. `offset` alone is `L240`. A call that reads the whole file

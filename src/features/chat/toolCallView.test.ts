@@ -44,6 +44,30 @@ describe('mcp calls', () => {
   })
 })
 
+describe('skill calls', () => {
+  const loaded = call({
+    name: 'skill',
+    args: { name: 'release-notes' },
+    approval_status: 'approved',
+    result: { name: 'release-notes', description: 'Draft notes', body: 'Steps…' }
+  })
+
+  it('names the skill in the row', () => {
+    expect(toolSummary(loaded)).toEqual({ verb: 'Load skill', target: 'release-notes' })
+  })
+
+  it('has no body to open once loaded', () => {
+    expect(hasDetail(loaded)).toBe(false)
+    expect(toolDetail(loaded)).toBeNull()
+  })
+
+  it('opens to the error when the load fails', () => {
+    const failed = { ...loaded, result: undefined, error: 'unknown skill: release-notes' }
+    expect(hasDetail(failed)).toBe(true)
+    expect(toolDetail(failed)).toEqual({ kind: 'error', text: 'unknown skill: release-notes' })
+  })
+})
+
 describe('toolSummary', () => {
   it('names read, grep, find, and list', () => {
     expect(toolSummary(call())).toEqual({ verb: 'Read', target: 'src/main.rs' })

@@ -141,6 +141,8 @@ Do not sprinkle raw hex in components.
 | `--accent-muted` | `#3a6fa8` | Accent on dark fills (icons in quiet states) |
 | `--code-bg` | `#1a1a19` | Inline code chip background |
 | `--code-ink` | `#d4d3cb` | Inline code text |
+| `--tool-head-bg` | `#242423` | A tool card's header and arguments: the row, the shell command, MCP arguments |
+| `--tool-output-bg` | `#181817` | A tool card's result, one neutral step darker: shell output, MCP and retrieve results, errors |
 | `--rule` | `#2a2a28` | Hairline separators (use sparingly) |
 | `--danger` | `#e56767` | Destructive / failed tool |
 | `--success` | `#6fbf7a` | Completed tool / applied edit |
@@ -223,6 +225,17 @@ These are the chrome pieces the style owns. Behavior of each is specified in
 - Inline code: `--code-bg` chip, `--radius-sm`, mono stack.
 - Fenced code blocks: same surface family, slightly taller padding; syntax
   highlighting comes later and must stay readable on `#0b0b0b`.
+
+### Shell command highlighting
+
+The command on a shell card is colored by shiki with the `vitesse-dark` theme
+and the `shellscript` grammar, on `--tool-head-bg`. A token in the theme's
+default foreground keeps `--code-ink`, so only keywords, strings, operators, and
+the like change color. The output is not highlighted. shiki, the grammar, and the
+theme are dynamic imports in `src/features/chat/shellHighlight.ts`, so they are
+their own chunk and load when the first shell card renders; the command shows as
+plain text until then. Tokens are cached by command text (500 entries), a command
+over 20,000 characters stays plain, and a failed load leaves every command plain.
 
 ### Mermaid diagrams
 

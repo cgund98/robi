@@ -99,6 +99,51 @@
   margin-top: 0;
 }
 
+/* A folded run of tool calls: one quiet line, the same weight as a read row. */
+.run {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  margin: 0;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.run:hover,
+.run:focus-visible {
+  color: var(--ink);
+}
+
+.runText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runRejected {
+  color: var(--ink-faint);
+}
+
+.runFailed {
+  color: var(--danger);
+}
+
+.runChevron {
+  flex: none;
+}
+
+.runBody {
+  display: flex;
+  flex-direction: column;
+}
+
 .activity {
   display: flex;
   align-items: baseline;

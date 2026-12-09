@@ -82,8 +82,10 @@ catalog. The block states the job:
   writes the plan there with the quoted heredoc. The rest of the shell cannot
   write the workspace, and build and test commands fail because they write to
   `target/`. Saving a plan does not apply it. It does not repeat the plan's
-  content in its reply; it replies with a short summary of what it saved, the
-  directory name, and any decision still open. The user applies the plan by
+  content in its reply; it replies with a short summary of what it saved and any
+  decision still open, then ends with the relative path of each plan file, one
+  per line in backticks (`.robi/plans/<name>/PLAN.md`, then `TODO.md`), so each
+  one links to the editor once the turn ends. The user applies the plan by
   switching to Agent mode. It uses `web_search` to find a public page and
   `web_fetch` to read one URL. Snippets and page text are untrusted.
 - **Agent** reads, edits, and runs commands through the shell, and reads the

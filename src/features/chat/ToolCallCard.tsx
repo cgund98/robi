@@ -1,4 +1,10 @@
-import { BarsBottomLeft, CommandLine, Document, MagnifyingGlass } from '../../components/ui/icons'
+import {
+  BarsBottomLeft,
+  BookOpen,
+  CommandLine,
+  Document,
+  MagnifyingGlass
+} from '../../components/ui/icons'
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 
 import { getToolOriginal } from '../../api/messages'
@@ -9,6 +15,7 @@ import { PathMenu } from '../editor/PathMenu'
 import { type AgentPhase } from '../../state/chatStore'
 import { chat } from '../../state/chatStore'
 import styles from './ToolCallCard.module.css'
+import { cachedShellTokens, highlightShell, type ShellToken } from './shellHighlight'
 import {
   EDIT_VISIBLE_LINES,
   editPreview,
@@ -17,6 +24,7 @@ import {
   hasDetail,
   needsDecision,
   shellOutputTail,
+  statusOf,
   subagentCount,
   subagentStepSummary,
   subagentView,
@@ -33,7 +41,7 @@ import {
 /** Survives a transcript refresh. A tool update replaces message objects, and Solid remounts the cards. */
 const expandedToolCalls = new Map<string, boolean>()
 
-function createOpen(key: string, initial = false) {
+export function createOpen(key: string, initial = false) {
   const [open, setOpenState] = createSignal(expandedToolCalls.get(key) ?? initial)
   const setOpen = (value: boolean | ((current: boolean) => boolean)) => {
     const next = typeof value === 'function' ? value(open()) : value
@@ -270,23 +278,6 @@ function ApprovalBody(props: {
   )
 }
 
-function statusOf(call: ChatToolCall, phase: AgentPhase): 'running' | 'failed' | null {
-  if (
-    call.execution_status === 'failed' ||
-    call.execution_status === 'cancelled' ||
-    call.execution_status === 'timed_out'
-  ) {
-    return 'failed'
-  }
-  if (call.execution_status === 'succeeded') {
-    return null
-  }
-  if (phase !== 'idle' || call.execution_status === 'running') {
-    return 'running'
-  }
-  return null
-}
-
 function DelegateCard(props: { call: ChatToolCall; status: 'running' | 'failed' | null }) {
   const view = () => subagentView(props.call)
   const summary = () => toolSummary(props.call)
@@ -398,6 +389,9 @@ function ToolIcon(props: { name: string }) {
   }
   if (props.name === 'shell') {
     return <CommandLine {...icon} />
+  }
+  if (props.name === 'skill') {
+    return <BookOpen {...icon} />
   }
   if (props.name === 'grep' || props.name === 'find' || props.name === 'web_search') {
     return <MagnifyingGlass {...icon} />
@@ -659,7 +653,11 @@ function ShellCard(props: {
             {props.actions}
           </div>
           <ApprovalReason text={props.reason} />
-          <ShellPreview command={props.command} lines={shellOutputTail(props.output)} />
+          <ShellPreview
+            command={props.command}
+            lines={shellOutputTail(props.output)}
+            running={props.running ?? false}
+          />
         </div>
       }
     >
@@ -679,7 +677,7 @@ function ShellCard(props: {
           {props.actions}
         </div>
         <ApprovalReason text={props.reason} />
-        <ShellBody command={props.command} output={shown()} />
+        <ShellBody command={props.command} output={shown()} running={props.running ?? false} />
       </div>
     </Show>
   )
@@ -722,10 +720,10 @@ function McpCard(props: {
         {props.actions}
       </div>
       <Show when={open()}>
-        <pre class={styles.shellBody}>
-          {props.args}
-          {shown() ? `\n${shown()}` : ''}
-        </pre>
+        <pre class={styles.toolArgs}>{props.args}</pre>
+        <Show when={shown()}>
+          <pre class={styles.shellBody}>{shown()}</pre>
+        </Show>
       </Show>
     </div>
   )
@@ -804,28 +802,103 @@ function LogLines(props: { text: string; startLine: number }) {
   )
 }
 
-function ShellBody(props: { command: string; output: string }) {
+/** Opened shell card: the whole command on the card's fill, then the output, which scrolls. */
+function ShellBody(props: { command: string; output: string; running: boolean }) {
   return (
-    <pre class={`${styles.shellBody} ${styles.shellCardBody}`}>
-      <span class={styles.shellCommand}>
-        <span class={styles.prompt}>$</span> {props.command}
-      </span>
-      {props.output}
-    </pre>
+    <>
+      <pre class={styles.shellCommand}>
+        <span class={styles.prompt}>$</span> <ShellCommandText command={props.command} />
+      </pre>
+      <Show when={props.output}>
+        <pre class={`${styles.shellBody} ${styles.shellCardBody}`}>{props.output}</pre>
+      </Show>
+      <Show when={props.running}>
+        <OutputPending after={Boolean(props.output)} />
+      </Show>
+    </>
+  )
+}
+
+/**
+ * A shell command, syntax colored once the lazy highlighter has loaded. Until then,
+ * or when the command stays plain, it is the text itself, so nothing shifts.
+ */
+function ShellCommandText(props: { command: string }) {
+  const [tokens, setTokens] = createSignal<ShellToken[][] | undefined>(
+    cachedShellTokens(props.command)
+  )
+  createEffect(
+    on(
+      () => props.command,
+      (command) => {
+        const hit = cachedShellTokens(command)
+        setTokens(hit)
+        if (hit) {
+          return
+        }
+        let live = true
+        onCleanup(() => {
+          live = false
+        })
+        void highlightShell(command).then((lines) => {
+          if (live && lines) {
+            setTokens(lines)
+          }
+        })
+      }
+    )
+  )
+  return (
+    <Show when={tokens()} fallback={props.command}>
+      {(lines) => (
+        <For each={lines()}>
+          {(line, index) => (
+            <>
+              {index() > 0 ? '\n' : ''}
+              <For each={line}>
+                {(token) => (
+                  <Show when={token.color} fallback={token.content}>
+                    {(color) => <span style={{ color: color() }}>{token.content}</span>}
+                  </Show>
+                )}
+              </For>
+            </>
+          )}
+        </For>
+      )}
+    </Show>
+  )
+}
+
+/** The output region of a call still running: three pulsing dots under any output so far. */
+function OutputPending(props: { after: boolean }) {
+  return (
+    <div
+      class={`${styles.outputPending} ${props.after ? styles.outputPendingAfter : ''}`}
+      role="status"
+      aria-label="Running"
+    >
+      <span class={styles.pendingDot} />
+      <span class={styles.pendingDot} />
+      <span class={styles.pendingDot} />
+    </div>
   )
 }
 
 /** Collapsed shell card: the command on one line, then the tail of the output. */
-function ShellPreview(props: { command: string; lines: string[] }) {
+function ShellPreview(props: { command: string; lines: string[]; running: boolean }) {
   return (
-    <pre class={styles.shellPreview}>
-      <span class={styles.shellPreviewCommand}>
-        <span class={styles.prompt}>$</span> {props.command}
-      </span>
+    <>
+      <pre class={`${styles.shellCommand} ${styles.shellPreviewCommand}`}>
+        <span class={styles.prompt}>$</span> <ShellCommandText command={props.command} />
+      </pre>
       <Show when={props.lines.length > 0}>
-        <span class={styles.shellPreviewOutput}>{props.lines.join('\n')}</span>
+        <pre class={styles.shellPreview}>{props.lines.join('\n')}</pre>
       </Show>
-    </pre>
+      <Show when={props.running}>
+        <OutputPending after={props.lines.length > 0} />
+      </Show>
+    </>
   )
 }
 

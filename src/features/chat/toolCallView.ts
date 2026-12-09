@@ -43,6 +43,8 @@ export function toolSummary(call: ChatToolCall): ToolSummary {
       }
     case 'retrieve':
       return retrieveSummary(call)
+    case 'skill':
+      return { verb: 'Load skill', target: stringField(args, 'name') || 'skill' }
     case 'delegate':
       return {
         verb: 'Delegate',
@@ -68,7 +70,32 @@ export function needsDecision(
   )
 }
 
+/** Whether a card shows the running spinner or the red failed row. */
+export function statusOf(
+  call: ChatToolCall,
+  phase: 'idle' | 'thinking' | 'responding'
+): 'running' | 'failed' | null {
+  if (
+    call.execution_status === 'failed' ||
+    call.execution_status === 'cancelled' ||
+    call.execution_status === 'timed_out'
+  ) {
+    return 'failed'
+  }
+  if (call.execution_status === 'succeeded') {
+    return null
+  }
+  if (phase !== 'idle' || call.execution_status === 'running') {
+    return 'running'
+  }
+  return null
+}
+
 export function hasDetail(call: ChatToolCall): boolean {
+  if (call.name === 'skill') {
+    // The skill's body goes to the model; the row names the skill, and only a failure opens.
+    return call.error != null
+  }
   return call.error != null || call.result != null
 }
 
@@ -346,6 +373,9 @@ export function toolDetail(call: ChatToolCall): ToolDetail | null {
   }
   if (call.error) {
     return { kind: 'error', text: call.error }
+  }
+  if (call.name === 'skill') {
+    return null
   }
   const result = record(call.result)
   if (!result) {

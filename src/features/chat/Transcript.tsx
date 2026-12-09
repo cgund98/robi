@@ -13,7 +13,10 @@ import { AssistantMarkdown } from './AssistantMarkdown'
 import { AttachmentChip } from './AttachmentChip'
 import { CopyMarkdownButton } from './CopyMarkdownButton'
 import { ManageWorktreesButton } from './ManageWorktreesButton'
-import { ToolCallCard } from './ToolCallCard'
+import { ChevronDown, ChevronRight } from '../../components/ui/icons'
+import { createOpen, ToolCallCard } from './ToolCallCard'
+import type { ChatToolCall } from './toolCallView'
+import { runLabel, turnItems, type TurnItem } from './toolRuns'
 
 const FOLLOW_THRESHOLD = 48
 
@@ -191,6 +194,7 @@ export function Transcript(props: {
               group={turnById().get(id) ?? []}
               sessionId={props.sessionId}
               last={id === lastTurnId()}
+              followed={id !== lastTurnId() || Boolean(props.echo)}
               phase={props.phase}
               deciding={props.deciding}
               onDecide={props.onDecide}
@@ -239,14 +243,15 @@ function TurnView(props: {
   group: ChatMessage[]
   sessionId?: string | null
   last: boolean
+  /** A user message comes after this turn, or is being sent: its last run folds. */
+  followed: boolean
   phase: AgentPhase
   deciding: boolean
   onDecide: (callId: string, decision: 'approve' | 'reject') => void
 }) {
   const assistant = createMemo(() => props.group.filter((message) => message.role === 'assistant'))
-  const assistantById = createMemo(
-    () => new Map(assistant().map((message) => [message.id, message]))
-  )
+  const items = createMemo(() => turnItems(props.group, props.phase, props.followed))
+  const itemById = createMemo(() => new Map(items().map((item) => [item.id, item])))
   const start = () => props.group.find((message) => message.role === 'user')
   const end = () => props.group[props.group.length - 1]
   const open = () => turnStillOpen(props.group, props.last, props.phase)
@@ -310,16 +315,20 @@ function TurnView(props: {
       </Show>
       <Show when={assistant().length > 0}>
         <li class={styles.turn}>
-          <For each={assistant().map((message) => message.id)}>
+          <For each={items().map((item) => item.id)}>
             {(id) => (
-              <AssistantBlock
-                message={assistantById().get(id)!}
-                streaming={open() && assistant()[assistant().length - 1]?.id === id}
-                sessionId={props.sessionId}
-                phase={props.phase}
-                deciding={props.deciding}
-                onDecide={props.onDecide}
-              />
+              <Show when={itemById().get(id)}>
+                {(item) => (
+                  <TurnItemView
+                    item={item()}
+                    streaming={open() && assistant()[assistant().length - 1]?.id === id}
+                    sessionId={props.sessionId}
+                    phase={props.phase}
+                    deciding={props.deciding}
+                    onDecide={props.onDecide}
+                  />
+                )}
+              </Show>
             )}
           </For>
           <TurnFooter worked={worked()} text={copyText()} />
@@ -329,8 +338,8 @@ function TurnView(props: {
   )
 }
 
-function AssistantBlock(props: {
-  message: ChatMessage
+function TurnItemView(props: {
+  item: TurnItem
   /** The newest reply of a turn still running. Its paths link once it ends. */
   streaming: boolean
   sessionId?: string | null
@@ -338,27 +347,55 @@ function AssistantBlock(props: {
   deciding: boolean
   onDecide: (callId: string, decision: 'approve' | 'reject') => void
 }) {
-  const text = () => props.message.content.trim()
-  const callById = createMemo(
-    () => new Map(props.message.tool_calls.map((call) => [call.id, call]))
-  )
   return (
     <Show
-      when={props.message.role === 'assistant' && (text() || props.message.tool_calls.length > 0)}
-    >
-      <Show when={text()}>
+      when={props.item.kind === 'run' ? props.item : null}
+      fallback={
         <div class={styles.prose}>
           <AssistantMarkdown
-            text={props.message.content}
+            text={props.item.kind === 'text' ? props.item.message.content : ''}
             sessionId={props.sessionId ?? null}
             linkPaths={!props.streaming}
           />
         </div>
-      </Show>
-      <For each={props.message.tool_calls.map((call) => call.id)}>
-        {(id) => {
-          const call = () => callById().get(id)!
-          return (
+      }
+    >
+      {(run) => (
+        <ToolRun
+          id={run().id}
+          calls={run().calls}
+          folded={run().folded}
+          sessionId={props.sessionId}
+          phase={props.phase}
+          deciding={props.deciding}
+          onDecide={props.onDecide}
+        />
+      )}
+    </Show>
+  )
+}
+
+/**
+ * Tool calls with no reply text between them. Once a reply follows, the run folds
+ * to one line that a click opens; a click is remembered like a card's own.
+ */
+function ToolRun(props: {
+  id: string
+  calls: ChatToolCall[]
+  folded: boolean
+  sessionId?: string | null
+  phase: AgentPhase
+  deciding: boolean
+  onDecide: (callId: string, decision: 'approve' | 'reject') => void
+}) {
+  const [expanded, setExpanded] = createOpen(props.id)
+  const label = () => runLabel(props.calls, props.phase)
+  const callById = createMemo(() => new Map(props.calls.map((call) => [call.id, call])))
+  const cards = () => (
+    <For each={props.calls.map((call) => call.id)}>
+      {(id) => (
+        <Show when={callById().get(id)}>
+          {(call) => (
             <ToolCallCard
               call={call()}
               sessionId={props.sessionId}
@@ -366,9 +403,38 @@ function AssistantBlock(props: {
               busy={props.deciding}
               onDecide={(decision) => props.onDecide(call().id, decision)}
             />
-          )
-        }}
-      </For>
+          )}
+        </Show>
+      )}
+    </For>
+  )
+  return (
+    <Show when={props.folded} fallback={cards()}>
+      <button
+        type="button"
+        class={styles.run}
+        aria-expanded={expanded()}
+        onClick={() => setExpanded((current) => !current)}
+      >
+        <span class={styles.runText}>
+          {label().text}
+          <Show when={label().rejected > 0}>
+            <span class={styles.runRejected}>, {label().rejected} rejected</span>
+          </Show>
+          <Show when={label().failed > 0}>
+            <span class={styles.runFailed}>, {label().failed} failed</span>
+          </Show>
+        </span>
+        <Show
+          when={expanded()}
+          fallback={<ChevronRight class={styles.runChevron} size={12} aria-hidden={true} />}
+        >
+          <ChevronDown class={styles.runChevron} size={12} aria-hidden={true} />
+        </Show>
+      </button>
+      <Show when={expanded()}>
+        <div class={styles.runBody}>{cards()}</div>
+      </Show>
     </Show>
   )
 }
