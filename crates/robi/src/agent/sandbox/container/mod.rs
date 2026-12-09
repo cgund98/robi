@@ -24,7 +24,7 @@ pub mod host;
 pub mod reaper;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,7 +32,8 @@ use bollard::container::LogOutput;
 use bollard::exec::CreateExecOptions;
 use bollard::exec::StartExecResults;
 use bollard::models::{
-    ContainerCreateBody, NetworkConnectRequest, NetworkCreateRequest, NetworkDisconnectRequest,
+    ContainerCreateBody, Mount, NetworkConnectRequest, NetworkCreateRequest,
+    NetworkDisconnectRequest,
 };
 use bollard::query_parameters::{
     CreateContainerOptionsBuilder, CreateImageOptionsBuilder, KillContainerOptionsBuilder,
@@ -95,12 +96,17 @@ pub enum SandboxError {
 /// What the sandbox remembers between calls.
 struct State {
     name: String,
-    masks: Vec<PathBuf>,
+    /// The profile of the latest call, with its workspace canonical. Read for the
+    /// working directory and the labels.
+    profile: Profile,
+    /// The mount table the container was created with. A call whose profile
+    /// yields a different table recreates the container.
+    mounts: Vec<Mount>,
     config: Config,
     /// Where the sandbox dials a declared service: its DNS name on
     /// `service_network`. `None` when the workspace declared no service.
     service_host: Option<String>,
-    /// Set when the container must be recreated, because its masks, its config,
+    /// Set when the container must be recreated, because its mounts, its config,
     /// or its liveness changed.
     dirty: bool,
     /// When the last command finished. The reaper compares it to the idle
@@ -112,7 +118,6 @@ struct State {
 pub struct Sandbox {
     docker: Arc<Docker>,
     session: SessionId,
-    profile: Profile,
     uid: u32,
     gid: u32,
     state: Mutex<State>,
@@ -128,43 +133,39 @@ impl Sandbox {
         let docker = Arc::new(Docker::connect_with_local_defaults()?);
         preflight(&docker, &config).await?;
 
-        let workspace = profile
-            .workspace
-            .canonicalize()
-            .map_err(|_| SandboxError::Workspace(profile.workspace.clone()))?;
-        let masks = floor_masks(profile.clone()).await?;
-        if masks.len() > MAX_MASKS {
-            return Err(SandboxError::TooManyMasks(masks.len()));
-        }
-
+        let (profile, mounts) = prepare(profile.clone()).await?;
         let sandbox = Self {
             docker,
             session,
-            profile: Profile {
-                workspace,
-                ..profile.clone()
-            },
             uid: host::uid(),
             gid: host::gid(),
             state: Mutex::new(State {
                 name: host::container_name(&session.to_string()),
-                masks,
+                profile,
+                mounts,
                 config,
                 service_host: None,
                 dirty: true,
                 last_used: Instant::now(),
             }),
         };
-        sandbox.ensure_ready().await?;
+        {
+            let mut state = sandbox.state.lock().await;
+            let profile = state.profile.clone();
+            sandbox.ensure_ready_locked(&mut state, profile).await?;
+        }
         Ok(sandbox)
     }
 
-    /// Runs one command.
+    /// Runs one command under `profile`.
     ///
-    /// The container is reused unless the mask set or the resolved config
-    /// changed, because both are create-time properties.
+    /// The container is reused unless the mount table or the resolved config
+    /// changed, because both are create-time properties. The profile is taken on
+    /// every call, so a grant, a deny, or a mode switch made after the first
+    /// command applies to the next one.
     pub async fn exec(
         &self,
+        profile: &Profile,
         command: &str,
         timeout: Duration,
         cancel: CancellationToken,
@@ -175,7 +176,9 @@ impl Sandbox {
         // per session, and the `shell` tool is exclusive.
         let mut state = self.state.lock().await;
         let output = self
-            .exec_locked(&mut state, command, timeout, cancel, config, network)
+            .exec_locked(
+                &mut state, profile, command, timeout, cancel, config, network,
+            )
             .await;
         // Stamped on completion rather than on entry, so a command that runs
         // longer than the idle timeout is not reaped the moment it ends.
@@ -186,9 +189,11 @@ impl Sandbox {
     /// [`Self::exec`] with the state lock already held.
     ///
     /// Split out so the idle clock is stamped on every exit, an error included.
+    #[allow(clippy::too_many_arguments)]
     async fn exec_locked(
         &self,
         state: &mut State,
+        profile: &Profile,
         command: &str,
         timeout: Duration,
         cancel: CancellationToken,
@@ -199,7 +204,7 @@ impl Sandbox {
             state.config = config;
             state.dirty = true;
         }
-        self.ensure_ready_locked(state).await?;
+        self.ensure_ready_locked(state, profile.clone()).await?;
 
         // An approved `network: "unrestricted"` call gets an interface for its own
         // duration. A container cannot change `network_mode` after creation, but
@@ -215,7 +220,7 @@ impl Sandbox {
         // The profile's `cwd` is a host path, guaranteed inside the workspace.
         // Rebase it, so `cwd: "crates/robi"` runs in `/workspace/crates/robi`
         // instead of silently running in `/workspace`.
-        let cwd = container_cwd(&self.profile);
+        let cwd = container_cwd(&state.profile);
         let exec = self
             .docker
             .create_exec(
@@ -379,19 +384,21 @@ impl Sandbox {
         }
     }
 
-    async fn ensure_ready(&self) -> Result<(), SandboxError> {
-        let mut state = self.state.lock().await;
-        self.ensure_ready_locked(&mut state).await
-    }
-
-    async fn ensure_ready_locked(&self, state: &mut State) -> Result<(), SandboxError> {
-        // The walk is filesystem work; keep it off the async worker.
-        let fresh = floor_masks(self.profile.clone()).await?;
-        if fresh != state.masks {
-            // A new secret file invalidates the mounts, so the container goes.
-            state.masks = fresh;
+    async fn ensure_ready_locked(
+        &self,
+        state: &mut State,
+        profile: Profile,
+    ) -> Result<(), SandboxError> {
+        // The walk and the mount table are filesystem work; keep them off the
+        // async worker.
+        let (profile, mounts) = prepare(profile).await?;
+        if mounts != state.mounts {
+            // A new secret file, grant, deny, or write mode invalidates the
+            // mounts, so the container goes.
+            state.mounts = mounts;
             state.dirty = true;
         }
+        state.profile = profile;
 
         let running = match self.docker.inspect_container(&state.name, None).await {
             Ok(info) => info
@@ -410,7 +417,7 @@ impl Sandbox {
     }
 
     async fn create(&self, state: &mut State) -> Result<(), SandboxError> {
-        let mounts = host::mounts(&self.profile, &state.masks);
+        let mounts = state.mounts.clone();
         self.docker
             .create_container(
                 Some(
@@ -439,7 +446,7 @@ impl Sandbox {
                         (LABEL_SESSION.to_owned(), self.session.to_string()),
                         (
                             "robi.workspace".to_owned(),
-                            self.profile.workspace.to_string_lossy().into_owned(),
+                            state.profile.workspace.to_string_lossy().into_owned(),
                         ),
                     ])),
                     ..Default::default()
@@ -454,7 +461,10 @@ impl Sandbox {
             self.remove(&state.name).await;
             return Err(err);
         }
-        if let Err(err) = self.prepare_home(&state.name).await {
+        if let Err(err) = self
+            .prepare_home(&state.name, &state.profile.workspace)
+            .await
+        {
             self.remove(&state.name).await;
             return Err(err);
         }
@@ -524,8 +534,8 @@ impl Sandbox {
     ///
     /// Takes the name rather than locking state: the caller already holds that
     /// lock, and re-entering it would deadlock.
-    async fn prepare_home(&self, name: &str) -> Result<(), SandboxError> {
-        self.run_setup(name, &chown_script(self.uid, self.gid))
+    async fn prepare_home(&self, name: &str, workspace: &Path) -> Result<(), SandboxError> {
+        self.run_setup(name, &chown_script(workspace, self.uid, self.gid))
             .await
     }
 
@@ -633,8 +643,8 @@ fn container_cwd(profile: &Profile) -> String {
 /// A root whose owner already matches is skipped: on a recreation the volumes are
 /// already correct, and re-walking a populated cargo registry would cost seconds
 /// per container.
-fn chown_script(uid: u32, gid: u32) -> String {
-    let roots = host::CACHE_VOLUMES
+fn chown_script(workspace: &Path, uid: u32, gid: u32) -> String {
+    let roots = host::cache_volumes(workspace)
         .iter()
         .map(|(_, target)| *target)
         .collect::<Vec<_>>()
@@ -683,18 +693,35 @@ fn hint_for_setup_failure(output: &str) -> String {
     }
 }
 
-/// Every protected file in the workspace, on the blocking pool.
-async fn floor_masks(profile: Profile) -> Result<Vec<PathBuf>, SandboxError> {
-    crate::agent::blocking::call(move || masks::floor_files(&profile))
-        .await
-        .map_err(SandboxError::Setup)?
-        .map_err(|err| {
+/// The canonical profile and the mount table it yields, on the blocking pool.
+///
+/// The workspace is canonicalized so the mounts, the floor walk, and the
+/// comparison between calls agree on one spelling of every path.
+async fn prepare(profile: Profile) -> Result<(Profile, Vec<Mount>), SandboxError> {
+    crate::agent::blocking::call(move || {
+        let workspace = profile
+            .workspace
+            .canonicalize()
+            .map_err(|_| SandboxError::Workspace(profile.workspace.clone()))?;
+        let profile = Profile {
+            workspace,
+            ..profile
+        };
+        let masks = masks::floor_files(&profile).map_err(|err| {
             if err.contains("too large") {
                 SandboxError::WorkspaceTooLarge
             } else {
                 SandboxError::Setup(err)
             }
-        })
+        })?;
+        if masks.len() > MAX_MASKS {
+            return Err(SandboxError::TooManyMasks(masks.len()));
+        }
+        let mounts = host::mounts(&profile, &masks);
+        Ok((profile, mounts))
+    })
+    .await
+    .map_err(SandboxError::Setup)?
 }
 
 /// Fails before a command runs if the daemon cannot host the sandbox.
@@ -933,7 +960,7 @@ pub async fn launch(
     }
     let sandbox = registry.get(profile, session, config.clone()).await?;
     sandbox
-        .exec(command, timeout, cancel, config, profile.network)
+        .exec(profile, command, timeout, cancel, config, profile.network)
         .await
 }
 
@@ -1083,7 +1110,7 @@ mod tests {
 
     #[test]
     fn the_chown_script_targets_the_host_user_and_every_volume() {
-        let script = chown_script(502, 20);
+        let script = chown_script(std::path::Path::new("/work/app"), 502, 20);
         assert!(script.contains("chown -R 502:20"));
         for (_, target) in crate::agent::sandbox::container::host::CACHE_VOLUMES {
             assert!(script.contains(target), "missing {target}");
@@ -1095,7 +1122,7 @@ mod tests {
     #[test]
     fn the_chown_script_skips_a_root_that_is_already_correct() {
         // A recreation must not re-walk a populated cargo registry.
-        let script = chown_script(502, 20);
+        let script = chown_script(std::path::Path::new("/work/app"), 502, 20);
         assert!(script.contains(r#"[ "$owner" = "502" ] && continue"#));
     }
 

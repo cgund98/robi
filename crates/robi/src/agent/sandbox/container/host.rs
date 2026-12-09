@@ -15,7 +15,7 @@ use bollard::models::{
     HostConfig, HostConfigLogConfig, Mount, MountType, RestartPolicy, RestartPolicyNameEnum,
 };
 
-use crate::agent::sandbox::Profile;
+use crate::agent::sandbox::{Profile, WriteAccess};
 
 use super::config::Config;
 
@@ -25,18 +25,56 @@ pub const WORKSPACE: &str = "/workspace";
 /// The container user's home. A volume, so the package caches survive.
 pub const HOME: &str = "/home/agent";
 
-/// The volumes the caches live on, and where they mount.
+/// The volumes the caches live on, by suffix, and where they mount.
 ///
 /// A volume holds *inputs*: downloaded crates and wheels. It survives every
 /// recreation, which is what makes a reinstall after a recreation cheap.
+///
+/// Each volume belongs to one workspace: [`cache_volumes`] prefixes the suffix
+/// with a hash of the workspace root. A shared home would carry shell history,
+/// tool config, and anything a login wrote from one repository's sandbox into
+/// every other's, and a shared package cache would let one repository's sandbox
+/// plant a crate or a wheel that another repository's build then uses.
 pub const CACHE_VOLUMES: &[(&str, &str)] = &[
-    ("agent_home", "/home/agent"),
-    ("agent_cargo_registry", "/home/agent/.cargo/registry"),
-    ("agent_cargo_git", "/home/agent/.cargo/git"),
-    ("agent_pip_cache", "/home/agent/.cache/pip"),
-    ("agent_uv_cache", "/home/agent/.cache/uv"),
-    ("agent_npm_cache", "/home/agent/.npm"),
+    ("home", "/home/agent"),
+    ("cargo-registry", "/home/agent/.cargo/registry"),
+    ("cargo-git", "/home/agent/.cargo/git"),
+    ("pip-cache", "/home/agent/.cache/pip"),
+    ("uv-cache", "/home/agent/.cache/uv"),
+    ("npm-cache", "/home/agent/.npm"),
 ];
+
+/// The cache volumes for one workspace: `(volume name, target)`.
+///
+/// Named `robi-<hash>-<suffix>`, where the hash is of the workspace root. A
+/// session worktree shares its main checkout's volumes: it is the same
+/// repository, and a fresh cache per session would re-download everything.
+pub fn cache_volumes(workspace: &Path) -> Vec<(String, &'static str)> {
+    let scope = volume_scope(workspace);
+    CACHE_VOLUMES
+        .iter()
+        .map(|(suffix, target)| (format!("robi-{scope}-{suffix}"), *target))
+        .collect()
+}
+
+/// The first 12 hex characters of the SHA-256 of the workspace root.
+///
+/// A worktree at `<root>/.robi/worktrees/<id>` hashes as `<root>`.
+fn volume_scope(workspace: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    let root = workspace
+        .parent()
+        .filter(|parent| parent.ends_with(crate::agent::worktree::paths::WORKTREES_DIR))
+        .and_then(|parent| parent.parent())
+        .and_then(|robi| robi.parent())
+        .unwrap_or(workspace);
+    let digest = Sha256::digest(root.as_os_str().as_encoded_bytes());
+    digest
+        .iter()
+        .take(6)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
 
 /// The invoking user's UID.
 ///
@@ -127,72 +165,144 @@ pub fn host_config(config: &Config, mounts: Vec<Mount>) -> HostConfig {
     }
 }
 
+/// How strongly a mount closes its target. Two mounts at one target are not
+/// allowed by Docker, so the stronger one is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    /// The workspace, `.git`, and grants. Among equals the later one wins, so an
+    /// explicit write grant on `.git` beats the `.git` lock, as under `bwrap`.
+    Open,
+    /// A session write deny: the path stays readable.
+    ReadOnly,
+    /// A session read deny, a floor file, or a credential directory.
+    Hidden,
+}
+
 /// The mounts for one container.
 ///
 /// A container starts from the image, so anything the profile does not name is
 /// already absent: a deny outside every mount needs no rule.
+///
+/// The mount table is fixed when the container is created, and the caller
+/// recreates the container when this function's result changes. That is what
+/// makes everything here follow the profile: the write mode, grants, denies, and
+/// the floor.
 pub fn mounts(profile: &Profile, masks: &[PathBuf]) -> Vec<Mount> {
     let workspace = &profile.workspace;
-    // Ask and Plan pass `WriteAccess::ReadOnly`, but the mount table is fixed
-    // when the container is created and a later mode switch reuses it. Mount
-    // the workspace read-write for every mode until recreation follows the
-    // write mode. `.git` stays read-only below.
-    let mut mounts = vec![bind(workspace, WORKSPACE, true)];
+    let writable = profile.write == WriteAccess::ReadWrite;
+    let mut ranked: Vec<(Rank, Mount)> = vec![(Rank::Open, bind(workspace, WORKSPACE, writable))];
+    // The trees a later deny or mask must be inside to need a mount at all.
+    let mut roots: Vec<PathBuf> = vec![workspace.clone()];
 
     // `.git` stays readable and write-denied, so `git status` works and a commit
     // does not. A nested mount over the workspace: the longer destination wins.
     let git = workspace.join(".git");
     if git.is_dir() {
-        mounts.push(bind(&git, "/workspace/.git", false));
+        ranked.push((Rank::Open, bind(&git, "/workspace/.git", false)));
     } else if git.is_file() {
         // A linked worktree: `.git` is a `gitdir:` line naming a host path
         // under the main checkout's `.git`. Mount that directory read-only at
         // the same path, so the pointer resolves and `git status` works here
         // as it does on the host. Writes stay refused, as in the root.
-        mounts.push(bind(&git, "/workspace/.git", false));
+        ranked.push((Rank::Open, bind(&git, "/workspace/.git", false)));
         if let Some(common) = linked_git_dir(&git) {
             if !common.starts_with(workspace) {
-                mounts.push(bind(&common, &common.to_string_lossy(), false));
+                ranked.push((Rank::Open, bind(&common, &common.to_string_lossy(), false)));
+                roots.push(common);
             }
         }
     }
 
     // Paths the profile opened explicitly. Inside the workspace they are rebased
     // under `/workspace`; outside it they keep their host path so a command that
-    // names one still resolves.
-    for path in grants(profile) {
-        let target = target_for(workspace, &path.path);
-        mounts.push(bind(&path.path, &target.to_string_lossy(), path.writable));
-    }
-
-    // Other sessions' worktrees, behind an empty tmpfs. Only when the directory
-    // exists: a tmpfs target that is missing would make Docker create it in the
-    // user's workspace. A root session's container made before the first
-    // worktree therefore still sees trees made later, until it is recreated.
-    let worktrees = crate::agent::worktree::paths::workspace_dir(workspace);
-    if worktrees.is_dir() && profile.deny_reads.iter().any(|path| path == &worktrees) {
-        mounts.push(Mount {
-            typ: Some(MountType::TMPFS),
-            target: Some(
-                target_for(workspace, &worktrees)
-                    .to_string_lossy()
-                    .into_owned(),
+    // names one still resolves. A session deny wins over a grant, as it does
+    // under Seatbelt and `bwrap`: a grant inside a read deny is not mounted, and
+    // one inside a write deny is mounted read-only.
+    for grant in grants(profile) {
+        if profile
+            .deny_reads
+            .iter()
+            .any(|deny| grant.path.starts_with(deny))
+        {
+            continue;
+        }
+        let denied_write = profile
+            .deny_writes
+            .iter()
+            .any(|deny| grant.path.starts_with(deny));
+        let target = target_for(workspace, &grant.path);
+        ranked.push((
+            Rank::Open,
+            bind(
+                &grant.path,
+                &target.to_string_lossy(),
+                grant.writable && !denied_write,
             ),
-            ..Default::default()
-        });
+        ));
+        if !grant.path.starts_with(workspace) {
+            roots.push(grant.path);
+        }
+    }
+    let mounted = |path: &Path| roots.iter().any(|root| path.starts_with(root));
+    // Directories hidden whole. Anything below one needs no mount of its own: a
+    // nested mask would only leave its mount point, and with it the file's name,
+    // in the empty tmpfs.
+    let hidden_dirs: Vec<&PathBuf> = profile
+        .deny_reads
+        .iter()
+        .chain(masks)
+        .filter(|path| path.is_dir() && mounted(path) && *path != workspace)
+        .collect();
+    let under_hidden = |path: &Path| {
+        hidden_dirs
+            .iter()
+            .any(|dir| path != dir.as_path() && path.starts_with(dir))
+    };
+
+    // Session write denies: the path is bound read-only over itself. Only a path
+    // that exists: a target that is missing would make Docker create it in the
+    // user's directory.
+    for path in &profile.deny_writes {
+        if path.exists() && mounted(path) && path != workspace && !under_hidden(path) {
+            let target = target_for(workspace, path);
+            ranked.push((Rank::ReadOnly, bind(path, &target.to_string_lossy(), false)));
+        }
     }
 
-    // The floor. One read-only `/dev/null` per protected file.
-    for path in masks {
-        mounts.push(mask(workspace, path));
+    // Session read denies, other sessions' worktrees among them, then the floor
+    // and the credential directories. A file goes behind `/dev/null`; a
+    // directory behind an empty read-only tmpfs.
+    for path in profile.deny_reads.iter().chain(masks) {
+        if path.exists() && mounted(path) && path != workspace && !under_hidden(path) {
+            ranked.push((Rank::Hidden, hide(workspace, path)));
+        }
     }
+
+    let mut mounts = strongest_per_target(ranked);
 
     // The cache volumes, last so the nested paths sit on top of the home volume.
-    for (volume, target) in CACHE_VOLUMES {
-        mounts.push(volume_mount(volume, target));
+    for (volume, target) in cache_volumes(workspace) {
+        mounts.push(volume_mount(&volume, target));
     }
 
     mounts
+}
+
+/// One mount per target: the highest [`Rank`], and the later of two equals.
+/// The order of first appearance is kept, so the table reads like the profile.
+fn strongest_per_target(ranked: Vec<(Rank, Mount)>) -> Vec<Mount> {
+    let mut kept: Vec<(Rank, Mount)> = Vec::new();
+    for (rank, mount) in ranked {
+        match kept
+            .iter_mut()
+            .find(|(_, existing)| existing.target == mount.target)
+        {
+            Some(slot) if rank >= slot.0 => *slot = (rank, mount),
+            Some(_) => {}
+            None => kept.push((rank, mount)),
+        }
+    }
+    kept.into_iter().map(|(_, mount)| mount).collect()
 }
 
 /// The main repository's git directory for a linked worktree whose `.git` is
@@ -223,7 +333,9 @@ pub struct Grant {
 
 /// The explicit grants in the profile, deduplicated.
 ///
-/// A write grant also opens the path for read, so it is emitted once.
+/// A write grant also opens the path for read, so it is emitted once. In a
+/// read-only session a write grant is mounted read-only, except Plan mode's
+/// `extra_writes`.
 pub fn grants(profile: &Profile) -> Vec<Grant> {
     let mut grants: Vec<Grant> = Vec::new();
     let mut push = |path: &PathBuf, writable: bool| {
@@ -240,17 +352,20 @@ pub fn grants(profile: &Profile) -> Vec<Grant> {
             writable,
         });
     };
+    // Plan mode's one writable directory stays writable in a read-only session.
+    // Every other write grant follows the session's write mode, as under `bwrap`.
+    let writable = profile.write == WriteAccess::ReadWrite;
     for path in &profile.extra_writes {
         push(path, true);
     }
     for path in &profile.wide_writes {
-        push(path, true);
+        push(path, writable);
     }
     for path in &profile.protected_write_files {
-        push(path, true);
+        push(path, writable);
     }
     for path in &profile.protected_write_dirs {
-        push(path, true);
+        push(path, writable);
     }
     for path in &profile.wide_reads {
         push(path, false);
@@ -287,16 +402,28 @@ fn bind(source: &Path, target: &str, writable: bool) -> Mount {
     }
 }
 
-/// Hide one file behind `/dev/null`.
+/// Hide one path: a file behind a read-only `/dev/null`, a directory behind an
+/// empty read-only tmpfs.
 ///
-/// A read-only file bind is how a container hides a path without deleting it.
-fn mask(workspace: &Path, path: &Path) -> Mount {
-    Mount {
-        typ: Some(MountType::BIND),
-        source: Some("/dev/null".to_owned()),
-        target: Some(target_for(workspace, path).to_string_lossy().into_owned()),
-        read_only: Some(true),
-        ..Default::default()
+/// This is how a container hides a path without deleting it. Read-only, so a
+/// command cannot write into the hidden directory either.
+fn hide(workspace: &Path, path: &Path) -> Mount {
+    let target = Some(target_for(workspace, path).to_string_lossy().into_owned());
+    if path.is_dir() {
+        Mount {
+            typ: Some(MountType::TMPFS),
+            target,
+            read_only: Some(true),
+            ..Default::default()
+        }
+    } else {
+        Mount {
+            typ: Some(MountType::BIND),
+            source: Some("/dev/null".to_owned()),
+            target,
+            read_only: Some(true),
+            ..Default::default()
+        }
     }
 }
 
@@ -408,7 +535,7 @@ mod tests {
     }
 
     #[test]
-    fn a_read_only_profile_still_mounts_the_workspace_read_write() {
+    fn a_read_only_profile_mounts_the_workspace_read_only() {
         let root = Path::new("/work/app");
         let mut profile = profile(root);
         profile.write = WriteAccess::ReadOnly;
@@ -417,7 +544,199 @@ mod tests {
             .iter()
             .find(|mount| mount.target.as_deref() == Some(WORKSPACE))
             .expect("workspace mount");
-        assert_eq!(workspace.read_only, Some(false));
+        assert_eq!(workspace.read_only, Some(true));
+    }
+
+    #[test]
+    fn a_write_mode_switch_changes_the_mount_table() {
+        // The caller recreates the container when the table changes, so Ask and
+        // Plan get a read-only workspace even in a session that started in Agent.
+        let root = Path::new("/work/app");
+        let mut read_only = profile(root);
+        read_only.write = WriteAccess::ReadOnly;
+        assert_ne!(mounts(&profile(root), &[]), mounts(&read_only, &[]));
+    }
+
+    #[test]
+    fn a_write_grant_is_read_only_in_a_read_only_session_except_plans() {
+        let root = scratch_dir("host-ro-grants-");
+        let shared = root.join("shared");
+        let plans = root.join(".robi/plans");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::create_dir_all(&plans).unwrap();
+        let mut profile = profile(&root);
+        profile.write = WriteAccess::ReadOnly;
+        profile.wide_writes = vec![shared.clone()];
+        profile.extra_writes = vec![plans.clone()];
+        let mounts = mounts(&profile, &[]);
+        let mode = |target: &str| {
+            mounts
+                .iter()
+                .find(|mount| mount.target.as_deref() == Some(target))
+                .and_then(|mount| mount.read_only)
+        };
+        assert_eq!(mode("/workspace/shared"), Some(true));
+        assert_eq!(mode("/workspace/.robi/plans"), Some(false));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_read_deny_inside_the_workspace_is_hidden() {
+        let root = scratch_dir("host-deny-read-");
+        std::fs::create_dir_all(root.join("private")).unwrap();
+        std::fs::write(root.join("notes.txt"), "x").unwrap();
+        let mut profile = profile(&root);
+        profile.deny_reads = vec![root.join("private"), root.join("notes.txt")];
+        let mounts = mounts(&profile, &[]);
+        let dir = mounts
+            .iter()
+            .find(|mount| mount.target.as_deref() == Some("/workspace/private"))
+            .expect("the denied directory is hidden");
+        assert_eq!(dir.typ, Some(MountType::TMPFS));
+        assert_eq!(dir.read_only, Some(true));
+        let file = mounts
+            .iter()
+            .find(|mount| mount.target.as_deref() == Some("/workspace/notes.txt"))
+            .expect("the denied file is hidden");
+        assert_eq!(file.source.as_deref(), Some("/dev/null"));
+        assert_eq!(file.read_only, Some(true));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_write_deny_inside_the_workspace_is_read_only() {
+        let root = scratch_dir("host-deny-write-");
+        std::fs::create_dir_all(root.join("fixtures")).unwrap();
+        let mut profile = profile(&root);
+        profile.deny_writes = vec![root.join("fixtures")];
+        let mounts = mounts(&profile, &[]);
+        let fixtures = mounts
+            .iter()
+            .find(|mount| mount.target.as_deref() == Some("/workspace/fixtures"))
+            .expect("the write deny is mounted");
+        assert_eq!(fixtures.typ, Some(MountType::BIND));
+        assert_eq!(fixtures.source.as_deref(), root.join("fixtures").to_str());
+        assert_eq!(fixtures.read_only, Some(true));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_deny_wins_over_a_grant_at_the_same_path() {
+        let root = scratch_dir("host-deny-grant-");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let workspace = root.join("app");
+        std::fs::create_dir_all(workspace.join("both")).unwrap();
+        let mut profile = profile(&workspace);
+        profile.wide_writes = vec![workspace.join("both"), outside.clone()];
+        profile.deny_reads = vec![workspace.join("both")];
+        profile.deny_writes = vec![outside.clone()];
+        let mounts = mounts(&profile, &[]);
+        let both: Vec<&Mount> = mounts
+            .iter()
+            .filter(|mount| mount.target.as_deref() == Some("/workspace/both"))
+            .collect();
+        assert_eq!(both.len(), 1, "one mount per target: {both:?}");
+        assert_eq!(both[0].typ, Some(MountType::TMPFS));
+        let outside_mounts: Vec<&Mount> = mounts
+            .iter()
+            .filter(|mount| mount.target.as_deref() == outside.to_str())
+            .collect();
+        assert_eq!(outside_mounts.len(), 1, "{outside_mounts:?}");
+        assert_eq!(outside_mounts[0].read_only, Some(true));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_grant_inside_a_read_deny_is_not_mounted() {
+        let root = scratch_dir("host-deny-parent-");
+        let denied = root.join("denied");
+        std::fs::create_dir_all(denied.join("sub")).unwrap();
+        let workspace = root.join("app");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let mut profile = profile(&workspace);
+        profile.wide_reads = vec![denied.join("sub")];
+        profile.deny_reads = vec![denied.clone()];
+        let mounts = mounts(&profile, &[]);
+        assert!(!mounts
+            .iter()
+            .any(|mount| mount.source.as_deref() == denied.join("sub").to_str()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_deny_outside_every_mount_adds_nothing() {
+        let root = scratch_dir("host-deny-outside-");
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let workspace = root.join("app");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let mut profile = profile(&workspace);
+        profile.deny_reads = vec![elsewhere.clone()];
+        let mounts = mounts(&profile, &[]);
+        assert!(!mounts
+            .iter()
+            .any(|mount| mount.target.as_deref() == elsewhere.to_str()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_hidden_credential_directory_is_an_empty_read_only_tmpfs() {
+        let root = scratch_dir("host-cred-");
+        let home = root.join("home");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        let workspace = root.join("app");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let mut profile = profile(&workspace);
+        profile.home = home.clone();
+        profile.wide_reads = vec![home.clone()];
+        let ssh = home.join(".ssh");
+        let mounts = mounts(&profile, std::slice::from_ref(&ssh));
+        let hidden = mounts
+            .iter()
+            .find(|mount| mount.target.as_deref() == ssh.to_str())
+            .expect("~/.ssh is hidden inside the grant of ~");
+        assert_eq!(hidden.typ, Some(MountType::TMPFS));
+        assert_eq!(hidden.read_only, Some(true));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn nothing_is_mounted_inside_a_hidden_directory() {
+        let root = scratch_dir("host-nested-hidden-");
+        let home = root.join("home");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(home.join(".ssh/id_ed25519"), "key").unwrap();
+        let workspace = root.join("app");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let mut profile = profile(&workspace);
+        profile.home = home.clone();
+        profile.wide_reads = vec![home.clone()];
+        let key = home.join(".ssh/id_ed25519");
+        let mounts = mounts(&profile, &[key.clone(), home.join(".ssh")]);
+        // A mask inside the hidden `.ssh` would leave the key's name visible as
+        // an empty mount point.
+        assert!(!mounts
+            .iter()
+            .any(|mount| mount.target.as_deref() == key.to_str()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cache_volumes_are_per_workspace_and_shared_with_its_worktrees() {
+        let one = cache_volumes(Path::new("/work/app"));
+        let other = cache_volumes(Path::new("/work/other"));
+        let tree = cache_volumes(Path::new("/work/app/.robi/worktrees/0193ab12"));
+        assert_ne!(one, other);
+        assert_eq!(one, tree);
+        for (name, _) in &one {
+            assert!(name.starts_with("robi-"), "{name}");
+            assert!(name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-')));
+        }
+        // No volume is named for every workspace at once.
+        assert!(!one.iter().any(|(name, _)| name == "agent_home"));
     }
 
     #[test]
@@ -462,15 +781,17 @@ mod tests {
 
     #[test]
     fn the_floor_hides_a_file_behind_dev_null() {
-        let root = Path::new("/work/app");
-        let masks = vec![PathBuf::from("/work/app/.env")];
-        let mounts = mounts(&profile(root), &masks);
+        let root = scratch_dir("host-floor-");
+        std::fs::write(root.join("cert.pem"), "x").unwrap();
+        let masks = vec![root.join("cert.pem")];
+        let mounts = mounts(&profile(&root), &masks);
         let masked = mounts
             .iter()
-            .find(|mount| mount.target.as_deref() == Some("/workspace/.env"))
+            .find(|mount| mount.target.as_deref() == Some("/workspace/cert.pem"))
             .expect("floor mount");
         assert_eq!(masked.source.as_deref(), Some("/dev/null"));
         assert_eq!(masked.read_only, Some(true));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
