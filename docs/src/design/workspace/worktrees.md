@@ -223,6 +223,19 @@ workspace part of the floor is therefore **not** applied inside a worktree, for
 either setup or the agent. The home credential trees stay hidden, `[files] hide`
 still applies, and the `.git` write deny does not change.
 
+`Profile::workspace_floor` carries the decision; the shell sets it from
+`ToolContext::in_worktree`, which is true when the session's root is not the
+workspace root. Each mechanism reads it:
+
+- Seatbelt keeps its floor regexes, each wrapped in
+  `(require-all (regex …) (require-not (subpath <tree>)))`, so a floor file
+  outside the tree, in a granted directory or the main checkout a setup reads,
+  stays denied.
+- bubblewrap and the container get no `/dev/null` masks: `masks::floor_files`
+  returns an empty list without walking the tree.
+- The read tools drop the floor patterns and keep `..` and `.git`
+  (`PathRules::with_worktree_defaults`).
+
 The `[files]` allow lists and `sandbox_project_files` matter only for sessions in
 the workspace root; inside a worktree there is nothing for them to open.
 
@@ -385,9 +398,7 @@ window bar, and the transcript setup card and the approval and failure cards in 
 Also shipped: the worktrees list, removal with a snapshot, making a tree again,
 merging with the conflict card, the idle job, and the session list mark.
 
-Not yet: pushing after a merge, per-workspace idle days, the prompt block, and the floor-scope change that
-reopening the workspace patterns inside a worktree requires under Seatbelt,
-bubblewrap, and the container.
+Not yet: pushing after a merge, per-workspace idle days, and the prompt block.
 
 How to read a failure and fix the table is in the
 [worktrees guide](../../guides/worktrees.md).

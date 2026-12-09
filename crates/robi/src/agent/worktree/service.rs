@@ -1021,6 +1021,8 @@ impl Worktrees {
             sandboxed: true,
             write: WriteAccess::ReadWrite,
             workspace: worktree.to_path_buf(),
+            // The tree's own files are open, as they are to the agent.
+            workspace_floor: false,
             home: self.home.clone(),
             temp_dir: temp_dir.clone(),
             cwd: worktree.to_path_buf(),

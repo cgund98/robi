@@ -200,7 +200,9 @@ mechanism, not only the container. `container::config` accepts the table and
 leaves it to `project_files`.
 
 The floor hides every `.env.*` file, so `.env.local` is masked and so is
-`.env.example`, the template a project commits for contributors. A `[files]`
+`.env.example`, the template a project commits for contributors. That holds in
+the workspace root; a session in its own worktree has no workspace floor (see
+[Protected files](../workspace/worktrees.md#protected-files)). A `[files]`
 table in `sandbox.toml` lets a project name the floor files its sandboxed
 commands may see:
 
@@ -542,7 +544,8 @@ tool, it belongs in the image or in the project's own dependencies.
 
 The floor and the `.git` write deny are the one place a deny needs a mount. The
 host walks the workspace with the same `floor_files` function `bwrap` uses, and
-emits one read-only `/dev/null` bind per match:
+emits one read-only `/dev/null` bind per match. A session in its own worktree
+gets none:
 
 ```text
 source: /dev/null  target: /workspace/.env    read_only: true

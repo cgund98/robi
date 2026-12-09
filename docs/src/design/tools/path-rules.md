@@ -67,6 +67,10 @@ children. Both deny lists start from:
 - `(^|/)id_rsa$` and `(^|/)id_ed25519$`
 - `(^|/)credentials\.json$` and `(^|/)secrets\.json$`
 
+A session in its own worktree starts from the first two only
+(`PathRules::with_worktree_defaults`); see
+[Protected files](../workspace/worktrees.md#protected-files).
+
 `PATCH` replaces the stored addition. Clearing a deny list leaves the
 built-in patterns in place. A more specific allow still overrides a built-in
 deny. A pattern that does not compile is `400` and is not stored.

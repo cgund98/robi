@@ -310,6 +310,8 @@ impl Tool for Shell {
                 WriteAccess::ReadWrite
             },
             workspace: self.ctx.root.clone(),
+            // A session in its own worktree sees every file in it.
+            workspace_floor: !self.ctx.in_worktree(),
             home: home.clone(),
             temp_dir: temp_dir.clone(),
             cwd,
@@ -927,6 +929,55 @@ mod tests {
                 .contains("secret rows"),
             "{result}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_worktree_session_reads_its_own_env_files_and_hide_still_applies() {
+        let harness = harness().await;
+        let tree = harness.ctx.root.join(".robi/worktrees/0193ab12");
+        std::fs::create_dir_all(tree.join(".robi")).unwrap();
+        std::fs::write(tree.join(".env.local"), "TOKEN=from-tree\n").unwrap();
+        std::fs::write(tree.join("customers.sql"), "secret rows\n").unwrap();
+        std::fs::write(
+            tree.join(".robi/sandbox.toml"),
+            "[files]\nhide = [\"customers.sql\"]\n",
+        )
+        .unwrap();
+        let (files, _) = files_context(&harness, "").await;
+        let ctx = Arc::new(ToolContext {
+            session_id: harness.ctx.session_id,
+            root: tree.clone(),
+            workspace_root: harness.ctx.root.clone(),
+            sessions: Arc::clone(&harness.ctx.sessions),
+            originals: None,
+            settings: files.settings.clone(),
+        });
+        assert!(ctx.in_worktree());
+        let tool = Shell::new(Arc::clone(&ctx), ShellAccess::ReadWrite);
+
+        let env = tool
+            .execute(json!({"command": "cat .env.local"}), approved(None))
+            .await
+            .unwrap();
+        assert_eq!(env["stdout"], "TOKEN=from-tree\n", "{env}");
+        assert_eq!(env["sandboxed"], true);
+
+        let hidden = tool
+            .execute(json!({"command": "cat customers.sql"}), approved(None))
+            .await
+            .unwrap();
+        assert!(
+            !hidden["stdout"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("secret rows"),
+            "{hidden}"
+        );
+
+        // The read tools agree with the sandbox.
+        let filter = ctx.filter().await.unwrap();
+        assert!(filter.allows_read(".env.local"));
+        assert!(!filter.allows_read("customers.sql"));
     }
 
     #[tokio::test]

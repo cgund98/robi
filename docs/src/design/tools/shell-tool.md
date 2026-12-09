@@ -169,6 +169,10 @@ folded. The path is canonical after symlink resolution.
 
 `.gitignore` says what git tracks. It is not copied into the floor.
 
+A session in its own worktree has no floor inside that tree: every file in it is
+tracked or was put there on purpose. The home directories above stay hidden. See
+[Protected files](../workspace/worktrees.md#protected-files).
+
 A workspace can open named floor files, or hide more, with the `[files]` table
 in `.robi/sandbox.toml`, under every mechanism. Opening needs
 `sandbox_project_files` and the user's approval of that exact list; see

@@ -8,6 +8,10 @@ use super::profile::{NetworkMode, Profile, WriteAccess};
 
 pub fn seatbelt_policy(profile: &Profile) -> String {
     let read_only = profile.write == WriteAccess::ReadOnly;
+    // The floor is a set of name regexes over every path. A session in its own
+    // worktree opens the floor inside that tree only, so each floor deny carries
+    // the exemption rather than a later allow that would also undo the deny lists.
+    let exempt = (!profile.workspace_floor).then_some(profile.workspace.as_path());
     let mut out = String::new();
     out.push_str("(version 1)\n");
     out.push_str("(deny default)\n");
@@ -64,7 +68,7 @@ pub fn seatbelt_policy(profile: &Profile) -> String {
         allow_metadata_ancestors(&mut out, path);
     }
     for pattern in floor_regexes() {
-        deny_regex(&mut out, &pattern);
+        deny_floor(&mut out, &pattern, exempt);
     }
     for path in git_write_denies(&profile.workspace) {
         deny_write_subpath(&mut out, &path);
@@ -78,7 +82,7 @@ pub fn seatbelt_policy(profile: &Profile) -> String {
     for path in &profile.protected_read_dirs {
         allow_read(&mut out, path);
         for pattern in floor_regexes() {
-            deny_read_regex(&mut out, &pattern);
+            deny_read_floor(&mut out, &pattern, exempt);
         }
     }
     for path in &profile.protected_write_dirs {
@@ -88,7 +92,7 @@ pub fn seatbelt_policy(profile: &Profile) -> String {
             allow_read_write(&mut out, path);
         }
         for pattern in floor_regexes() {
-            deny_regex(&mut out, &pattern);
+            deny_floor(&mut out, &pattern, exempt);
         }
         if !is_git_path(path, &profile.workspace) {
             for path in git_write_denies(&profile.workspace) {
@@ -224,13 +228,24 @@ fn deny_write_subpath(out: &mut String, path: impl AsRef<Path>) {
     let _ = writeln!(out, "(deny file-write* (subpath {}))", quote(path.as_ref()));
 }
 
-fn deny_regex(out: &mut String, pattern: &str) {
-    deny_read_regex(out, pattern);
-    let _ = writeln!(out, "(deny file-write* (regex \"{pattern}\"))");
+fn deny_floor(out: &mut String, pattern: &str, exempt: Option<&Path>) {
+    deny_read_floor(out, pattern, exempt);
+    let _ = writeln!(out, "(deny file-write* {})", floor_filter(pattern, exempt));
 }
 
-fn deny_read_regex(out: &mut String, pattern: &str) {
-    let _ = writeln!(out, "(deny file-read* (regex \"{pattern}\"))");
+fn deny_read_floor(out: &mut String, pattern: &str, exempt: Option<&Path>) {
+    let _ = writeln!(out, "(deny file-read* {})", floor_filter(pattern, exempt));
+}
+
+/// One floor regex, minus the exempt subtree when there is one.
+fn floor_filter(pattern: &str, exempt: Option<&Path>) -> String {
+    match exempt {
+        None => format!("(regex \"{pattern}\")"),
+        Some(path) => format!(
+            "(require-all (regex \"{pattern}\") (require-not (subpath {})))",
+            quote(path)
+        ),
+    }
 }
 
 fn quote(path: &Path) -> String {
@@ -250,6 +265,7 @@ mod tests {
             sandboxed: true,
             write: WriteAccess::ReadWrite,
             workspace: PathBuf::from("/work/app"),
+            workspace_floor: true,
             home: PathBuf::from("/Users/ada"),
             temp_dir: PathBuf::from("/private/var/folders/robi"),
             cwd: PathBuf::from("/work/app"),
@@ -320,6 +336,25 @@ mod tests {
         assert!(policy.contains("(deny file-write* (subpath \"/work/app/.git\"))"));
         assert!(policy.contains("(deny network*)"));
         assert!(!policy.contains("(allow network*)"));
+    }
+
+    #[test]
+    fn a_worktree_profile_exempts_its_tree_from_every_floor_deny() {
+        let mut profile = profile();
+        profile.workspace = PathBuf::from("/work/app/.robi/worktrees/0193ab12");
+        profile.workspace_floor = false;
+        let policy = seatbelt_policy(&profile);
+        assert!(
+            !policy.contains("(deny file-read* (regex"),
+            "an unscoped floor deny is left:\n{policy}"
+        );
+        assert!(policy.contains(
+            "(deny file-read* (require-all (regex \".*/\\.[Ee][Nn][Vv]$\") \
+             (require-not (subpath \"/work/app/.robi/worktrees/0193ab12\"))))"
+        ));
+        // The deny lists and the credential trees are untouched.
+        assert!(policy.contains("(deny file-read* (subpath \"/work/app/build\"))"));
+        assert!(policy.contains("(deny file-read* (subpath \"/Users/ada/.ssh\"))"));
     }
 
     #[test]

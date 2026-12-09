@@ -26,7 +26,13 @@ pub const MAX_VISITED: usize = 20_000;
 ///
 /// A path the profile already opened explicitly is left alone: the grant wins
 /// over the floor, and re-hiding it here would contradict the profile.
+///
+/// Empty, with no walk, when the profile opens the workspace floor: a session
+/// in its own worktree.
 pub fn floor_files(profile: &Profile) -> Result<Vec<PathBuf>, String> {
+    if !profile.workspace_floor {
+        return Ok(Vec::new());
+    }
     let mut found = Vec::new();
     let mut pending = vec![profile.workspace.clone()];
     let mut visited = 0usize;
@@ -107,6 +113,7 @@ mod tests {
             sandboxed: true,
             write: WriteAccess::ReadWrite,
             workspace,
+            workspace_floor: true,
             home: PathBuf::from("/home/ada"),
             temp_dir: PathBuf::from("/tmp/robi-call"),
             cwd: PathBuf::from("/work/app"),
@@ -143,11 +150,15 @@ mod tests {
             return;
         }
         assert!(floor_files(&profile(root.clone())).unwrap().is_empty());
-        // The tree's own session walks it: its workspace is the tree.
+        // Walked as an ordinary workspace, the tree's file is on the floor.
         assert_eq!(
             floor_files(&profile(tree.clone())).unwrap(),
             vec![tree.join("server.pem")]
         );
+        // The tree's own session opens the floor, so nothing is masked.
+        let mut own = profile(tree.clone());
+        own.workspace_floor = false;
+        assert!(floor_files(&own).unwrap().is_empty());
     }
 
     #[test]

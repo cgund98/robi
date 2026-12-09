@@ -31,6 +31,12 @@ which can land while the tree is still being made, so the branch is renamed when
 the tree is ready. Robi adds `/.robi/worktrees/` to the repository's
 `.git/info/exclude`, so the main checkout's `git status` stays clean.
 
+Inside its tree a session sees every file, including `.env`, `.env.local`, and
+keys that the sandbox hides in the workspace root. The tree holds only tracked
+files and what `include` or a setup copied in, so nothing there needs approving
+in `[files]`. `~/.ssh` and the other home credential directories stay hidden, and
+`[files] hide` still applies.
+
 The branch is shown at the right of the window bar in the desktop app and at the
 right of the header in the terminal app. It is muted while the tree is being set
 up, plain when it is ready, and red when setup failed.

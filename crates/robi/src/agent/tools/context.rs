@@ -48,7 +48,14 @@ impl ToolContext {
                 .push(crate::agent::skills::read_allow(&relative));
         }
         self.append_configured_allows(&mut rules).await;
-        PathFilter::for_session(&rules).map_err(ToolError::Failed)
+        PathFilter::for_session(&rules, !self.in_worktree()).map_err(ToolError::Failed)
+    }
+
+    /// Whether the session runs in its own worktree rather than the workspace
+    /// root. Such a session sees every file in its tree: the secret-file floor
+    /// is not applied inside it.
+    pub fn in_worktree(&self) -> bool {
+        self.root != self.workspace_root
     }
 
     /// Settings paths, with `~/` expanded, appended to the session allow lists.

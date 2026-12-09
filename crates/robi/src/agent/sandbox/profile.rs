@@ -46,6 +46,15 @@ pub struct Profile {
     /// Whether the workspace and the write roots are writable.
     pub write: WriteAccess,
     pub workspace: PathBuf,
+    /// Whether the secret-file floor (`.env`, `.env.*`, keys, and the rest)
+    /// hides files inside `workspace`.
+    ///
+    /// False for a session in its own worktree: the tree holds tracked files
+    /// and whatever `include`, an approved setup, or the agent put there, so
+    /// nothing in it needs hiding. The floor still applies outside the
+    /// workspace, and the credential trees, the deny lists, and the `.git`
+    /// write deny do not change.
+    pub workspace_floor: bool,
     pub home: PathBuf,
     pub temp_dir: PathBuf,
     pub cwd: PathBuf,

@@ -72,11 +72,22 @@ impl PathRules {
     /// The database holds only the session additions. Allow lists have no
     /// built-in patterns, so the stored allow list is the whole allow list.
     pub fn with_system_defaults(&self) -> Self {
+        self.with_defaults(default_deny_patterns())
+    }
+
+    /// The built-in patterns for a session in its own worktree: the structural
+    /// denies without the secret-file floor. Everything in the tree was put
+    /// there on purpose, so nothing in it is hidden by name.
+    pub fn with_worktree_defaults(&self) -> Self {
+        self.with_defaults(structural_deny_patterns())
+    }
+
+    fn with_defaults(&self, defaults: Vec<String>) -> Self {
         Self {
             allow_read: self.allow_read.clone(),
             allow_write: self.allow_write.clone(),
-            deny_read: append_patterns(default_deny_patterns(), &self.deny_read),
-            deny_write: append_patterns(default_deny_patterns(), &self.deny_write),
+            deny_read: append_patterns(defaults.clone(), &self.deny_read),
+            deny_write: append_patterns(defaults, &self.deny_write),
         }
     }
 
@@ -96,13 +107,22 @@ impl PathRules {
 }
 
 /// Secret files, VCS internals, and anything outside the workspace.
+pub fn default_deny_patterns() -> Vec<String> {
+    append_patterns(structural_deny_patterns(), &floor_deny_patterns())
+}
+
+/// VCS internals and anything outside the workspace.
 ///
 /// `^\.\.(/|$)` matches a relative path that starts with `..`. A grant of
 /// `../gopi` reaches further, so that tree is allowed and a sibling is not.
-pub fn default_deny_patterns() -> Vec<String> {
+pub fn structural_deny_patterns() -> Vec<String> {
+    vec![r"^\.\.(/|$)".to_owned(), r"(^|/)\.git(/|$)".to_owned()]
+}
+
+/// The secret-file floor: names hidden wherever they appear in the workspace
+/// root. A session in its own worktree does not get these.
+pub fn floor_deny_patterns() -> Vec<String> {
     vec![
-        r"^\.\.(/|$)".to_owned(),
-        r"(^|/)\.git(/|$)".to_owned(),
         r"(^|/)\.env$".to_owned(),
         r"(^|/)\.env\.[^/]+$".to_owned(),
         r"(^|/)[^/]+\.(pem|key)$".to_owned(),

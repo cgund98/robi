@@ -1031,6 +1031,7 @@ mod tests {
             sandboxed: true,
             write: crate::agent::sandbox::WriteAccess::ReadWrite,
             workspace: root.to_path_buf(),
+            workspace_floor: true,
             home: std::path::PathBuf::from("/home/ada"),
             temp_dir: std::path::PathBuf::from("/tmp/robi-call"),
             cwd,

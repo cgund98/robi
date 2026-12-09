@@ -295,6 +295,7 @@ mod tests {
             sandboxed: true,
             write: profile::WriteAccess::ReadWrite,
             workspace: PathBuf::from("/work/app/.robi/worktrees/0193ab12"),
+            workspace_floor: false,
             home: PathBuf::from("/home/ada"),
             temp_dir: PathBuf::from("/tmp/robi-call"),
             cwd: PathBuf::from("/work/app/.robi/worktrees/0193ab12"),

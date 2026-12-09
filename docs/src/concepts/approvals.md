@@ -74,8 +74,8 @@ tool asks, and "allow for this session" remembers that pair. See
 
 ## The policy floor
 
-Built into the path filter and always applied, matched case-folded after symlink
-resolution. Standard denies include:
+Built into the path filter, matched case-folded after symlink resolution.
+Standard denies include:
 
 - anything outside the workspace (`../`);
 - `.git`;
@@ -83,6 +83,10 @@ resolution. Standard denies include:
 - `*.pem` and `*.key`;
 - `id_rsa`, `id_ed25519`;
 - `credentials.json`, `secrets.json`.
+
+A session in its own [worktree](../guides/worktrees.md) keeps only the first two:
+its tree holds tracked files and what you chose to copy in, so nothing in it is
+hidden by name.
 
 The shell profile adds `~/.ssh`, `~/.aws`, `~/.kube`, `~/.gnupg`, the keychain,
 and `~/.robi` to the denied set, and keeps the workspace's `.git` directory

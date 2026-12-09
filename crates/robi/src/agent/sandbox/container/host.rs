@@ -348,6 +348,7 @@ mod tests {
             sandboxed: true,
             write: WriteAccess::ReadWrite,
             workspace: root.to_path_buf(),
+            workspace_floor: true,
             home: PathBuf::from("/home/ada"),
             temp_dir: PathBuf::from("/tmp/robi-call"),
             cwd: root.to_path_buf(),

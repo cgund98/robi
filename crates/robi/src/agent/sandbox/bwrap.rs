@@ -166,6 +166,7 @@ mod tests {
             sandboxed: true,
             write,
             workspace: PathBuf::from("/work/app"),
+            workspace_floor: true,
             home: PathBuf::from("/home/ada"),
             temp_dir: PathBuf::from("/tmp/robi-call"),
             cwd: PathBuf::from("/work/app"),

@@ -22,12 +22,22 @@ pub struct PathFilter {
 
 impl PathFilter {
     /// Compile this session's rules.
-    pub fn for_session(rules: &PathRules) -> Result<Self, String> {
-        Self::compile(rules)
+    ///
+    /// `floor` is false for a session in its own worktree: the secret-file
+    /// patterns are left out, and the `..` and `.git` denies stay.
+    pub fn for_session(rules: &PathRules, floor: bool) -> Result<Self, String> {
+        if floor {
+            Self::compile(rules)
+        } else {
+            Self::from_rules(rules.with_worktree_defaults())
+        }
     }
 
     pub fn compile(rules: &PathRules) -> Result<Self, String> {
-        let rules = rules.with_system_defaults();
+        Self::from_rules(rules.with_system_defaults())
+    }
+
+    fn from_rules(rules: PathRules) -> Result<Self, String> {
         Ok(Self {
             allow_read: compile_all(&rules.allow_read)?,
             allow_write: compile_all(&rules.allow_write)?,
@@ -194,6 +204,25 @@ mod tests {
 
     fn filter(rules: PathRules) -> PathFilter {
         PathFilter::compile(&rules).expect("patterns compile")
+    }
+
+    #[test]
+    fn a_worktree_session_reads_secret_names_and_keeps_the_structural_denies() {
+        let rules = PathRules {
+            deny_read: vec![r"^customers\.sql$".to_owned()],
+            ..PathRules::default()
+        };
+        let filter = PathFilter::for_session(&rules, false).expect("patterns compile");
+        assert!(filter.allows_read(".env"));
+        assert!(filter.allows_read("app/.env.local"));
+        assert!(filter.allows_write(".env.local"));
+        assert!(filter.allows_read("certs/server.pem"));
+        assert!(!filter.allows_read(".git/config"));
+        assert!(!filter.allows_read("../gopi/main.rs"));
+        assert!(!filter.allows_read("customers.sql"));
+
+        let root = PathFilter::for_session(&rules, true).expect("patterns compile");
+        assert!(!root.allows_read("app/.env.local"));
     }
 
     #[test]
