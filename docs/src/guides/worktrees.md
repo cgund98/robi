@@ -20,7 +20,9 @@ setup = ["pnpm install --frozen-lockfile"]
 
 Each tree lives at `<workspace>/.robi/worktrees/<short session id>`, on a branch
 named `robi/<short id>` until the session gets a title, then
-`robi/<title>-<short id>`. Robi adds `/.robi/worktrees/` to the repository's
+`robi/<title>-<short id>`. A session is usually named from its first message,
+which can land while the tree is still being made, so the branch is renamed when
+the tree is ready. Robi adds `/.robi/worktrees/` to the repository's
 `.git/info/exclude`, so the main checkout's `git status` stays clean.
 
 The branch is shown at the right of the window bar in the desktop app and at the

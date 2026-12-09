@@ -647,6 +647,10 @@ impl SerializedChatRuntime {
             }
             match outcome {
                 Ok(crate::agent::worktree::Preparation::Ready) => {
+                    // A session named while its tree was still building keeps the
+                    // id-only branch, because `rename_branch` refuses a tree that
+                    // is not ready yet. The tree is ready now, so rename here.
+                    runtime.rename_branch_if_titled(session).await;
                     if let Some(note) = worktrees.hand_over_note(session).await {
                         runtime.note_held_message(session, &note).await;
                     }
@@ -725,6 +729,25 @@ impl SerializedChatRuntime {
             .ok()
             .and_then(|messages| messages.last().map(|message| message.role))
             == Some(robi_core::message::Role::User)
+    }
+
+    /// Give the branch the session's title, once the tree it names exists.
+    ///
+    /// [`ChatSessionService::set_title_if_unset`] already asks for this, but a
+    /// title that lands while the worktree is `preparing` gets nothing from it,
+    /// and the post-turn task skips a session that has a title. The tree-ready
+    /// moment is the first one that can rename.
+    async fn rename_branch_if_titled(&self, session: SessionId) {
+        let (Some(worktrees), Some(sessions)) = (&self.factory.worktrees, &self.factory.sessions)
+        else {
+            return;
+        };
+        let Ok(chat) = sessions.get_chat_session(session).await else {
+            return;
+        };
+        if let Some(title) = chat.title.as_deref() {
+            worktrees.rename_branch(session, title).await;
+        }
     }
 
     async fn note_turn_display(&self, session: SessionId, ticket: DisplayTicket) {

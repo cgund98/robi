@@ -15,7 +15,7 @@ the design doc for the chat-instruction half of **M2** in the
 | Provider wire format, retries, and the delta stream | [providers-streaming.md](../providers/providers-streaming.md) (M1) |
 | Streaming those deltas to the window | [events-sse.md](events-sse.md) and [chat-ui.md](chat-ui.md). This slice has no SSE |
 | Which tools need approval | [path-rules.md](../tools/path-rules.md), [approvals](../../concepts/approvals.md) |
-| The model writing a title after a completed turn | [Session title](#session-title) on this page |
+| Naming a chat session from its first message, and the post-turn fallback | [Session title](#session-title) on this page |
 
 ## Problem
 
@@ -151,8 +151,9 @@ The actor loops:
    the lock.
 3. Call `user_input` with that token.
 4. Log `Failed` at warn and any other `TurnOutcome` at debug. When the outcome
-   is `Complete`, spawn the title task from [Session title](#session-title),
-   then loop. The actor does not wait for that task.
+   is `Complete`, spawn the fallback title task from
+   [Session title](#session-title), then loop. The actor does not wait for that
+   task.
 
 Because the token is stored before the lock is dropped, a submit that arrives
 during `user_input` cancels that call. A submit that arrives before step 2
@@ -209,26 +210,65 @@ needs the submit to overtake it.
 
 ### Session title
 
-When `user_input` returns `Complete` and the chat session's `title` is still
-null, the actor spawns a task that asks the same model for a short title and
-writes it. A title set at create or by rename is left as it is. A cancelled,
-paused, or failed turn does not name the session. If the title is still null
-after that, the next completed turn tries again.
+A chat session is named from its first message, so the sidebar row is filled in
+while the first turn is still running. A second task names the session after a
+completed turn, for the cases the first one cannot cover.
 
-The call is `Model::generate` with one user message: a naming instruction plus
-an excerpt of the latest user text and the latest assistant text. It uses a
-fresh session id, so the provider conversation header is not the chat's id.
-The prompt and the reply are not appended to the transcript. The reply's first
-line is the title, with wrapping quotes and a trailing period removed, and it
-is cut at 200 characters. An empty reply is not written.
+#### From the first message
+
+`ChatMessageService::submit_instruction` spawns a `SessionNamer` when the
+session row it already read has no title and the runtime answered `Accepted` or
+`Held`. That method is what both front ends call, so the web route and the
+terminal behave the same. The spawn is detached: the route answers `202` at the
+same point whether the naming call is fast, slow, or failed.
+
+`SessionNamer` (`crates/robi/src/domain/chat_session/naming.rs`) is the port;
+`SessionTitler` (`crates/robi/src/adapters/session_title.rs`) implements it. The
+adapter reads the row again, which catches a title a rename stored in the
+meantime, then asks the model and writes.
+
+The model is the global default, not the session's: `ModelSource::default_model`,
+which resolves the `model` and `reasoning_effort` settings and falls back to the
+default model. A session's mode and its per-mode override are skipped, so the
+name does not follow the chat's model choice. The naming model is built with no
+tools and an empty system prompt, so it needs no workspace and assembles no
+prompt; every provider adapter omits an empty system prompt.
+
+The call is `Model::generate` with one user message: the naming instruction plus
+an excerpt of the user's text, at most 1_500 characters, and no assistant line.
+It uses a fresh session id, so the provider conversation header is not the chat's
+id. The prompt and the reply are not appended to the transcript. The reply's
+first line is the title, with wrapping quotes and a trailing period removed, and
+it is cut at 200 characters. An empty reply is not written.
+
+Nothing awaits the task, so the call is bounded at 15 seconds. A provider that
+stops answering loses the name rather than the task.
+
+A blank instruction, which is an image-only send, names nothing: there is no text
+to build a title from. The fallback reads the transcript instead.
+
+#### After a completed turn
+
+When `user_input` returns `Complete` and the title is still null, the actor
+spawns the same ask with the session's own model and the transcript. This is the
+fallback for a naming call that had no text, failed, or timed out, and it is the
+only path for a session whose first turn was the one that named it. It reads the
+first non-empty user message, not the last, so a later turn does not rename the
+session after something it only just mentioned. A cancelled, paused, or failed
+turn does not name the session. If the title is still null after that, the next
+completed turn tries again.
+
+#### What both write
 
 The write is `UPDATE ... WHERE title IS NULL`. It moves `updated_at` and leaves
-`last_used_at` alone. A rename that lands while the model is answering keeps
-the renamed title.
+`last_used_at` alone. A rename that lands while the model is answering keeps the
+renamed title. Two clients sending in the same instant can both find the title
+null and both ask; the second write lands on a titled row and does nothing.
 
-After the row is stored, the task publishes `robi.session.v1.updated`
-on the bus. The shell refetches that session. The actor has already been
-free to take the next instruction; the title task does not hold the slot.
+After the row is stored, the task publishes `robi.session.v1.updated` with the
+new title on the bus. The web shell applies the carried title without a refetch,
+and the terminal reloads its session list. Neither holds a turn: the title task
+takes no lease and owns no slot.
 
 ## Interfaces
 
@@ -418,3 +458,14 @@ to the factory.
 - A completed turn on an unnamed session stores the model's title and publishes
   `robi.session.v1.updated`. A session that already has a title does not ask the model
   again. A failed turn leaves the title null.
+- A send on an unnamed session calls the namer while the send has already
+  returned: the test parks the fake namer and asserts `submit_instruction`
+  answers. A titled session, an image-only send, and an `AwaitingApproval`
+  outcome call nothing; a `Held` send does name.
+- `SessionTitler` stores the title and a subscriber to the bus receives
+  `robi.session.v1.updated` carrying it. A titled session is not asked again.
+- The naming prompt carries the user text and no `Assistant:` line, and the
+  fallback takes the first non-empty user message. A model that does not answer
+  is given up on at the limit.
+- `default_choice` reads the global `model` and `reasoning_effort` and skips a
+  mode key and a session override.

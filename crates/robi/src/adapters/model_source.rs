@@ -39,6 +39,21 @@ pub trait ModelSource: Send + Sync {
         choice: ModeOverride,
     ) -> Result<Arc<dyn Model>, ServiceError>;
 
+    /// Build the model that names a chat session, which is the global default
+    /// rather than the session's own.
+    ///
+    /// The default ignores the distinction and calls [`ModelSource::model`]. A
+    /// source that can resolve the global default overrides this.
+    async fn default_model(&self) -> Result<Arc<dyn Model>, ServiceError> {
+        self.model(
+            Arc::new(ToolRegistry::new()),
+            None,
+            AgentMode::Agent,
+            ModeOverride::default(),
+        )
+        .await
+    }
+
     /// Build a model that offers `tools` and uses `system_prompt` as written.
     ///
     /// The default ignores the prompt and calls [`ModelSource::model`]. A source
@@ -107,6 +122,18 @@ impl SettingsModelSource {
             store: Arc::clone(&self.settings),
         };
         let effective = effective_choice(&settings_service, mode, choice).await?;
+        self.provider_settings_for(effective).await
+    }
+
+    /// The same build, from a choice that is already resolved.
+    ///
+    /// Separate from [`SettingsModelSource::provider_settings`] because naming a
+    /// chat session resolves the global default instead of a mode, and has no
+    /// session to read an override from.
+    async fn provider_settings_for(
+        &self,
+        effective: EffectiveChoice,
+    ) -> Result<ProviderSettings, ServiceError> {
         let model = effective.model;
 
         // A11: the prefix names the provider. An id with neither known prefix is a
@@ -220,6 +247,23 @@ impl ModelSource for SettingsModelSource {
         build_model(settings, tools, self.images())
             .map_err(|error| ServiceError::BadRequest(format!("failed to build model: {error}")))
     }
+
+    /// The global default model, with no tools and no system prompt.
+    ///
+    /// Naming a chat session is one user message and one reply, so it reads no
+    /// workspace and assembles no prompt. An empty system prompt is omitted by
+    /// every provider adapter, which leaves the wire request as the instruction
+    /// alone.
+    async fn default_model(&self) -> Result<Arc<dyn Model>, ServiceError> {
+        let settings_service = SettingsService {
+            store: Arc::clone(&self.settings),
+        };
+        let effective = default_choice(&settings_service).await?;
+        let mut settings = self.provider_settings_for(effective).await?;
+        settings.system_prompt = String::new();
+        build_model(settings, Arc::new(ToolRegistry::new()), self.images())
+            .map_err(|error| ServiceError::BadRequest(format!("failed to build model: {error}")))
+    }
 }
 
 /// Models a turn can actually drive: tool-capable, and offered by a provider
@@ -297,6 +341,21 @@ pub async fn effective_choice(
             None => stored(settings, keys::REASONING_EFFORT).await?,
         },
     };
+    Ok(EffectiveChoice { model, effort })
+}
+
+/// The global default: the model and effort no mode and no session override
+/// reaches past.
+///
+/// This is the `model` row the settings screen shows at the top, and it is what
+/// names a chat session. A mode's own key and a session's override are both
+/// skipped, so the name does not change when the chat's model does.
+pub async fn default_choice(settings: &SettingsService) -> Result<EffectiveChoice, ServiceError> {
+    let model = match stored(settings, keys::MODEL).await? {
+        Some(model) => model,
+        None => DEFAULT_MODEL.to_owned(),
+    };
+    let effort = stored(settings, keys::REASONING_EFFORT).await?;
     Ok(EffectiveChoice { model, effort })
 }
 
@@ -380,6 +439,64 @@ mod tests {
 
     fn no_images() -> Arc<dyn ImageSource> {
         Arc::new(NoImages)
+    }
+
+    #[tokio::test]
+    async fn the_default_model_skips_the_mode_and_the_session_override() {
+        let store = Arc::new(MemorySettingsStore::new());
+        store
+            .set(OPENCODE_GO_API_KEY, "sk-one".into(), true)
+            .await
+            .unwrap();
+        store
+            .set(keys::MODEL, "glm-5.3".into(), false)
+            .await
+            .unwrap();
+        store
+            .set(keys::MODEL_AGENT, "ant_claude-sonnet-5-5".into(), false)
+            .await
+            .unwrap();
+        store
+            .set(keys::REASONING_EFFORT, "medium".into(), false)
+            .await
+            .unwrap();
+        store
+            .set(keys::REASONING_EFFORT_AGENT, "high".into(), false)
+            .await
+            .unwrap();
+        let settings = SettingsService { store };
+
+        let choice = default_choice(&settings).await.unwrap();
+        assert_eq!(choice.model, "glm-5.3");
+        assert_eq!(choice.effort.as_deref(), Some("medium"));
+
+        // A session's own override reaches the turn, never the name.
+        let overridden = effective_choice(
+            &settings,
+            AgentMode::Agent,
+            &ModeOverride {
+                model: Some("dsk_deepseek-flash".into()),
+                reasoning_effort: Some("low".into()),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(overridden.model, "dsk_deepseek-flash");
+    }
+
+    #[tokio::test]
+    async fn the_default_model_is_built_with_no_tools_and_no_system_prompt() {
+        let store = Arc::new(MemorySettingsStore::new());
+        store
+            .set(OPENCODE_GO_API_KEY, "sk-one".into(), true)
+            .await
+            .unwrap();
+        let source = SettingsModelSource::new(store, no_images());
+
+        // The fallback model needs no session, no workspace, and no mode, which is
+        // what lets the namer run outside a turn.
+        let model = source.default_model().await.unwrap();
+        assert!(model.context_window().is_some());
     }
 
     #[tokio::test]

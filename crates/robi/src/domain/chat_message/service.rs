@@ -9,6 +9,7 @@ use crate::domain::{
     chat_message::runtime::{ChatRuntime, SubmitOutcome},
     chat_session::{
         lease::{LeaseGuard, LeaseHolder, Locks, Resource, Scope},
+        naming::SessionNamer,
         service::ChatSessionService,
     },
     error::ServiceError,
@@ -25,6 +26,9 @@ pub struct ChatMessageService {
     pub store: Arc<dyn MessageStore>,
     /// Cross-process ownership, for the best-effort `Open` on a transcript read.
     pub locks: Arc<dyn Locks>,
+    /// Names a chat session from the message that found it unnamed. `None` in
+    /// tests that do not name sessions.
+    pub namer: Option<Arc<dyn SessionNamer>>,
 }
 
 impl ChatMessageService {
@@ -40,10 +44,35 @@ impl ChatMessageService {
                 "instruction must not be empty".into(),
             ));
         }
-        self.sessions.get_chat_session(session).await?;
-        self.runtime
+        // The row is read here already, for the `NotFound`, so the title check
+        // costs no extra query.
+        let chat = self.sessions.get_chat_session(session).await?;
+        let outcome = self
+            .runtime
             .submit(session, instruction.to_owned(), images, files)
-            .await
+            .await?;
+        if chat.title.is_none() && matches!(outcome, SubmitOutcome::Accepted | SubmitOutcome::Held)
+        {
+            self.spawn_naming(session, instruction);
+        }
+        Ok(outcome)
+    }
+
+    /// Start the naming task. Detached: the caller has already answered.
+    ///
+    /// A naming call that lands on a session another client named meanwhile is
+    /// harmless: the write is `WHERE title IS NULL`.
+    fn spawn_naming(&self, session: SessionId, text: &str) {
+        let Some(namer) = self.namer.clone() else {
+            return;
+        };
+        if text.trim().is_empty() {
+            // An image-only send has no text to build a title from. The post-turn
+            // task reads the transcript instead.
+            return;
+        }
+        let text = text.to_owned();
+        tokio::spawn(async move { namer.name_from_message(session, text).await });
     }
 
     /// Approve or reject one paused call and resume that turn.
@@ -170,6 +199,7 @@ mod tests {
 
     use super::*;
     use crate::domain::chat_session::lease::MemoryLocks;
+    use crate::domain::chat_session::naming::SessionNamer;
     use crate::domain::{
         chat_message::runtime::{ChatRuntime, SubmitOutcome},
         chat_session::{
@@ -188,6 +218,14 @@ mod tests {
         fn new() -> Self {
             Self {
                 sessions: Mutex::new(HashMap::new()),
+            }
+        }
+
+        fn insert_named(&self, session: SessionId, title: &str) {
+            self.insert(session);
+            let mut sessions = self.sessions.lock().expect("fake sessions");
+            if let Some(row) = sessions.get_mut(&session) {
+                row.title = Some(title.to_owned());
             }
         }
 
@@ -278,6 +316,7 @@ mod tests {
         seen: Mutex<Vec<(SessionId, String)>>,
         running: Mutex<Vec<SessionId>>,
         stopped: Mutex<Vec<SessionId>>,
+        outcome: Mutex<SubmitOutcome>,
     }
 
     impl FakeRuntime {
@@ -286,7 +325,12 @@ mod tests {
                 seen: Mutex::new(Vec::new()),
                 running: Mutex::new(Vec::new()),
                 stopped: Mutex::new(Vec::new()),
+                outcome: Mutex::new(SubmitOutcome::Accepted),
             }
+        }
+
+        fn returns(&self, outcome: SubmitOutcome) {
+            *self.outcome.lock().expect("fake runtime") = outcome;
         }
     }
 
@@ -303,7 +347,7 @@ mod tests {
                 .lock()
                 .expect("fake runtime")
                 .push((session, instruction));
-            Ok(SubmitOutcome::Accepted)
+            Ok(*self.outcome.lock().expect("fake runtime"))
         }
 
         async fn running_session_ids(&self) -> Vec<SessionId> {
@@ -399,6 +443,65 @@ mod tests {
         }
     }
 
+    /// Records what the service asked it to name.
+    ///
+    /// A parked namer waits for a release inside the method, which is how a test
+    /// proves the send did not wait for it.
+    struct FakeNamer {
+        started: Mutex<Vec<(SessionId, String)>>,
+        finished: Mutex<Vec<(SessionId, String)>>,
+        gate: Option<Arc<tokio::sync::Notify>>,
+    }
+
+    impl FakeNamer {
+        fn recording() -> Arc<Self> {
+            Arc::new(Self {
+                started: Mutex::new(Vec::new()),
+                finished: Mutex::new(Vec::new()),
+                gate: None,
+            })
+        }
+
+        fn parked() -> (Arc<Self>, Arc<tokio::sync::Notify>) {
+            let gate = Arc::new(tokio::sync::Notify::new());
+            let namer = Arc::new(Self {
+                started: Mutex::new(Vec::new()),
+                finished: Mutex::new(Vec::new()),
+                gate: Some(Arc::clone(&gate)),
+            });
+            (namer, gate)
+        }
+
+        fn started_count(&self) -> usize {
+            self.started.lock().expect("fake namer").len()
+        }
+
+        fn finished_count(&self) -> usize {
+            self.finished.lock().expect("fake namer").len()
+        }
+
+        fn seen(&self) -> Vec<(SessionId, String)> {
+            self.started.lock().expect("fake namer").clone()
+        }
+    }
+
+    #[async_trait]
+    impl SessionNamer for FakeNamer {
+        async fn name_from_message(&self, session: SessionId, text: String) {
+            self.started
+                .lock()
+                .expect("fake namer")
+                .push((session, text.clone()));
+            if let Some(gate) = &self.gate {
+                gate.notified().await;
+            }
+            self.finished
+                .lock()
+                .expect("fake namer")
+                .push((session, text));
+        }
+    }
+
     fn service() -> (
         ChatMessageService,
         Arc<FakeSessions>,
@@ -409,6 +512,7 @@ mod tests {
         let runtime = Arc::new(FakeRuntime::new());
         let store = Arc::new(FakeStore::new());
         let service = ChatMessageService {
+            namer: None,
             sessions: Arc::new(ChatSessionService {
                 repository: sessions.clone(),
                 workspaces: Arc::new(crate::domain::workspace::repo::AnyWorkspace),
@@ -421,6 +525,133 @@ mod tests {
             locks: Arc::new(MemoryLocks::new()),
         };
         (service, sessions, runtime, store)
+    }
+
+    /// [`service`] with a namer the test can watch.
+    async fn named_service() -> (
+        ChatMessageService,
+        Arc<FakeSessions>,
+        Arc<FakeRuntime>,
+        Arc<FakeNamer>,
+    ) {
+        let (mut service, sessions, runtime, _) = service();
+        let namer = FakeNamer::recording();
+        service.namer = Some(Arc::clone(&namer) as Arc<dyn SessionNamer>);
+        (service, sessions, runtime, namer)
+    }
+
+    #[tokio::test]
+    async fn a_send_on_an_unnamed_session_names_it_without_waiting() {
+        let (mut service, sessions, _, _) = named_service().await;
+        let (namer, gate) = FakeNamer::parked();
+        service.namer = Some(Arc::clone(&namer) as Arc<dyn SessionNamer>);
+        let session = SessionId::new();
+        sessions.insert(session);
+
+        // The send answers while the naming call is still parked: nothing in the
+        // route or the service waits for it.
+        let outcome = service
+            .submit_instruction(session, "rename the parser", Vec::new(), Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(outcome, SubmitOutcome::Accepted);
+
+        // The task is detached, so it starts on its own schedule. Waiting for it
+        // to start is what separates "spawned" from "awaited": the send already
+        // returned, and the naming call has still not finished.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while namer.started_count() == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the naming task starts");
+        assert_eq!(namer.finished_count(), 0);
+        assert_eq!(
+            namer.seen(),
+            vec![(session, "rename the parser".to_owned())]
+        );
+
+        gate.notify_one();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while namer.finished_count() == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the naming task finishes once released");
+    }
+
+    #[tokio::test]
+    async fn a_send_on_a_named_session_does_not_name_it_again() {
+        let (service, sessions, _, namer) = named_service().await;
+        let session = SessionId::new();
+        sessions.insert_named(session, "Kept");
+
+        service
+            .submit_instruction(session, "hello", Vec::new(), Vec::new())
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert_eq!(namer.started_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_held_send_still_names_the_session() {
+        let (service, sessions, runtime, namer) = named_service().await;
+        runtime.returns(SubmitOutcome::Held);
+        let session = SessionId::new();
+        sessions.insert(session);
+
+        let outcome = service
+            .submit_instruction(session, "hello", Vec::new(), Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(outcome, SubmitOutcome::Held);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert_eq!(namer.started_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_send_paused_for_approval_names_nothing() {
+        let (service, sessions, runtime, namer) = named_service().await;
+        runtime.returns(SubmitOutcome::AwaitingApproval);
+        let session = SessionId::new();
+        sessions.insert(session);
+
+        let outcome = service
+            .submit_instruction(session, "hello", Vec::new(), Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(outcome, SubmitOutcome::AwaitingApproval);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert_eq!(namer.started_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn an_image_only_send_names_nothing() {
+        let (service, sessions, _, namer) = named_service().await;
+        let session = SessionId::new();
+        sessions.insert(session);
+
+        service
+            .submit_instruction(
+                session,
+                "  ",
+                vec![robi_core::message::ImageAttachment {
+                    id: "i1".into(),
+                    media_type: "image/png".into(),
+                }],
+                Vec::new(),
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert_eq!(namer.started_count(), 0);
     }
 
     #[tokio::test]

@@ -39,3 +39,120 @@ handler that takes 2 seconds or longer is logged at warning with its duration.
 | `GET` | `/api/v1/workspaces/{id}/skills` | The user-invocable skills for the workspace. |
 | `GET` | `/api/v1/workspaces/{id}/worktrees` | Every session worktree in the workspace with its counts and idle date, `used` and `max`, `idle_days`, the main checkout's branch, and leftover directories under `.robi/worktrees`. |
 | `DELETE` | `/api/v1/workspaces/{id}/worktrees/orphans/{name}` | `204`. Removes one leftover directory and git's record of it. |
+| `GET` | `/api/v1/workspaces/{id}/mcp` | Configured MCP servers and their status. |
+| `POST` | `/api/v1/workspaces/{id}/mcp` | Start this workspace's MCP servers and close every other workspace's. |
+| `GET` | `/api/v1/workspaces/{id}/mcp/config` | The user and project MCP config text. |
+| `PUT` | `/api/v1/workspaces/{id}/mcp/trust` | Trust the project MCP file's current bytes. `400` when there is no project file. Answers with the config. |
+| `DELETE` | `/api/v1/workspaces/{id}/mcp/trust` | Clear the stored hash, so the project servers stay off. Answers with the config. |
+| `GET` | `/api/v1/workspaces/{id}/path` | `{"absolute"}`. Query `path` is workspace-relative. A blank path, the workspace root, or a path that resolves outside the root is `400`. |
+| `POST` | `/api/v1/workspaces/{id}/open` | Body `{"path", "line?"}`. Runs `file_open_command` for that file. `204` when the program is still running after 10 seconds or exits 0 sooner. `400` with `{"error"}` when it cannot start or exits non-zero inside that window. `404` when the command is unset. |
+| `GET` | `/api/v1/workspaces/{id}/file` | `{"path","content"}`. UTF-8 text of that file, at most 1 MiB. A directory, a larger file, or a non-UTF-8 file is `400`. A missing file is `404`. |
+
+## Chat sessions
+
+| Method | Path | Returns |
+|---|---|---|
+| `POST` | `/api/v1/chat_sessions` | `201` and the new session. |
+| `GET` | `/api/v1/chat_sessions` | Sessions, optionally filtered by `workspace_id`. |
+| `GET` | `/api/v1/chat_sessions/{id}` | One session. Includes `has_pending_agent` and `turn_display`. |
+| `PATCH` | `/api/v1/chat_sessions/{id}` | Update title, mode, model config, or grants. |
+| `DELETE` | `/api/v1/chat_sessions/{id}` | `204`. Cascades to the session's messages, and removes the session's worktree. |
+| `GET` | `/api/v1/chat_sessions/{id}/worktree` | The worktree record, whether its setup is approved, its change counts, the setup commands, the stored `message`, and `log_path`. `404` when the session has none. |
+| `POST` | `/api/v1/chat_sessions/{id}/worktree` | `{"action": "approve" \| "skip" \| "retry" \| "continue_without_setup"}`. Returns once the decision is stored; setup it starts runs in the background, and the held instruction runs when the tree is ready. |
+
+## Messages and turns
+
+| Method | Path | Returns |
+|---|---|---|
+| `GET` | `/api/v1/chat_sessions/{id}/messages` | The transcript, in order. |
+| `POST` | `/api/v1/chat_sessions/{id}/messages` | `202` `{"status":"accepted"}`. A paused turn rejects the pending calls, then runs this instruction. `202` `{"status":"held"}` when the session's worktree is not ready: the instruction waits, a later send replaces it, and it runs once the tree is made. |
+| `GET` | `/api/v1/chat_sessions/{id}/messages/{message_id}` | One message. |
+| `POST` | `/api/v1/chat_sessions/{id}/tool_calls/{call_id}` | `202`; settle one paused call. `409` when the actor is running. |
+| `POST` | `/api/v1/chat_sessions/{id}/stop` | `202` `{"status":"stopped"}`; cancel the running turn. |
+| `POST` | `/api/v1/chat_sessions/{id}/compact` | `202` `{"status":"compacting"}`; summarize the older prefix. `409` when the actor is running, the turn is awaiting approval, or nothing is compactable. |
+| `GET` | `/api/v1/chat_sessions/{id}/tool_originals/{original_id}` | A stored original (shell or MCP) of a compressed result. |
+
+Sending a message is asynchronous: the route accepts the turn and returns `202`,
+then the result arrives on the event stream. If the transcript is paused on
+approval, that same submit rejects the waiting calls and then runs the new
+instruction. See the [approval invariant](../design/core/agent-loop.md).
+
+A send that reaches a session with no title also starts a naming task, which
+answers on the event stream as `robi.session.v1.updated` carrying `title`. The
+`202` does not wait for it. [chat-runtime.md](../design/shell/chat-runtime.md)
+specifies the call.
+
+## Review
+
+Not served (S2). Review happens in an IDE or with `git diff`. The inline file peek
+on a tool call card reads `GET /workspaces/{id}/file`, so it shows the current
+text with no diff.
+
+## Settings and models
+
+| Method | Path | Returns |
+|---|---|---|
+| `GET` | `/api/v1/settings?key=` | `200` array, one entry per repeated `key`, in request order. Secret values are omitted. |
+| `GET` | `/api/v1/settings/{key}` | `200`; secret values are omitted. |
+| `PUT` | `/api/v1/settings/{key}` | `204`. |
+| `DELETE` | `/api/v1/settings/{key}` | `204`. |
+| `GET` | `/api/v1/models` | The vendored model catalog (`id`, `display_name`, `context_window`). |
+
+## Event stream
+
+`GET /api/v1/events/stream` is a Server-Sent Events stream with
+`Content-Type: text/event-stream`. It carries every state change in the process;
+the shell holds one connection and updates from it.
+
+**Query parameters.** Both optional:
+
+- `session_id` — a UUID; limit the stream to one session. The shell does not send this.
+- `workspace_id` — a UUID. Every session frame is delivered. Index and MCP frames are limited to this workspace. The shell sends the open workspace.
+- `event_types` — repeat the parameter to select event types.
+
+**Frame shape.** Each frame is:
+
+```
+id: <cloudevents id>
+event: <cloudevents type>
+data: <full envelope JSON>
+```
+
+The envelope is CloudEvents 1.0: `specversion` is `"1.0"`, `id` is a UUIDv7,
+`source` is `robi/agent`, `subject` is the session id, `time` is RFC 3339 UTC,
+and `data` is the payload. A keep-alive comment is sent every 15 seconds.
+
+**Event types.** A `type` names its `source`:
+
+| Type | Meaning |
+|---|---|
+| `robi.agent.v1.turn_started` | A turn began. |
+| `robi.agent.v1.message_added` | A message was appended. |
+| `robi.agent.v1.message_updated` | A message changed. |
+| `robi.agent.v1.message_delta` | A streaming text or reasoning delta. |
+| `robi.agent.v1.tool_call_updated` | A tool call changed state. |
+| `robi.agent.v1.awaiting_approval` | A turn paused for a decision. |
+| `robi.agent.v1.turn_finished` | A turn ended, with an outcome. |
+| `robi.session.v1.created` | A session was created. |
+| `robi.session.v1.updated` | A session's metadata changed. |
+| `robi.session.v1.deleted` | A session was deleted. |
+| `robi.app.v1.error` | A process-level error. |
+
+A `session_id` filter still delivers session lifecycle events and `app.error`.
+The shell subscribes with `workspace_id` and leaves transcript fetches to the
+session on screen. Opening the stream resolves the workspace and publishes one
+MCP status cue; it starts no index scan. A turn outcome in `data` is one
+of `complete`, `paused`, `cancelled`, or `failed`.
+
+The bus fans out per subscriber with a bounded queue of 1024. On overflow a
+queued `message_delta` is dropped first, and otherwise the oldest event, so a
+slow reader loses deltas rather than stalling the server. The front end
+reconnects with exponential backoff.
+
+## Where this is specified
+
+The event envelope, the fan-out, and the shell's subscription are in
+[Events and SSE](../design/shell/events-sse.md). The session lifecycle and the
+error shape are in [Persistence](../design/persistence/persistence.md). The route
+list is generated from the code into `openapi/openapi.json` by
+`make openapi-spec`.
