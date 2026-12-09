@@ -6,6 +6,7 @@ src-tauri
 target
 crates
 docs/book
+.robi/worktrees
 pnpm-lock.yaml
 
 # Markdown is owned by the docs, not Prettier.

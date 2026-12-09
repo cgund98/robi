@@ -131,3 +131,39 @@ export function sessionDisplayTitle(
   const title = session?.title?.trim()
   return title && title.length > 0 ? title : 'New chat'
 }
+
+export type Worktree = components['schemas']['WorktreeBody']
+export type WorktreeDetail = components['schemas']['WorktreeDetail']
+export type WorktreeAction = 'approve' | 'skip' | 'retry' | 'continue_without_setup'
+
+/** What the worktree card shows: the commands an approval runs, the log path. */
+export async function getWorktree(id: string): Promise<WorktreeDetail> {
+  const result = await api.GET('/api/v1/chat_sessions/{id}/worktree', {
+    params: { path: { id } }
+  })
+  if (result.data) {
+    return result.data
+  }
+  throw new ApiError(
+    statusOf(result.response as { status: number } | undefined),
+    errorMessage(result.error, 'Failed to read the worktree')
+  )
+}
+
+/**
+ * Apply a decision from the worktree card. Returns once it is stored; a setup
+ * it starts runs in the background and reports through the session's row.
+ */
+export async function decideWorktree(id: string, action: WorktreeAction): Promise<WorktreeDetail> {
+  const result = await api.POST('/api/v1/chat_sessions/{id}/worktree', {
+    params: { path: { id } },
+    body: { action }
+  })
+  if (result.data) {
+    return result.data
+  }
+  throw new ApiError(
+    statusOf(result.response as { status: number } | undefined),
+    errorMessage(result.error, 'The worktree decision was refused')
+  )
+}

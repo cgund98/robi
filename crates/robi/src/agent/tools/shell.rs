@@ -264,7 +264,9 @@ impl Tool for Shell {
         // built: bubblewrap cannot bind a path that does not exist, and the model
         // is told to `mkdir -p` only below this root.
         let extra_writes = if self.plan_read_only() {
-            let plans = self.ctx.root.join(".robi").join("plans");
+            // Plans are the user's files in the workspace, not the session's:
+            // a worktree's `.robi/plans` would be deleted with the tree.
+            let plans = self.ctx.workspace_root.join(".robi").join("plans");
             let create = plans.clone();
             let resolved = crate::agent::blocking::call(move || -> Result<PathBuf, String> {
                 std::fs::create_dir_all(&create)
@@ -309,6 +311,14 @@ impl Tool for Shell {
             deny_writes: Vec::new(),
         };
         if profile.sandboxed {
+            // Other sessions' worktrees, for a session in the workspace root.
+            for path in crate::agent::worktree::other_session_denies(
+                &self.ctx.root,
+                &self.ctx.workspace_root,
+            ) {
+                profile.deny_reads.push(path.clone());
+                profile.deny_writes.push(path);
+            }
             for pattern in &session.path_rules.allow_read {
                 apply_allow_read(pattern, &self.ctx.root, &home, &mut profile)
                     .map_err(|err| ToolError::Failed(err.to_string()))?;
@@ -782,6 +792,7 @@ mod tests {
         let ctx = Arc::new(ToolContext {
             session_id: harness.ctx.session_id,
             root: harness.ctx.root.clone(),
+            workspace_root: harness.ctx.root.clone(),
             sessions: Arc::clone(&harness.ctx.sessions),
             originals: None,
             settings: Some(Arc::clone(&store)),

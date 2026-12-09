@@ -10,6 +10,7 @@
 //! Wrapping here instead makes the offset exact, the follow lock trivial, and
 //! the wrap itself testable.
 
+use crate::tui::state::worktree::SetupItem;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ratatui::style::Style;
@@ -383,6 +384,14 @@ pub struct Transcript {
     /// was written. So it is held here until the next turn starts or the reader
     /// leaves the session, and a reload of the same session keeps it.
     turn_error: Option<String>,
+    /// The worktree setup the held instruction waits for, drawn as a card
+    /// after the last message while the session's tree is being made.
+    worktree_setup: Option<SetupItem>,
+    /// An instruction the runtime holds until the worktree is ready, with the
+    /// number of user messages the transcript had when it was held. Drawn as a
+    /// user band after the last message until a newer user message is stored,
+    /// which is the held one arriving.
+    held: Option<(String, usize)>,
 }
 
 impl Transcript {
@@ -478,11 +487,49 @@ impl Transcript {
         self.rebuild();
     }
 
+    /// Show, or with `None` drop, the worktree setup card after the last message.
+    pub fn set_worktree_setup(&mut self, item: Option<SetupItem>) {
+        if self.worktree_setup == item {
+            return;
+        }
+        self.worktree_setup = item;
+        self.rebuild();
+    }
+
+    pub fn worktree_setup(&self) -> Option<&SetupItem> {
+        self.worktree_setup.as_ref()
+    }
+
+    /// Show, or with `None` drop, a held instruction as the last user band.
+    /// `users` is how many user messages were stored when it was held.
+    pub fn set_held(&mut self, held: Option<(String, usize)>) {
+        if self.held == held {
+            return;
+        }
+        self.held = held;
+        self.rebuild();
+    }
+
+    /// The held instruction, while it is still drawn.
+    pub fn held(&self) -> Option<&str> {
+        self.held.as_ref().map(|(text, _)| text.as_str())
+    }
+
+    /// User messages in the transcript, not counting compaction summaries.
+    pub fn user_count(&self) -> usize {
+        self.messages
+            .iter()
+            .filter(|message| message.role == Role::User && !message.compaction)
+            .count()
+    }
+
     /// Drop the messages, for a session switch.
     pub fn clear(&mut self) {
         self.messages.clear();
         self.rows.clear();
         self.turn_error = None;
+        self.worktree_setup = None;
+        self.held = None;
         self.offset = 0;
         self.pinned = true;
         self.phase = Phase::Idle;
@@ -523,6 +570,21 @@ impl Transcript {
     fn rebuild(&mut self) {
         self.open_turn = self.last_turn_open();
         self.rows = build_rows_with_turns(&self.messages, self.width, &self.render, self.phase);
+        // The held text has been stored once a newer user message is here.
+        if self
+            .held
+            .as_ref()
+            .is_some_and(|(_, users)| self.user_count() > *users)
+        {
+            self.held = None;
+        }
+        if let Some((text, _)) = &self.held {
+            self.rows.extend(held_rows(text, usize::from(self.width)));
+        }
+        if let Some(item) = &self.worktree_setup {
+            self.rows
+                .extend(worktree_setup_rows(item, usize::from(self.width)));
+        }
         if let Some(error) = &self.turn_error {
             self.rows
                 .extend(turn_error_rows(error, usize::from(self.width)));
@@ -892,6 +954,59 @@ fn turn_error_rows(error: &str, width: usize) -> Vec<Row> {
             .into_iter()
             .map(|line| Row::new(RowKind::TurnError, line)),
     );
+    rows
+}
+
+/// A held instruction: the same band a stored user message gets, without a
+/// block, since there is no stored message to act on yet.
+fn held_rows(text: &str, width: usize) -> Vec<Row> {
+    let inner = inner_width(width.max(8));
+    let mut rows = vec![Row::spacer(), Row::new(RowKind::User, band_line("", inner))];
+    for line in wrap_text(text, inner) {
+        rows.push(Row::new(RowKind::User, band_line(&line, inner)));
+    }
+    rows.push(Row::new(RowKind::User, band_line("", inner)));
+    rows
+}
+
+/// The worktree setup card: a band like a tool call's, with the phase as its
+/// heading and `$ <command> (1/2)` as its subject. No block: it is not a
+/// message, so the selection never lands on it.
+fn worktree_setup_rows(item: &SetupItem, width: usize) -> Vec<Row> {
+    let inner = inner_width(width.max(8));
+    let mut rows = vec![
+        Row::spacer(),
+        Row::new(RowKind::ToolCard, band_line("", inner)),
+    ];
+    for line in wrap_text(&item.heading, inner) {
+        rows.push(Row::new(RowKind::ToolHeading, band_line(&line, inner)));
+    }
+    if let Some(command) = &item.command {
+        rows.push(Row::new(RowKind::ToolCard, band_line("", inner)));
+        let subject = match &item.count {
+            Some(count) => format!("$ {command}  {count}"),
+            None => format!("$ {command}"),
+        };
+        for (index, line) in wrap_text(&subject, inner).into_iter().enumerate() {
+            if index == 0 {
+                let text = band_line(&line, inner);
+                let start = text.find(&line).unwrap_or(0);
+                rows.push(Row::with_span(
+                    RowKind::ToolCard,
+                    start,
+                    1,
+                    theme::tool_card_marker(),
+                    text,
+                ));
+            } else {
+                rows.push(Row::new(
+                    RowKind::ToolCard,
+                    band_line(&format!("  {line}"), inner),
+                ));
+            }
+        }
+    }
+    rows.push(Row::new(RowKind::ToolCard, band_line("", inner)));
     rows
 }
 

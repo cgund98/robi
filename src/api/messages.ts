@@ -93,15 +93,22 @@ export async function compactSession(sessionId: string): Promise<void> {
   )
 }
 
+/**
+ * `held` when the message waits for the session's worktree: no turn starts
+ * until the tree is made, approved, or retried.
+ */
+export type SubmitStatus = 'accepted' | 'held'
+
 export async function submitInstruction(
   sessionId: string,
   instruction: string,
   images?: File[],
   files?: FileAttachmentInput[]
-): Promise<void> {
+): Promise<SubmitStatus> {
   const hasImages = (images?.length ?? 0) > 0
   const hasFiles = (files?.length ?? 0) > 0
   let response: Response
+  let status: unknown
   if (hasImages) {
     // A message with images goes out as `multipart/form-data`. openapi-fetch's
     // typed client re-reads the body as text, which would strip the multipart
@@ -129,9 +136,16 @@ export async function submitInstruction(
       body: { instruction, files: files ?? [] }
     })
     response = result.response
+    status = result.data?.status
   }
   if (response.ok) {
-    return
+    if (hasImages) {
+      status = await response
+        .json()
+        .then((body: { status?: unknown }) => body?.status)
+        .catch(() => undefined)
+    }
+    return status === 'held' ? 'held' : 'accepted'
   }
   throw new ApiError(
     statusOf(response as { status: number } | undefined),

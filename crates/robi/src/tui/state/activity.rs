@@ -27,7 +27,7 @@ const TICKS_PER_SECOND: u64 = 1_000 / 250;
 pub const CATCH_UP_TICKS: u64 = 2_000 / 250;
 
 /// How often the dots advance, in ticks. The GUI uses 400 ms.
-const DOTS_EVERY: u64 = 2;
+pub const DOTS_EVERY: u64 = 2;
 
 /// How many dots the animation cycles through.
 const DOTS_COUNT: u64 = 3;

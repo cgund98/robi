@@ -10,6 +10,7 @@ import { postApprovalNotice, postTurnFailedNotice, releaseApprovalPause } from '
 import { AGENT_EVENT_TYPES, buildAgentEventsStreamUrl, parseEventEnvelope } from './agentEvents'
 import { fetchStillCurrent, startFetch } from '../../app/latestFetch'
 import { transcriptCatchUpDue } from './transcriptCatchUp'
+import { noteWorktreeStep } from './worktreeSteps'
 
 type DeltaData = {
   session_id?: string
@@ -210,6 +211,19 @@ export function useAgentEvents(): void {
         }
         if (turnDisplay || !title) {
           void chat.refreshSession(id)
+        }
+        return
+      }
+      case 'robi.session.v1.worktree': {
+        const id = typeof data?.session_id === 'string' ? data.session_id : sessionId
+        if (id) {
+          noteWorktreeStep(id, data)
+          // A step means the tree is being made. A row that does not say so
+          // missed its `updated` frame: read it again rather than wait.
+          const row = chat.sessions.find((session) => session.id === id)
+          if (row && row.worktree?.state !== 'preparing') {
+            void chat.refreshSession(id)
+          }
         }
         return
       }

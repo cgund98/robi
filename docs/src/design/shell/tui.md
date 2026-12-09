@@ -373,7 +373,10 @@ the index itself, so nothing in the frame carries an index line.
 | `WorkspacesPage` | `manage` view: every workspace with its own filter and remove, `Ctrl-N` to create; the create screen's typed path with directory completion |
 | `robi` workspace argument | `robi [PATH]`, the working directory by default; a path with no workspace is a prompt, not a fallback |
 | `ErrorNotices`, the API health row | status strip above the composer: `! <error>`, `! health: …`, `sending…`, `stopping…` |
-| MCP marks in the overflow menu | one word at the header's right edge: `MCP Online` / `MCP Failed` (per-server detail later) |
+| MCP marks in the overflow menu | one word on the header's right, left of the branch: `MCP Online` / `MCP Failed` (per-server detail later) |
+| `WorktreeChip` in the window bar | the header's right edge: the Powerline branch glyph (U+E0A0) and the branch, muted while the tree is made or waits, the header's ink when ready, `--danger` when setup failed, absent in the workspace root. The desktop environment menu (path, base, change counts) has no terminal equivalent yet |
+| `WorktreeStatus` above the composer | an approval or failure card in place of the composer, with `a` / `s` or `r` / `c` |
+| `WorktreeSetupItem` in the transcript | a band after the last message while the tree is made: `Running worktree setup · <phase>`, then `$ <command>  (1/2)`; the strip keeps `Setting up worktree · 0:42` |
 | New chat | `Ctrl-N`: the landing page, and no session until the first message |
 | `EmptyGreeting` + welcome composer | the landing page: the greeting centred in green, the composer under it |
 | Mode `ChoiceMenu` | `Ctrl-T` cycles, `/mode` names one; the word on the composer's facts row, in the mode's ink, is the state |
@@ -814,6 +817,7 @@ rather than as its first row; the row is not kept when the strip is idle, and
 | `! health: <reason>` in `--danger` | the five-second store probe did not answer |
 | `stopping…` | a stop is in flight |
 | `sending…` | the submit itself has not come back yet |
+| `Setting up worktree · 0:42` + dots | the open session's worktree is being made; the progress widget runs too, and the command is the transcript's setup card |
 | `Thinking for 4s` / `Responding for 4s` + dots | a turn is running |
 | nothing — the row is not drawn | idle, nothing failed |
 
@@ -839,6 +843,29 @@ The strip was the wrong place for it: the frame also reloads the transcript, and
 that successful read cleared the strip in the same frame, so the reader saw
 nothing. The row is not stored. It stays through reloads of the session and goes
 when the next turn starts or the reader opens another session.
+
+### The worktree card
+
+A session whose worktree waits for approval or failed its setup shows a card in
+place of the composer, at most 14 rows. Approval lists the host and sandbox
+commands and `include`, with `a approve · s skip`. Failure shows the phase, the
+stored message (the command, its exit code, and the end of its output), the log
+path, and `r retry · c continue without setup`; `c` is left out when the tree was
+never made. Other plain keys are swallowed while the card is up, so typing does
+not land in a hidden field. A send held for the worktree clears the field with the
+notice `message held until the worktree is ready`, and the text stays in the
+transcript as a user band after the last message, above the setup card. The app
+keeps it per session, so it comes back after a switch, and drops it when that
+session's turn starts; the transcript keeps drawing it until a newer user message
+is stored, so the band never blinks out between the two.
+
+A session that works in the workspace root for a reason (not a repository,
+inside another repository, submodules) gets that reason once as a notice, not a
+card: there is nothing to decide.
+
+The header keeps the title on the left whole. When the row is too narrow for the
+right side, the MCP word goes first, then the branch is cut in the middle so its
+prefix and short id stay, then it goes too.
 
 ### The progress widget
 
@@ -1355,6 +1382,14 @@ collapsed directories, docs-tray width, UI scale.
   the composer band with a blank row between, that an idle app has no strip row at
   all and no gap for it, and that the prompt takes a row off the transcript. A
   blank row above the header and one under the hint are asserted too.
+- The header: the branch at the right edge after the MCP word; a narrow row
+  drops the word, then shortens the branch keeping its short id, then drops it.
+- The worktree: a progress frame puts the phase and command in a transcript
+  card and the clock on the strip, and the card goes when the tree is ready; a failed setup puts
+  its card in place of the field, asks for the detail once, swallows other keys,
+  and sends `retry` on `r`; an approval card sends `approve` on `a`; a held send
+  clears the field and leaves the session idle, and its text sits above the setup
+  card until the stored message replaces it, with one copy on screen.
 - The header: one word on the right, absent with no servers, and `MCP Failed`
   when any server has failed; frame tests assert the label and the cell colour. A
   frame test asserts the row under it is one unbroken rule that starts at the

@@ -263,7 +263,9 @@ export function ChatChrome() {
     pendingText: echo(),
     workspaceId: workspaces.activeWorkspaceId,
     onCompact: () => void chat.compactAgent(),
-    compacting: chat.compactingSessionId === chat.activeSessionId
+    compacting: chat.compactingSessionId === chat.activeSessionId,
+    worktree: activeSession()?.worktree ?? null,
+    onWorktreeDecided: (id: string) => void chat.refreshSession(id)
   })
 
   return (
@@ -289,7 +291,12 @@ export function ChatChrome() {
         />
       </Show>
       <div class={styles.main}>
-        <TopBar sessionTitle={sessionTitle()} collapsed={sidebar.collapsed} />
+        <TopBar
+          sessionTitle={sessionTitle()}
+          collapsed={sidebar.collapsed}
+          worktree={activeSession()?.worktree ?? null}
+          sessionId={activeSession()?.id ?? null}
+        />
         <ErrorNotices />
         <Show when={chat.transcriptLoading && messages().length === 0 && echo() === null}>
           <div class={styles.loadingTranscript} role="status">

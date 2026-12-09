@@ -207,6 +207,34 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
                 Err(error) => ActionOutcome::failed(error.to_string()),
             }
         }
+        Action::LoadWorktree { session } => match &state.worktrees {
+            Some(worktrees) => match worktrees.detail(session).await {
+                Ok(detail) => ActionOutcome::WorktreeDetail {
+                    session,
+                    detail: Box::new(detail),
+                },
+                Err(error) => ActionOutcome::WorktreeFailed {
+                    session,
+                    message: error.user_message(),
+                },
+            },
+            None => ActionOutcome::WorktreeFailed {
+                session,
+                message: "worktrees are not available in this process".to_owned(),
+            },
+        },
+        Action::DecideWorktree { session, action } => match state
+            .chat_message_service
+            .runtime
+            .decide_worktree(session, action)
+            .await
+        {
+            Ok(()) => ActionOutcome::WorktreeDecided { session },
+            Err(error) => ActionOutcome::WorktreeFailed {
+                session,
+                message: error.user_message(),
+            },
+        },
         Action::Compact { session } => match state.chat_message_service.compact(session).await {
             Ok(()) => ActionOutcome::Compacted { session },
             Err(error) => ActionOutcome::failed(error.to_string()),

@@ -20,7 +20,8 @@ use std::sync::Arc;
 use crate::domain::chat_message::runtime::SubmitOutcome;
 use crate::domain::chat_session::lease::{Locks, MemoryLocks};
 use crate::domain::chat_session::model::{
-    AgentMode, ChatSession, ModelConfig, PathRules, TurnDisplay,
+    AgentMode, ChatSession, ModelConfig, PathRules, SetupPhase, TurnDisplay, Worktree,
+    WorktreeState,
 };
 use crate::domain::events::{
     EventEnvelope, MESSAGE_ADDED, MESSAGE_DELTA, SOURCE, TRANSCRIPT_COMPACTED, TURN_FINISHED,
@@ -115,6 +116,7 @@ pub fn session(workspace: WorkspaceId, title: Option<&str>) -> ChatSession {
         mode: AgentMode::Agent,
         model_config: ModelConfig::default(),
         turn_display: TurnDisplay::Idle,
+        worktree: None,
         created_at: Utc::now(),
         updated_at: Utc::now(),
         last_used_at: Utc::now(),
@@ -5452,4 +5454,218 @@ fn a_landed_trust_reads_the_hub_again() {
         screen.contains("/work/.robi/mcp.json \u{b7} trusted"),
         "{screen}"
     );
+}
+
+fn with_worktree(app: &mut App, state: WorktreeState, phase: Option<SetupPhase>) -> SessionId {
+    let mut updated = app.open_session().expect("a session").clone();
+    updated.worktree = Some(Worktree {
+        path: "/work/app/.robi/worktrees/0193ab12".into(),
+        branch: "robi/fix-login-0193ab12".into(),
+        base: "0".repeat(40),
+        base_ref: "HEAD".into(),
+        state,
+        setup_phase: phase,
+        message: None,
+        phase_started_at: None,
+    });
+    let id = updated.id;
+    app.update(Msg::Done(ActionOutcome::SessionUpdated(Box::new(updated))));
+    id
+}
+
+#[test]
+fn the_header_names_the_sessions_branch_at_its_right_edge() {
+    let mut app = with_messages(80, 20, vec![Message::user("hi")]);
+    with_worktree(&mut app, WorktreeState::Ready, None);
+    let rows = rows(&app, 80, 20);
+    let header = rows
+        .iter()
+        .find(|row| row.contains("robi \u{b7}"))
+        .expect("a header row");
+    assert!(
+        header.trim_end().ends_with(&format!(
+            "{} robi/fix-login-0193ab12",
+            crate::tui::view::header::BRANCH_GLYPH
+        )),
+        "{header}"
+    );
+}
+
+#[test]
+fn a_held_send_clears_the_field_without_starting_a_turn() {
+    let (mut app, _, session) = booted(80, 24);
+    type_text(&mut app, "hello");
+    app.update(Msg::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    app.take_actions();
+    app.update(Msg::Done(ActionOutcome::Submitted {
+        session,
+        outcome: SubmitOutcome::Held,
+    }));
+    assert!(
+        app.composer().text().is_empty(),
+        "the held text left the field"
+    );
+    assert_eq!(app.activity().phase(), crate::tui::state::Phase::Idle);
+    assert!(!app.is_busy(), "no turn is running");
+}
+
+#[test]
+fn a_held_send_shows_above_the_setup_card_until_it_is_stored() {
+    let mut app = with_messages(100, 30, vec![Message::user("first")]);
+    let session = with_worktree(&mut app, WorktreeState::Preparing, Some(SetupPhase::Create));
+    type_text(&mut app, "fix the login form");
+    app.update(Msg::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    app.take_actions();
+    app.update(Msg::Done(ActionOutcome::Submitted {
+        session,
+        outcome: SubmitOutcome::Held,
+    }));
+
+    let shown = screen(&app, 100, 30);
+    let held = shown
+        .find("fix the login form")
+        .expect("the held text is in the transcript");
+    let setup = shown
+        .find("Running worktree setup")
+        .expect("the setup card");
+    assert!(held < setup, "the text sits above the setup card:\n{shown}");
+
+    // The turn starts, then the stored message arrives: one copy, not two.
+    app.update(Msg::Agent(turn_started(session)));
+    assert!(
+        screen(&app, 100, 30).contains("fix the login form"),
+        "no gap before it is stored"
+    );
+    app.update(Msg::Agent(finished(session)));
+    land(
+        &mut app,
+        session,
+        vec![Message::user("first"), Message::user("fix the login form")],
+    );
+    assert_eq!(app.transcript().held(), None);
+    assert_eq!(
+        screen(&app, 100, 30).matches("fix the login form").count(),
+        1,
+        "the stored message replaced the held copy"
+    );
+}
+
+#[test]
+fn a_worktree_being_made_shows_its_command_in_the_transcript() {
+    let mut app = with_messages(100, 24, vec![Message::user("hi")]);
+    let session = with_worktree(
+        &mut app,
+        WorktreeState::Preparing,
+        Some(SetupPhase::Sandbox),
+    );
+    app.update(Msg::Agent(
+        EventEnvelope::from_payload(
+            crate::domain::events::SESSION_SOURCE,
+            crate::domain::events::SESSION_WORKTREE,
+            session.to_string(),
+            serde_json::json!({
+                "session_id": session.to_string(),
+                "phase": "sandbox",
+                "command": "pnpm install",
+                "index": 1,
+                "total": 2,
+                "started_at": "2026-12-08T10:00:00.000Z",
+            }),
+        )
+        .unwrap(),
+    ));
+    let screen = screen(&app, 100, 24);
+    assert!(
+        screen.contains("Running worktree setup \u{b7} sandbox setup"),
+        "the transcript names the phase: {screen}"
+    );
+    assert!(
+        screen.contains("$ pnpm install  (1/2)"),
+        "and the command: {screen}"
+    );
+    assert!(
+        screen.contains("Setting up worktree"),
+        "the strip keeps the clock: {screen}"
+    );
+    assert_eq!(app.status_rows(), 1);
+
+    // Ready: the card leaves the transcript.
+    with_worktree(&mut app, WorktreeState::Ready, None);
+    assert!(!screen_of(&app).contains("Running worktree setup"));
+}
+
+#[test]
+fn a_failed_setup_replaces_the_field_with_its_card_and_keys() {
+    let mut app = with_messages(80, 30, vec![Message::user("hi")]);
+    let mut updated = app.open_session().expect("a session").clone();
+    updated.worktree = Some(Worktree {
+        path: "/work/app/.robi/worktrees/0193ab12".into(),
+        branch: "robi/0193ab12".into(),
+        base: "0".repeat(40),
+        base_ref: "HEAD".into(),
+        state: WorktreeState::SetupFailed,
+        setup_phase: Some(SetupPhase::Host),
+        message: Some(
+            "`cp .env.example .env` exited with 1\n\ncp: .env.example: No such file".into(),
+        ),
+        phase_started_at: None,
+    });
+    let session = updated.id;
+    app.update(Msg::Done(ActionOutcome::SessionUpdated(Box::new(updated))));
+    assert_eq!(
+        actions_matching(&mut app, |action| matches!(
+            action,
+            Action::LoadWorktree { .. }
+        )),
+        vec![Action::LoadWorktree { session }],
+        "the card asks for its detail once"
+    );
+    let screen = screen(&app, 80, 30);
+    assert!(
+        screen.contains("Worktree setup failed \u{b7} host setup"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("cp: .env.example: No such file"),
+        "{screen}"
+    );
+    assert!(screen.contains("r retry"), "{screen}");
+
+    // A letter that is not a key is swallowed: the field is not on screen.
+    type_text(&mut app, "x");
+    assert!(app.composer().text().is_empty());
+    assert!(app.take_actions().is_empty());
+
+    type_text(&mut app, "r");
+    assert_eq!(
+        app.take_actions(),
+        vec![Action::DecideWorktree {
+            session,
+            action: "retry"
+        }]
+    );
+}
+
+#[test]
+fn an_unapproved_setup_is_approved_with_a() {
+    let mut app = with_messages(80, 30, vec![Message::user("hi")]);
+    let session = with_worktree(&mut app, WorktreeState::AwaitingSetup, None);
+    app.take_actions();
+    let screen = screen(&app, 80, 30);
+    assert!(
+        screen.contains("Worktree setup needs your approval"),
+        "{screen}"
+    );
+    type_text(&mut app, "a");
+    assert_eq!(
+        app.take_actions(),
+        vec![Action::DecideWorktree {
+            session,
+            action: "approve"
+        }]
+    );
+}
+
+fn screen_of(app: &App) -> String {
+    screen(app, 100, 24)
 }

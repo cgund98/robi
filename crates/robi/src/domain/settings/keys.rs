@@ -198,6 +198,75 @@ pub const SANDBOX_FILE_GRANTS: &str = "sandbox_file_grants";
 /// cloned repository should not name the image it runs in.
 pub const DEFAULT_SANDBOX_PROJECT_FILES: &str = "off";
 
+/// Branch prefix for a session's worktree when the workspace table is silent.
+/// May contain `/`. Not a secret. Read when a worktree is made.
+pub const WORKTREE_BRANCH_PREFIX: &str = "worktree_branch_prefix";
+
+/// Written on the first read of [`WORKTREE_BRANCH_PREFIX`].
+pub const DEFAULT_WORKTREE_BRANCH_PREFIX: &str = "robi/";
+
+/// Live worktrees a workspace may hold at once. Whole number, 1 to
+/// [`WORKTREE_MAX_LIMIT`]. Not a secret. Default 8.
+pub const WORKTREE_MAX_PER_WORKSPACE: &str = "worktree_max_per_workspace";
+
+/// Written on the first read of [`WORKTREE_MAX_PER_WORKSPACE`].
+pub const DEFAULT_WORKTREE_MAX_PER_WORKSPACE: &str = "8";
+
+/// Inclusive upper bound for [`WORKTREE_MAX_PER_WORKSPACE`].
+pub const WORKTREE_MAX_LIMIT: u32 = 64;
+
+/// `on` or `off`. `off` refuses every `[worktrees.host]` section on this
+/// machine, and never runs its teardown. Not a secret. Default `on`.
+pub const WORKTREE_HOST_SETUP: &str = "worktree_host_setup";
+
+/// Written on the first read of [`WORKTREE_HOST_SETUP`].
+pub const DEFAULT_WORKTREE_HOST_SETUP: &str = "on";
+
+/// The `[worktrees]` setup digests the user approved, space separated. Written
+/// only when the user approves the card: it is not a known setting, so the HTTP
+/// routes refuse it, and a configured command cannot approve its own setup.
+pub const WORKTREE_SETUP_GRANTS: &str = "worktree_setup_grants";
+
+/// Check a branch prefix without starting `git`.
+///
+/// `git check-ref-format --branch` is the real test, and the harness runs it
+/// once a name is appended. This rejects the shapes that fail it in ways a
+/// person cannot see: whitespace, `..`, `@{`, the characters git reserves, a
+/// leading `-`, and an empty path component.
+pub fn validate_worktree_prefix(value: &str) -> Result<(), String> {
+    if value.is_empty() {
+        return Ok(());
+    }
+    if value.starts_with('-') || value.starts_with('.') {
+        return Err("worktree_branch_prefix must not start with `-` or `.`".into());
+    }
+    if value.contains("..") || value.contains("@{") {
+        return Err("worktree_branch_prefix must not contain `..` or `@{`".into());
+    }
+    if value.contains("//") || value == "/" {
+        return Err("worktree_branch_prefix must not contain `//`".into());
+    }
+    if value
+        .chars()
+        .any(|ch| ch.is_whitespace() || "~^:?*[\\".contains(ch) || ch.is_control())
+    {
+        return Err("worktree_branch_prefix must not contain whitespace or `~^:?*[\\`".into());
+    }
+    Ok(())
+}
+
+/// The branch prefix a workspace table and the settings agree on. The table
+/// wins, then the setting, then [`DEFAULT_WORKTREE_BRANCH_PREFIX`].
+pub fn worktree_prefix(table: Option<&str>, setting: Option<&str>) -> String {
+    match table {
+        Some(prefix) if !prefix.is_empty() => prefix.to_owned(),
+        _ => match setting {
+            Some(prefix) if !prefix.is_empty() => prefix.to_owned(),
+            _ => DEFAULT_WORKTREE_BRANCH_PREFIX.to_owned(),
+        },
+    }
+}
+
 /// Written on the first read of [`SANDBOX_MECHANISM`].
 pub const DEFAULT_SANDBOX_MECHANISM: &str = "os";
 
@@ -359,6 +428,18 @@ pub fn known_setting(key: &str) -> Option<KnownSetting> {
         SANDBOX_NETWORK => Some(KnownSetting {
             secret: false,
             default_value: Some(DEFAULT_SANDBOX_NETWORK),
+        }),
+        WORKTREE_BRANCH_PREFIX => Some(KnownSetting {
+            secret: false,
+            default_value: Some(DEFAULT_WORKTREE_BRANCH_PREFIX),
+        }),
+        WORKTREE_MAX_PER_WORKSPACE => Some(KnownSetting {
+            secret: false,
+            default_value: Some(DEFAULT_WORKTREE_MAX_PER_WORKSPACE),
+        }),
+        WORKTREE_HOST_SETUP => Some(KnownSetting {
+            secret: false,
+            default_value: Some(DEFAULT_WORKTREE_HOST_SETUP),
         }),
         _ => None,
     }

@@ -3,7 +3,8 @@ use robi_core::ids::{SessionId, WorkspaceId};
 
 use crate::domain::{
     chat_session::model::{
-        ChatSession, CreateChatSessionCommand, TurnDisplay, UpdateChatSessionCommand,
+        ChatSession, CreateChatSessionCommand, SetupPhase, TurnDisplay, UpdateChatSessionCommand,
+        Worktree, WorktreeState,
     },
     error::ServiceError,
 };
@@ -66,4 +67,38 @@ pub trait ChatSessionRepository: Send + Sync {
     async fn list_unsettled_chat_sessions(&self) -> Result<Vec<ChatSession>, ServiceError>;
 
     async fn delete_chat_session(&self, id: SessionId) -> Result<(), ServiceError>;
+
+    /// Store the worktree a session's first turn made.
+    ///
+    /// The default refuses, which is what every in-memory fake wants: worktrees
+    /// are a repository feature, and a fake that never sees one never calls
+    /// this.
+    async fn set_worktree(&self, id: SessionId, worktree: Worktree) -> Result<(), ServiceError> {
+        let _ = (id, worktree);
+        Err(unsupported_worktree())
+    }
+
+    /// Move the worktree to another state, set or clear its setup phase, and
+    /// replace its message. The phase start time resets whenever the state or
+    /// the phase changes.
+    async fn set_worktree_state(
+        &self,
+        id: SessionId,
+        state: WorktreeState,
+        phase: Option<SetupPhase>,
+        message: Option<String>,
+    ) -> Result<(), ServiceError> {
+        let _ = (id, state, phase, message);
+        Err(unsupported_worktree())
+    }
+
+    /// Rename the stored branch. The worktree's `git branch -m` already ran.
+    async fn set_worktree_branch(&self, id: SessionId, branch: String) -> Result<(), ServiceError> {
+        let _ = (id, branch);
+        Err(unsupported_worktree())
+    }
+}
+
+fn unsupported_worktree() -> ServiceError {
+    ServiceError::BadRequest("this repository stores no worktrees".into())
 }

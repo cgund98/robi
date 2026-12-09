@@ -5,6 +5,7 @@ import {
   listMessages,
   stopSession,
   submitInstruction,
+  type SubmitStatus,
   type ChatMessage
 } from '../api/messages'
 import {
@@ -325,7 +326,8 @@ function sameSessionRow(current: ChatSession, next: ChatSession): boolean {
     JSON.stringify(current.path_allow_read) === JSON.stringify(next.path_allow_read) &&
     JSON.stringify(current.path_allow_write) === JSON.stringify(next.path_allow_write) &&
     JSON.stringify(current.path_deny_read) === JSON.stringify(next.path_deny_read) &&
-    JSON.stringify(current.path_deny_write) === JSON.stringify(next.path_deny_write)
+    JSON.stringify(current.path_deny_write) === JSON.stringify(next.path_deny_write) &&
+    JSON.stringify(current.worktree ?? null) === JSON.stringify(next.worktree ?? null)
   )
 }
 
@@ -806,8 +808,9 @@ export function createChatState(
             // that arrival can clear it.
             pendingEcho: { sessionId: created.id, text, files: echoFiles }
           }))
+          let sent: SubmitStatus
           try {
-            await submitInstruction(created.id, text, images, fileInputs)
+            sent = await submitInstruction(created.id, text, images, fileInputs)
           } catch (err) {
             if (epoch !== hydrateEpoch) {
               set({ busy: false })
@@ -824,8 +827,12 @@ export function createChatState(
             set({ busy: false })
             return true
           }
-          stampPending(created.id)
           dropSentComposerDraft(created.id, instruction)
+          if (sent === 'held') {
+            set({ busy: false })
+            return true
+          }
+          stampPending(created.id)
           set((state) => ({
             busy: false,
             phaseBySession: { ...state.phaseBySession, [created.id]: 'thinking' },
@@ -839,9 +846,15 @@ export function createChatState(
         set({
           pendingEcho: { sessionId: activeSessionId, text, files: echoFiles }
         })
-        await submitInstruction(activeSessionId, text, images, fileInputs)
-        stampPending(activeSessionId)
+        const sent = await submitInstruction(activeSessionId, text, images, fileInputs)
         dropSentComposerDraft(activeSessionId, instruction)
+        if (sent === 'held') {
+          // The text waits for the worktree; the echo stays until the turn
+          // stores it, and no turn runs yet, so the phase stays as it was.
+          set({ busy: false })
+          return true
+        }
+        stampPending(activeSessionId)
         set((state) => ({
           busy: false,
           // Sent while a stop was out: the stop does not cancel this turn, so

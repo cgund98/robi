@@ -132,6 +132,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat_sessions/{id}/worktree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_worktree"];
+        put?: never;
+        post: operations["decide_worktree"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/stream": {
         parameters: {
             query?: never;
@@ -365,6 +381,10 @@ export interface components {
             absolute: string;
         };
         AcceptedInstruction: {
+            /**
+             * @description `accepted` when a turn starts or is queued, `held` when the instruction
+             *     waits for the session's worktree to be made, approved, or retried.
+             */
             status: string;
         };
         CatalogModel: {
@@ -439,6 +459,7 @@ export interface components {
             turn_display: string;
             updated_at: string;
             workspace_id: string;
+            worktree?: null | components["schemas"]["WorktreeBody"];
         };
         /** @description A skill loaded because the user wrote `/id`. */
         ChatSkill: {
@@ -679,6 +700,73 @@ export interface components {
         WorkspaceFile: {
             content: string;
             path: string;
+        };
+        /** @description Where a session's work lives, when its workspace opts into worktrees. */
+        WorktreeBody: {
+            /** @description The commit the branch started from, as a full SHA. */
+            base: string;
+            /** @description What the table's `base` said, for display: `HEAD`, `origin/main`. */
+            base_ref: string;
+            /** @description The branch, for example `robi/0193ab12`. */
+            branch: string;
+            /**
+             * @description The failure for `setup_failed`, the reason for `root`, or a skipped-step
+             *     note for `ready`. Null otherwise.
+             */
+            message?: string | null;
+            /** @description Absolute path of the worktree directory. */
+            path: string;
+            /** @description When the current phase began, RFC 3339. Null when no phase is set. */
+            phase_started_at?: string | null;
+            /**
+             * @description `create`, `host`, or `sandbox` while a setup step runs or after it
+             *     failed. Null otherwise.
+             */
+            setup_phase?: string | null;
+            /** @description `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`, or `root`. */
+            state: string;
+        };
+        /** @description One of `approve`, `skip`, `retry`, or `continue_without_setup`. */
+        WorktreeDecision: {
+            action: string;
+        };
+        /** @description What the worktree card and the window bar show. */
+        WorktreeDetail: {
+            /** @description Whether the current setup digest is approved. */
+            approved: boolean;
+            base: string;
+            base_ref: string;
+            branch: string;
+            commits: number;
+            /** @description `[worktrees.host] setup`, one command per entry. */
+            host_commands: string[];
+            host_setup: boolean;
+            /** @description False when `worktree_host_setup` is `off` on this machine. */
+            host_setup_enabled: boolean;
+            /** @description `[worktrees.host] teardown`, one command per entry. */
+            host_teardown: string[];
+            include: string[];
+            /** @description The setup log beside the worktree. It may not exist yet. */
+            log_path?: string | null;
+            /**
+             * @description The failure for `setup_failed`, the reason for `root`, or a skipped-step
+             *     note for `ready`.
+             */
+            message?: string | null;
+            pass_env: string[];
+            path: string;
+            /** @description When the current phase began, RFC 3339. */
+            phase_started_at?: string | null;
+            /** @description `[worktrees.sandbox] setup`, one command per entry. */
+            sandbox_commands: string[];
+            /** @description `unrestricted` or `deny`, when there is a sandbox section. */
+            sandbox_network?: string | null;
+            sandbox_setup: boolean;
+            /** @description `create`, `host`, or `sandbox` while a setup step runs or after it failed. */
+            setup_phase?: string | null;
+            /** @description `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`, or `root`. */
+            state: string;
+            uncommitted: number;
         };
     };
     responses: never;
@@ -1015,6 +1103,77 @@ export interface operations {
                 };
             };
             /** @description Original is missing */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_worktree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's worktree */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorktreeDetail"];
+                };
+            };
+            /** @description The session has no worktree */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    decide_worktree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorktreeDecision"];
+            };
+        };
+        responses: {
+            /** @description The decision was applied. A setup it started is still running */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorktreeDetail"];
+                };
+            };
+            /** @description Unknown action */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The session has no worktree */
             404: {
                 headers: {
                     [name: string]: unknown;

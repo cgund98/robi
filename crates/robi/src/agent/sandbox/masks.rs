@@ -30,6 +30,7 @@ pub fn floor_files(profile: &Profile) -> Result<Vec<PathBuf>, String> {
     let mut found = Vec::new();
     let mut pending = vec![profile.workspace.clone()];
     let mut visited = 0usize;
+    let worktrees = crate::agent::worktree::paths::workspace_dir(&profile.workspace);
     while let Some(dir) = pending.pop() {
         visited += 1;
         if visited > MAX_VISITED {
@@ -47,6 +48,11 @@ pub fn floor_files(profile: &Profile) -> Result<Vec<PathBuf>, String> {
                 continue;
             };
             if path.is_dir() {
+                // Session worktrees: a root session is denied the directory, and
+                // walking every tree would spend the visit budget on copies.
+                if path == worktrees {
+                    continue;
+                }
                 if !SKIP_DIRS.contains(&name) {
                     pending.push(path);
                 }
@@ -126,6 +132,22 @@ mod tests {
     /// honest: the assertion still runs in CI, where the harness is not nested.
     fn try_write(path: &Path, body: &str) -> bool {
         std::fs::write(path, body).is_ok()
+    }
+
+    #[test]
+    fn the_floor_walk_skips_session_worktrees() {
+        let root = scratch_dir("masks-worktrees");
+        let tree = root.join(".robi/worktrees/0193ab12");
+        std::fs::create_dir_all(&tree).unwrap();
+        if !try_write(&tree.join("server.pem"), "key") {
+            return;
+        }
+        assert!(floor_files(&profile(root.clone())).unwrap().is_empty());
+        // The tree's own session walks it: its workspace is the tree.
+        assert_eq!(
+            floor_files(&profile(tree.clone())).unwrap(),
+            vec![tree.join("server.pem")]
+        );
     }
 
     #[test]

@@ -67,7 +67,7 @@ function mount(props: Partial<Parameters<typeof Sidebar>[0]> = {}) {
 }
 
 function rowTitles(container: HTMLElement): string[] {
-  return [...container.querySelectorAll('li button[title]')].map(
+  return [...container.querySelectorAll('li > button')].map(
     (button) => button.querySelector('span:last-child')?.textContent ?? ''
   )
 }
@@ -92,7 +92,7 @@ describe('Sidebar', () => {
     const { container, dispose } = mount({ onSelectSession: (id) => picked.push(id) })
     const active = container.querySelector('li button[aria-current="page"]')
     expect(active?.textContent).toContain('Fix the parser')
-    const target = [...container.querySelectorAll<HTMLButtonElement>('li button[title]')].find(
+    const target = [...container.querySelectorAll<HTMLButtonElement>('li > button')].find(
       (button) => button.textContent?.includes('Render the top bar')
     )
     target!.click()
@@ -108,10 +108,10 @@ describe('Sidebar', () => {
       ],
       activeSessionId: 's1'
     })
-    const first = container.querySelector('li button[title]')
+    const first = container.querySelector('li > button')
     expect(first?.getAttribute('aria-label')).toContain('waiting on approval')
     expect(first?.querySelector('span[aria-hidden="true"]')).not.toBeNull()
-    const second = [...container.querySelectorAll('li button[title]')][1]
+    const second = [...container.querySelectorAll('li > button')][1]
     expect(second?.getAttribute('aria-label')).toContain('agent running')
     dispose()
   })
@@ -191,7 +191,12 @@ describe('Sidebar', () => {
 
   it('disables every control while the store loads', () => {
     const { container, dispose } = mount({ disabled: true })
-    const buttons = [...container.querySelectorAll<HTMLButtonElement>('aside button')]
+    // The workspace switcher belongs to the workspace store, not the session
+    // list, and a switch during a load is safe; every session control locks.
+    const buttons = [
+      ...container.querySelectorAll<HTMLButtonElement>('aside button:not([aria-haspopup])')
+    ]
+    expect(buttons.length).toBeGreaterThan(0)
     expect(buttons.every((button) => button.disabled)).toBe(true)
     dispose()
   })

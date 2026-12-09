@@ -2,11 +2,12 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 
 import type { ChatMessage } from '../../api/messages'
 import { imageUrl } from '../../api/messages'
-import type { AgentMode } from '../../api/sessions'
+import type { AgentMode, Worktree } from '../../api/sessions'
 import type { AgentPhase } from '../../state/chatStore'
 import type { AttachmentMeta } from './textAttachments'
 import { pinnedAfterScroll } from './transcriptFollow'
 import { formatElapsed, pendingSeconds, workedLabel } from './turnDuration'
+import { WorktreeSetupItem } from './WorktreeSetupItem'
 import styles from './Transcript.module.css'
 import { AssistantMarkdown } from './AssistantMarkdown'
 import { AttachmentChip } from './AttachmentChip'
@@ -62,6 +63,8 @@ export function Transcript(props: {
   onDecide: (callId: string, decision: 'approve' | 'reject') => void
   /** Why the last turn failed. Shown under the last row until the next instruction. */
   error?: string | null
+  /** The session's worktree. While it is being made, a setup card ends the list. */
+  worktree?: Worktree | null
 }) {
   let scroller: HTMLDivElement | undefined
   let pinned = true
@@ -211,6 +214,11 @@ export function Transcript(props: {
             </Show>
             {props.echo}
           </li>
+        </Show>
+        <Show
+          when={props.sessionId && props.worktree?.state === 'preparing' ? props.worktree : null}
+        >
+          {(worktree) => <WorktreeSetupItem sessionId={props.sessionId!} worktree={worktree()} />}
         </Show>
         <ActivityLine phase={props.phase} anchorId={anchorId()} />
         <Show when={props.error}>

@@ -14,7 +14,13 @@ use crate::domain::settings::store::SettingsStore;
 /// The workspace and the session whose path rules a tool call reloads.
 pub struct ToolContext {
     pub session_id: SessionId,
+    /// The session's root: its worktree when it has one, else the workspace root.
+    /// Every tool call resolves relative paths against this.
     pub root: PathBuf,
+    /// The workspace root. It still answers for the files a session shares with
+    /// every other session whatever its worktree: `.robi/plans`, the `[files]`
+    /// table, and the workspace record.
+    pub workspace_root: PathBuf,
     pub sessions: Arc<ChatSessionService>,
     /// Capped shell streams. Absent in tests that do not compress.
     pub originals: Option<Arc<dyn crate::agent::compress::OriginalStore>>,

@@ -61,7 +61,8 @@ pub(crate) async fn harness() -> Harness {
     let canonical = std::fs::canonicalize(&root).unwrap();
     let ctx = Arc::new(ToolContext {
         session_id: chat.id,
-        root: canonical,
+        root: canonical.clone(),
+        workspace_root: canonical,
         sessions,
         originals: None,
         settings: None,

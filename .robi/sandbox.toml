@@ -1,0 +1,105 @@
+# <workspace>/.robi/sandbox.toml
+#
+# Per-repository sandbox settings. Two halves, with different gates:
+#
+#   the top-level keys and [files]   need `sandbox_project_files = on` in the
+#                                    global settings, and the file is otherwise
+#                                    ignored.
+#   [worktrees]                      is read whatever that switch says, because
+#                                    making a worktree widens nothing. Its setup
+#                                    commands need their own approval instead.
+#
+# Every key is optional and a typo is an error, not a silent no-op. Nothing here
+# can choose `sandbox_mechanism`: that stays a machine-wide decision.
+
+# --- Sandbox values -----------------------------------------------------------
+#
+# Narrower than the global defaults, which apply when a key is absent. A value
+# out of range refuses the shell command rather than clamping.
+
+memory_mb = 8192
+pids_limit = 1024
+
+# Container image and runtime. Defaults are `robi/agent:0.1.0` and `runsc`.
+image = "robi/agent:0.1.0"
+runtime = "runsc"
+
+# --- Services ----------------------------------------------------------------
+#
+# A dependency the container reaches by name, on a Docker network. Both keys are
+# needed together: a service that only listens on the host is not reachable from
+# the sandbox.
+#
+# services = ["postgres:5432"]
+# service_network = "robi-dev"
+
+# --- Project environment ------------------------------------------------------
+#
+# Passed to every sandboxed command, after the secret-name filter: a value whose
+# name looks like a credential is dropped, so a key goes here only when it is not
+# one.
+#
+# [env]
+# DATABASE_URL = "postgres://postgres@postgres:5432/app"
+# RUST_BACKTRACE = "1"
+
+# --- Protected files ----------------------------------------------------------
+#
+# `hide` works under every mechanism and needs no approval: it only takes access
+# away. `allow_read` and `allow_write` open a floor file such as `.env.local` and
+# need the user to approve the list on a shell card. Entries are literal paths
+# relative to the workspace root, and an entry whose path does not exist is
+# dropped.
+#
+# [files]
+# allow_read = [".env.local"]
+# hide = ["fixtures/credentials.json"]
+
+# --- Worktrees ----------------------------------------------------------------
+#
+# Present means on: each chat session gets its own git worktree and branch, made
+# before its first turn. Deleting this table returns every session to the
+# workspace root. See docs/src/design/workspace/worktrees.md.
+
+[worktrees]
+# Files copied from the workspace root into each new worktree before any setup
+# runs. Literal relative paths: no patterns, nothing outside the workspace,
+# nothing under `.git`.
+# include = ["config/dev.toml"]
+
+# The ref the branch starts from, resolved in the main checkout.
+base = "HEAD"
+
+# Overrides the `worktree_branch_prefix` setting for this repository.
+branch_prefix = "robi/"
+
+# Variables passed through to both setups. Names only, never values, and only for
+# names the secret filter would otherwise drop.
+# pass_env = ["NPM_TOKEN"]
+
+# On your machine, outside the sandbox, as you. For the steps that need the host:
+# copying a secret, cloning the build cache, starting a compose service. Anything
+# here can read everything you can, and reach the network.
+[worktrees.host]
+# setup = [
+#   "cp \"$ROBI_ROOT_PATH/.env\" .env",
+#   "cp -c -R \"$ROBI_ROOT_PATH/target\" target",
+# ]
+# Environment: ROBI_ROOT_PATH (the main checkout), ROBI_WORKTREE_PATH,
+# ROBI_BRANCH, ROBI_SESSION_ID, and ROBI_SESSION_SHORT, which is what names a
+# per-session compose project or database.
+#
+# Undo what setup made outside the worktree. Anything inside it is deleted with
+# the directory and needs nothing here. Runs before `git worktree remove`, only
+# while this digest is still approved, and never blocks the removal.
+# teardown = ["docker compose -p \"robi-$ROBI_SESSION_SHORT\" down -v"]
+timeout_seconds = 300
+
+# In the session's own sandbox, before the first turn, with network access as
+# `network` says. Put the installs and codegen here: their scripts run confined
+# instead of as you.
+[worktrees.sandbox]
+setup = ["pnpm install --frozen-lockfile", "cargo fetch"]
+# `deny` for a project whose setup downloads nothing.
+network = "unrestricted"
+timeout_seconds = 900

@@ -29,6 +29,7 @@ pub mod status;
 pub mod tool_card;
 pub mod transcript;
 pub mod workspaces;
+pub mod worktree;
 
 /// Which surface owns the keyboard. Exactly one at a time.
 ///

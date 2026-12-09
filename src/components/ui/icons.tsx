@@ -328,3 +328,15 @@ export function BookOpen(props: IconProps) {
     </Svg>
   )
 }
+
+/** A branch: two commits on one line and a third forked off it. */
+export function GitBranch(props: IconProps) {
+  return (
+    <Svg size={props.size} class={props.class} aria-hidden={props['aria-hidden']}>
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="6" cy="19" r="2" />
+      <circle cx="18" cy="7" r="2" />
+      <path stroke-linecap="round" stroke-linejoin="round" d="M6 7v10M18 9c0 5-12 3-12 8" />
+    </Svg>
+  )
+}

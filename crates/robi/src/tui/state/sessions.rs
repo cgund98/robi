@@ -197,6 +197,7 @@ mod tests {
             mode: AgentMode::Agent,
             model_config: ModelConfig::default(),
             turn_display: TurnDisplay::Idle,
+            worktree: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
             last_used_at: Utc::now(),

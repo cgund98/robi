@@ -16,7 +16,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::tui::app::App;
-use crate::tui::state::activity::PROGRESS_CELLS;
+use crate::tui::state::activity::{DOTS_EVERY, PROGRESS_CELLS};
 use crate::tui::theme;
 
 /// The cell the progress widget draws. `▪`, one column wide.
@@ -64,10 +64,16 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
 /// A turn reports no percentage, so the head moves rather than filling: the
 /// widget says "still working" and never claims to know how much is left.
 fn progress_spans(app: &App) -> Vec<Span<'static>> {
-    if !app.is_busy() {
+    let preparing = app.worktree_status().is_some();
+    if !app.is_busy() && !preparing {
         return Vec::new();
     }
-    let head = app.activity().progress().unwrap_or(0);
+    // A worktree setup has no turn behind it, so the head follows the tick.
+    let head = match app.activity().progress() {
+        Some(head) => head,
+        None if preparing => ((app.ticks() / DOTS_EVERY) % PROGRESS_CELLS as u64) as usize,
+        None => 0,
+    };
     (0..PROGRESS_CELLS)
         .map(|cell| {
             let style = if cell == head {
@@ -129,6 +135,19 @@ fn content(app: &App) -> Option<Line<'static>> {
             "sending\u{2026}",
             theme::composer_status(),
         )));
+    }
+    // The worktree is made before any turn, so its line stands in for the
+    // activity line while it runs.
+    if let Some(status) = app.worktree_status() {
+        let dots = format!(
+            "{:<width$}",
+            ".".repeat(((app.ticks() / DOTS_EVERY) % DOTS_WIDTH as u64) as usize + 1),
+            width = DOTS_WIDTH
+        );
+        return Some(Line::from(vec![
+            Span::styled(format!("{status} "), theme::activity()),
+            Span::styled(dots, theme::activity()),
+        ]));
     }
     let summary = app.activity().summary()?;
     // The dots sit in a fixed three-cell field so the text before them never

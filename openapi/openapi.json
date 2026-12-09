@@ -446,6 +446,85 @@
         }
       }
     },
+    "/api/v1/chat_sessions/{id}/worktree": {
+      "get": {
+        "tags": [
+          "chat_session"
+        ],
+        "operationId": "get_worktree",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session's worktree",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorktreeDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The session has no worktree"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "chat_session"
+        ],
+        "operationId": "decide_worktree",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorktreeDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The decision was applied. A setup it started is still running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorktreeDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown action"
+          },
+          "404": {
+            "description": "The session has no worktree"
+          }
+        }
+      }
+    },
     "/api/v1/events/stream": {
       "get": {
         "tags": [
@@ -1100,7 +1179,8 @@
         ],
         "properties": {
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "`accepted` when a turn starts or is queued, `held` when the instruction\nwaits for the session's worktree to be made, approved, or retried."
           }
         }
       },
@@ -1329,6 +1409,17 @@
           },
           "workspace_id": {
             "type": "string"
+          },
+          "worktree": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorktreeBody",
+                "description": "The session's own git worktree, or null when it works in the workspace root."
+              }
+            ]
           }
         }
       },
@@ -2069,6 +2160,202 @@
           },
           "path": {
             "type": "string"
+          }
+        }
+      },
+      "WorktreeBody": {
+        "type": "object",
+        "description": "Where a session's work lives, when its workspace opts into worktrees.",
+        "required": [
+          "path",
+          "branch",
+          "base",
+          "base_ref",
+          "state"
+        ],
+        "properties": {
+          "base": {
+            "type": "string",
+            "description": "The commit the branch started from, as a full SHA."
+          },
+          "base_ref": {
+            "type": "string",
+            "description": "What the table's `base` said, for display: `HEAD`, `origin/main`."
+          },
+          "branch": {
+            "type": "string",
+            "description": "The branch, for example `robi/0193ab12`."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The failure for `setup_failed`, the reason for `root`, or a skipped-step\nnote for `ready`. Null otherwise."
+          },
+          "path": {
+            "type": "string",
+            "description": "Absolute path of the worktree directory."
+          },
+          "phase_started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the current phase began, RFC 3339. Null when no phase is set."
+          },
+          "setup_phase": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`create`, `host`, or `sandbox` while a setup step runs or after it\nfailed. Null otherwise."
+          },
+          "state": {
+            "type": "string",
+            "description": "`preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`, or `root`."
+          }
+        }
+      },
+      "WorktreeDecision": {
+        "type": "object",
+        "description": "One of `approve`, `skip`, `retry`, or `continue_without_setup`.",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          }
+        }
+      },
+      "WorktreeDetail": {
+        "type": "object",
+        "description": "What the worktree card and the window bar show.",
+        "required": [
+          "path",
+          "branch",
+          "base",
+          "base_ref",
+          "state",
+          "include",
+          "pass_env",
+          "host_setup",
+          "sandbox_setup",
+          "host_setup_enabled",
+          "host_commands",
+          "host_teardown",
+          "sandbox_commands",
+          "approved",
+          "uncommitted",
+          "commits"
+        ],
+        "properties": {
+          "approved": {
+            "type": "boolean",
+            "description": "Whether the current setup digest is approved."
+          },
+          "base": {
+            "type": "string"
+          },
+          "base_ref": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "commits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "host_commands": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`[worktrees.host] setup`, one command per entry."
+          },
+          "host_setup": {
+            "type": "boolean"
+          },
+          "host_setup_enabled": {
+            "type": "boolean",
+            "description": "False when `worktree_host_setup` is `off` on this machine."
+          },
+          "host_teardown": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`[worktrees.host] teardown`, one command per entry."
+          },
+          "include": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "log_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The setup log beside the worktree. It may not exist yet."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The failure for `setup_failed`, the reason for `root`, or a skipped-step\nnote for `ready`."
+          },
+          "pass_env": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "path": {
+            "type": "string"
+          },
+          "phase_started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the current phase began, RFC 3339."
+          },
+          "sandbox_commands": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`[worktrees.sandbox] setup`, one command per entry."
+          },
+          "sandbox_network": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`unrestricted` or `deny`, when there is a sandbox section."
+          },
+          "sandbox_setup": {
+            "type": "boolean"
+          },
+          "setup_phase": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`create`, `host`, or `sandbox` while a setup step runs or after it failed."
+          },
+          "state": {
+            "type": "string",
+            "description": "`preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`, or `root`."
+          },
+          "uncommitted": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       }

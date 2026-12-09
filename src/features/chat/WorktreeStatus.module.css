@@ -1,0 +1,126 @@
+.column {
+  width: 100%;
+  max-width: var(--chat-column-width);
+  margin-inline: auto;
+  padding: 0 var(--space-5);
+  box-sizing: border-box;
+  pointer-events: auto;
+}
+
+.column:empty {
+  display: none;
+}
+
+.card {
+  margin-bottom: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  font-size: 13px;
+}
+
+.titleWarn,
+.titleDanger {
+  margin: 0 0 var(--space-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.titleWarn {
+  color: var(--warn);
+}
+
+.titleDanger {
+  color: var(--danger);
+}
+
+.lede,
+.note,
+.field {
+  margin: 0 0 var(--space-2);
+  color: var(--ink-muted);
+}
+
+.field {
+  margin-bottom: var(--space-1);
+  font-size: 12px;
+}
+
+.commands,
+.output {
+  max-height: 14em;
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.primary,
+.secondary,
+.link {
+  border: 0;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.primary {
+  padding: 2px 8px;
+  background: var(--accent);
+  color: var(--bg-canvas);
+}
+
+.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 82%, white);
+}
+
+.secondary {
+  padding: 2px 8px;
+  background: transparent;
+  color: var(--ink-muted);
+}
+
+.secondary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+
+.primary:disabled,
+.secondary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.link {
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.quiet {
+  margin: 0;
+  padding: var(--space-2) 0;
+  color: var(--ink-faint);
+  font-size: 12px;
+}
+
+.error {
+  margin: 0 0 var(--space-2);
+  color: var(--danger);
+  font-size: 12px;
+}

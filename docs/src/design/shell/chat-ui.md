@@ -43,7 +43,7 @@ forward selects whatever session the route names. App load opens the most
 recent session on its own route; the draft route stays the draft. The route is
 restored on reload, so a reload returns to the same chat.
 
-The window bar shows “New chat” on the draft and the session title once a row exists. MCP server marks sit on the right of that line in both cases. To their right, a mark appears when `GET /api/v1/health` fails or does not answer within 3 seconds. Hovering the mark says whether the check timed out, which HTTP status came back, or the error message. The shell checks every 5 seconds and removes the mark after a successful check. The first click on a session that has not been opened in this window shows a spinner and “Loading conversation” until its transcript loads. A later click on the same session does not. Until a prompt is submitted, a greeting
+The window bar shows “New chat” on the draft and the session title once a row exists, at the bar's left. MCP server marks sit on the right of that line in both cases. To their right, a mark appears when `GET /api/v1/health` fails or does not answer within 3 seconds. Hovering the mark says whether the check timed out, which HTTP status came back, or the error message. The shell checks every 5 seconds and removes the mark after a successful check. The first click on a session that has not been opened in this window shows a spinner and “Loading conversation” until its transcript loads. A later click on the same session does not. Until a prompt is submitted, a greeting
 sits in the center — **Good morning**, **Good afternoon**, or **Good evening**,
 from the local hour — with the composer in a card under it. The first echo or
 stored message returns the title, the transcript, and the bottom composer.
@@ -272,6 +272,43 @@ transcript does not draw it as a user bubble; it paints a **Context compacted**
 divider — a hairline rule with the label between it — on that row instead. The
 summary text is not shown. The rows it replaced are gone, so a client that
 receives `robi.agent.v1.transcript_compacted` refetches the message list.
+
+## Worktree status
+
+When the session has a worktree, the window bar shows a branch icon and the
+branch name at its right, left of the overflow. The name is muted while the tree
+is made or waits for approval, `--ink` when it is ready, and `--danger` when its
+setup failed. A session in the workspace root shows nothing there.
+
+The branch, with a chevron after it that turns over while open, is the trigger of the **environment menu**, a Kobalte dropdown. It
+shows the state, then the branch, the path on disk, and the base as
+`<base ref> @ <short sha>`. Opening it reads `GET /chat_sessions/{id}/worktree`
+again, so it also shows how many commits the branch has and how many files are
+uncommitted; the counts change as the agent works, and the setup log path once a
+log exists. A stored message (a failure, or a skipped step) follows in muted
+text. The branch, path, base, and log rows each end in a clipboard button that
+copies the value (the full base SHA for the base) and shows a check for a moment
+without closing the menu. **Open folder** sits below a rule in the desktop app.
+
+Above the composer:
+
+- When setup waits for approval, a card lists the host and sandbox commands and
+  `include`, with **Skip for this session** and **Approve**.
+- When setup failed, a card shows the phase, the stored message in a code block,
+  the log path with **Copy path**, and **Continue without setup** and **Retry**.
+  Continue is left out when the tree was never made.
+- When the session works in the workspace root for a reason, or a ready tree
+  skipped a step, that note in faint text.
+
+While the tree is made, the transcript ends with a setup card after the held
+instruction: a spinner, **Running worktree setup** and the phase, the time in
+that phase at the right, and under it `$ <command>` with `(1/2)` when the phase
+runs more than one. The command comes from the last `robi.session.v1.worktree`
+frame; a frame from an earlier phase is not shown. The card goes when the row
+leaves `preparing`.
+
+A send answered with `held` keeps the echo in the transcript and does not set
+the phase to **Thinking**: no turn runs until the tree is ready.
 
 Unsent text stays with the chat it was typed in. Switching sessions, or moving between the greeting card and the bottom field, restores that chat's draft. A successful send clears it. The new-chat draft is its own slot until the first send creates a row.
 

@@ -189,6 +189,14 @@ pub enum Action {
         /// 1-based line to land on. `/open` has none; a card's path could.
         line: Option<u32>,
     },
+    /// Read what the worktree card shows: the commands an approval would run.
+    LoadWorktree { session: SessionId },
+    /// Apply a decision from the worktree card: `approve`, `skip`, `retry`, or
+    /// `continue_without_setup`. A setup it starts runs in the background.
+    DecideWorktree {
+        session: SessionId,
+        action: &'static str,
+    },
 }
 
 /// What an effect produced.
@@ -377,6 +385,20 @@ pub enum ActionOutcome {
     /// The view state was written.
     Saved,
     /// An effect failed. `generation` is set by the effect that can go stale.
+    /// What the worktree card shows for one session.
+    WorktreeDetail {
+        session: SessionId,
+        detail: Box<crate::agent::worktree::Detail>,
+    },
+    /// The decision was stored. The row's next update says what followed.
+    WorktreeDecided {
+        session: SessionId,
+    },
+    /// The decision was refused, and the card stays as it was.
+    WorktreeFailed {
+        session: SessionId,
+        message: String,
+    },
     Failed {
         generation: Option<u64>,
         message: String,
@@ -419,6 +441,8 @@ impl Action {
             Action::SetMcpProjectTrust { .. } => "mcp trust",
             Action::Attach { .. } => "attach",
             Action::OpenFile { .. } => "open file",
+            Action::LoadWorktree { .. } => "worktree",
+            Action::DecideWorktree { .. } => "worktree decision",
         }
     }
 
@@ -525,6 +549,11 @@ impl ActionOutcome {
             ActionOutcome::Opened { path } => format!("opened {path}"),
             ActionOutcome::OpenFailed { message } => message.clone(),
             ActionOutcome::Saved => "written".to_owned(),
+            ActionOutcome::WorktreeDetail { detail, .. } => {
+                detail.worktree.state.as_str().to_owned()
+            }
+            ActionOutcome::WorktreeDecided { .. } => "decided".to_owned(),
+            ActionOutcome::WorktreeFailed { message, .. } => message.clone(),
             ActionOutcome::Failed { message, .. } => message.clone(),
         }
     }

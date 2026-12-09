@@ -177,6 +177,12 @@ struct ProjectFile {
     #[serde(default)]
     #[allow(dead_code)]
     files: Option<toml::Value>,
+    /// `[worktrees]` belongs to the harness, not to the sandbox mechanism, so
+    /// `agent::worktree::config` reads and checks it. Named here only so
+    /// `deny_unknown_fields` accepts it.
+    #[serde(default)]
+    #[allow(dead_code)]
+    worktrees: Option<toml::Value>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]

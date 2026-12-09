@@ -6,7 +6,8 @@
 //! text, user settings, and instruction files. `compress` shortens tool
 //! output. `web` fetches and searches pages. `skills` and `mcp` load extra
 //! instructions and remote tools. `files` renders a user's attachments for the
-//! provider.
+//! provider. `worktree` reads the `[worktrees]` table and answers which tree a
+//! session works in.
 
 pub mod blocking;
 pub mod compact;
@@ -20,3 +21,4 @@ pub mod skills;
 pub mod tools;
 pub mod web;
 pub mod workspace;
+pub mod worktree;

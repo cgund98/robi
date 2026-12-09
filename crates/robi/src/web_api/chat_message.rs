@@ -120,6 +120,16 @@ pub async fn submit_instruction(
             )
                 .into_response())
         }
+        SubmitOutcome::Held => {
+            tracing::info!(%session, "instruction held for the worktree");
+            Ok((
+                StatusCode::ACCEPTED,
+                Json(AcceptedInstruction {
+                    status: "held".into(),
+                }),
+            )
+                .into_response())
+        }
         SubmitOutcome::AwaitingApproval => Err(ServiceError::Conflict(
             "chat session is awaiting approval".into(),
         )),
@@ -239,7 +249,13 @@ async fn workspace_root(state: &AppState, session: robi_core::ids::SessionId) ->
         .await
         .ok()
         .flatten()?;
-    Some(PathBuf::from(workspace.root))
+    let root = PathBuf::from(&workspace.root);
+    // An attachment names a file the session can see, which is its worktree
+    // when it has one.
+    Some(crate::agent::worktree::session_root(
+        chat.worktree.as_ref(),
+        &root,
+    ))
 }
 
 /// The wire DTO, mapped onto the domain's input shape.
@@ -568,6 +584,8 @@ pub struct DecideToolCall {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AcceptedInstruction {
+    /// `accepted` when a turn starts or is queued, `held` when the instruction
+    /// waits for the session's worktree to be made, approved, or retried.
     pub status: String,
 }
 
@@ -930,6 +948,7 @@ mod tests {
             originals: Arc::new(crate::agent::compress::MemoryOriginals::default()),
             image_source: Arc::new(crate::adapters::chat_image_store::MemoryImageStore::new()),
             locks: Arc::new(crate::domain::chat_session::lease::MemoryLocks::new()),
+            worktrees: None,
         }
     }
 

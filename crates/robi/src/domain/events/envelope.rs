@@ -26,6 +26,8 @@ pub const SESSION_SOURCE: &str = "robi/session";
 pub const SESSION_CREATED: &str = "robi.session.v1.created";
 pub const SESSION_UPDATED: &str = "robi.session.v1.updated";
 pub const SESSION_DELETED: &str = "robi.session.v1.deleted";
+/// A worktree setup step started. Progress only: the row is not written.
+pub const SESSION_WORKTREE: &str = "robi.session.v1.worktree";
 pub const APP_SOURCE: &str = "robi/app";
 pub const APP_SUBJECT: &str = "app";
 pub const APP_ERROR: &str = "robi.app.v1.error";
@@ -62,9 +64,23 @@ pub const AGENT_EVENT_TYPES: &[&str] = &[
     SESSION_CREATED,
     SESSION_UPDATED,
     SESSION_DELETED,
+    SESSION_WORKTREE,
     APP_ERROR,
     MCP_STATUS,
 ];
+
+/// One worktree setup step, as `robi.session.v1.worktree` carries it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeProgress {
+    /// `create`, `host`, or `sandbox`.
+    pub phase: &'static str,
+    /// The command or step as the user wrote it, or a harness step's name.
+    pub command: String,
+    /// One-based position of this step in its phase.
+    pub index: usize,
+    pub total: usize,
+    pub started_at: chrono::DateTime<Utc>,
+}
 
 /// One event on the wire.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -165,6 +181,26 @@ impl EventEnvelope {
     /// A stored field on a chat session changed, including a generated title.
     pub fn session_updated(session: SessionId) -> Self {
         session_ref(SESSION_UPDATED, session)
+    }
+
+    /// A worktree setup step started: which phase, which command, and where it
+    /// sits in the list. The front ends hold it in memory; the row keeps only
+    /// the state and the phase.
+    pub fn session_worktree(session: SessionId, progress: &WorktreeProgress) -> Self {
+        EventEnvelope::from_payload(
+            SESSION_SOURCE,
+            SESSION_WORKTREE,
+            session.to_string(),
+            json!({
+                "session_id": session.to_string(),
+                "phase": progress.phase,
+                "command": progress.command,
+                "index": progress.index,
+                "total": progress.total,
+                "started_at": progress.started_at.to_rfc3339_opts(SecondsFormat::Millis, true),
+            }),
+        )
+        .expect("worktree progress payload")
     }
 
     /// A chat session was titled or renamed. `title` is the new value, so the

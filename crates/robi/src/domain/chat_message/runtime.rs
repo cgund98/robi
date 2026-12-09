@@ -12,6 +12,10 @@ use crate::domain::error::ServiceError;
 pub enum SubmitOutcome {
     Accepted,
     AwaitingApproval,
+    /// The instruction waits for the session's worktree: being made, waiting
+    /// for approval, or failed. No turn has started; the row's worktree state
+    /// says what the session waits for.
+    Held,
 }
 
 /// The port that serializes instructions for one chat session.
@@ -52,4 +56,23 @@ pub trait ChatRuntime: Send + Sync {
     /// `transcript_compacted` event. `Err(Conflict)` when the actor is running,
     /// the transcript is awaiting approval, or there is nothing to compact.
     async fn compact(&self, session: SessionId) -> Result<(), ServiceError>;
+
+    /// Start the instruction a worktree setup gate is holding.
+    ///
+    /// A runtime that never holds an instruction has nothing to resume, so the
+    /// default does nothing. The front end calls this after the user approves,
+    /// skips, retries, or continues without a setup.
+    async fn resume_pending(&self, _session: SessionId) -> Result<(), ServiceError> {
+        Ok(())
+    }
+
+    /// Apply a decision from the worktree card: `approve`, `skip`, `retry`, or
+    /// `continue_without_setup`.
+    ///
+    /// Returns once the decision is stored. A setup it starts runs in the
+    /// background, and the held instruction starts when the tree is ready.
+    async fn decide_worktree(&self, session: SessionId, action: &str) -> Result<(), ServiceError> {
+        let _ = action;
+        Err(ServiceError::NotFound(format!("{session} has no worktree")))
+    }
 }

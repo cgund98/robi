@@ -319,6 +319,133 @@ pub struct McpAllow {
 ///
 /// `title` stays unset until something writes one. The model does that after
 /// the first turn, unless create or a rename already supplied one.
+/// Where a session's work lives when the workspace opts into worktrees.
+///
+/// `None` on [`ChatSession`] means the session works in the workspace root. The
+/// four text fields are what the front ends show and what the harness passes to
+/// `git`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Worktree {
+    /// Absolute path of the worktree. Not the workspace root.
+    pub path: String,
+    /// The branch the worktree is on, for example `robi/0193ab12`.
+    pub branch: String,
+    /// The commit the branch started from, as a full SHA.
+    pub base: String,
+    /// What the table's `base` said, for display: `HEAD`, `origin/main`.
+    pub base_ref: String,
+    pub state: WorktreeState,
+    /// Which setup step is running or failed. `None` otherwise.
+    pub setup_phase: Option<SetupPhase>,
+    /// What the user needs to read, by state: the failure for `setup_failed`,
+    /// the reason for `root`, a skipped-step note for `ready`. `None` otherwise.
+    pub message: Option<String>,
+    /// When the current phase began. `None` when no phase is set.
+    pub phase_started_at: Option<DateTime<Utc>>,
+}
+
+impl Worktree {
+    /// A session that will never have a worktree, and the reason why.
+    pub fn root(reason: impl Into<String>) -> Self {
+        Self {
+            path: String::new(),
+            branch: String::new(),
+            base: String::new(),
+            base_ref: String::new(),
+            state: WorktreeState::Root,
+            setup_phase: None,
+            message: Some(reason.into()),
+            phase_started_at: None,
+        }
+    }
+}
+
+/// Lifecycle of one session's worktree, as stored in `worktree_state`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WorktreeState {
+    /// Made, or being made. Setup has not been approved yet or is running.
+    Preparing,
+    /// The setup digest is not approved. The turn waits for the user.
+    AwaitingSetup,
+    /// Setup finished, or there was none. The turn may run.
+    Ready,
+    /// A setup command failed. The turn waits for retry or a decision.
+    SetupFailed,
+    /// The worktree was removed. The row is read only for its history.
+    Removed,
+    /// The session will never have one: not a git repository, a subdirectory of
+    /// one, or submodules. The session works in the workspace root, as before.
+    #[default]
+    Root,
+}
+
+impl WorktreeState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Preparing => "preparing",
+            Self::AwaitingSetup => "awaiting_setup",
+            Self::Ready => "ready",
+            Self::SetupFailed => "setup_failed",
+            Self::Removed => "removed",
+            Self::Root => "root",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "preparing" => Ok(Self::Preparing),
+            "awaiting_setup" => Ok(Self::AwaitingSetup),
+            "ready" => Ok(Self::Ready),
+            "setup_failed" => Ok(Self::SetupFailed),
+            "removed" => Ok(Self::Removed),
+            "root" => Ok(Self::Root),
+            _ => Err(format!("unknown worktree state: {value}")),
+        }
+    }
+
+    /// Whether the session's turn may run in the worktree.
+    pub fn is_ready(self) -> bool {
+        matches!(self, Self::Ready)
+    }
+
+    /// Whether this state counts against `worktree_max_per_workspace`.
+    ///
+    /// A removed worktree holds no disk, and a `root` session never had one.
+    pub fn holds_a_worktree(self) -> bool {
+        !matches!(self, Self::Removed | Self::Root)
+    }
+}
+
+/// Which step of the setup is running, or failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupPhase {
+    /// `git worktree add` and the `include` copy.
+    Create,
+    /// `[worktrees.host] setup`, on the host.
+    Host,
+    /// `[worktrees.sandbox] setup`, in the session's sandbox.
+    Sandbox,
+}
+
+impl SetupPhase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Create => "create",
+            Self::Host => "host",
+            Self::Sandbox => "sandbox",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "create" => Ok(Self::Create),
+            "host" => Ok(Self::Host),
+            "sandbox" => Ok(Self::Sandbox),
+            _ => Err(format!("unknown setup phase: {value}")),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatSession {
     pub id: SessionId,
@@ -337,6 +464,8 @@ pub struct ChatSession {
     pub model_config: ModelConfig,
     /// Sidebar summary of the latest turn. Not read by the loop.
     pub turn_display: TurnDisplay,
+    /// The session's worktree, or `None` when it works in the workspace root.
+    pub worktree: Option<Worktree>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub last_used_at: DateTime<Utc>,

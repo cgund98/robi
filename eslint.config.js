@@ -11,6 +11,8 @@ export default tseslint.config(
       'node_modules/**',
       '.pnpm-store/**',
       'target/**',
+      // Session worktrees: each is a full checkout with its own copy of src/.
+      '.robi/worktrees/**',
       'crates/**',
       'docs/book/**'
     ]

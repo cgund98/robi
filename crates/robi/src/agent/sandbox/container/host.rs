@@ -154,6 +154,23 @@ pub fn mounts(profile: &Profile, masks: &[PathBuf]) -> Vec<Mount> {
         mounts.push(bind(&path.path, &target.to_string_lossy(), path.writable));
     }
 
+    // Other sessions' worktrees, behind an empty tmpfs. Only when the directory
+    // exists: a tmpfs target that is missing would make Docker create it in the
+    // user's workspace. A root session's container made before the first
+    // worktree therefore still sees trees made later, until it is recreated.
+    let worktrees = crate::agent::worktree::paths::workspace_dir(workspace);
+    if worktrees.is_dir() && profile.deny_reads.iter().any(|path| path == &worktrees) {
+        mounts.push(Mount {
+            typ: Some(MountType::TMPFS),
+            target: Some(
+                target_for(workspace, &worktrees)
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            ..Default::default()
+        });
+    }
+
     // The floor. One read-only `/dev/null` per protected file.
     for path in masks {
         mounts.push(mask(workspace, path));
@@ -337,6 +354,25 @@ mod tests {
             .expect("workspace mount");
         assert_eq!(workspace.source.as_deref(), Some("/work/app"));
         assert_eq!(workspace.read_only, Some(false));
+    }
+
+    #[test]
+    fn a_root_session_sees_an_empty_worktree_directory() {
+        let root = scratch_dir("host-worktrees-");
+        let worktrees = root.join(".robi/worktrees");
+        std::fs::create_dir_all(worktrees.join("0193ab12")).unwrap();
+        let mut profile = profile(&root);
+        profile.deny_reads = vec![worktrees.clone()];
+        let mounts = mounts(&profile, &[]);
+        let hidden = mounts
+            .iter()
+            .find(|mount| mount.target.as_deref() == Some("/workspace/.robi/worktrees"))
+            .expect("a tmpfs over the worktrees");
+        assert_eq!(hidden.typ, Some(MountType::TMPFS));
+
+        // Not denied (a worktree session's own profile): nothing is hidden.
+        let open = super::mounts(&self::profile(&root), &[]);
+        assert!(!targets(&open).contains(&"/workspace/.robi/worktrees".to_owned()));
     }
 
     #[test]

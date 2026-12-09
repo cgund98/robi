@@ -21,6 +21,7 @@ pub async fn title_completed_turn(
     model: Arc<dyn Model>,
     store: Arc<dyn MessageStore>,
     sessions: Arc<ChatSessionService>,
+    worktrees: Option<Arc<crate::agent::worktree::Worktrees>>,
 ) {
     let current = match sessions.get_chat_session(session).await {
         Ok(session) => session,
@@ -48,6 +49,11 @@ pub async fn title_completed_turn(
     match sessions.set_title_if_unset(session, title.clone()).await {
         Ok(Some(_)) => {
             tracing::info!(%session, %title, "session title stored");
+            // The branch carries the ticket name from now on. Once only: a later
+            // rename of the title does not rename the branch again.
+            if let Some(worktrees) = worktrees {
+                worktrees.rename_branch(session, &title).await;
+            }
         }
         Ok(None) => {}
         Err(error) => {

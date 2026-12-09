@@ -205,6 +205,7 @@ mod tests {
                     mode: AgentMode::Agent,
                     model_config: crate::domain::chat_session::model::ModelConfig::default(),
                     turn_display: crate::domain::chat_session::model::TurnDisplay::Idle,
+                    worktree: None,
                     created_at: now,
                     updated_at: now,
                     last_used_at: now,

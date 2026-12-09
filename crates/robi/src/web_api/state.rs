@@ -29,4 +29,6 @@ pub struct AppState {
     /// session it displays, which is what decides whether its blob file may be
     /// opened here at all.
     pub locks: Arc<dyn Locks>,
+    /// The `[worktrees]` harness. Absent in tests that never open a table.
+    pub worktrees: Option<Arc<crate::agent::worktree::Worktrees>>,
 }

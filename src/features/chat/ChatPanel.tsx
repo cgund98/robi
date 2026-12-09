@@ -1,13 +1,14 @@
-import { createEffect, onCleanup } from 'solid-js'
+import { createEffect, onCleanup, Show } from 'solid-js'
 
 import type { ChatMessage } from '../../api/messages'
 import type { CatalogModel } from '../../api/models'
-import type { AgentMode } from '../../api/sessions'
+import type { AgentMode, Worktree } from '../../api/sessions'
 import type { AgentPhase } from '../../state/chatStore'
 import type { AttachmentMeta, FileAttachment } from './textAttachments'
 import styles from './ChatPanel.module.css'
 import { Composer } from './Composer'
 import { Transcript } from './Transcript'
+import { WorktreeStatus } from './WorktreeStatus'
 
 export type ChatPanelProps = {
   messages: ChatMessage[]
@@ -39,6 +40,9 @@ export type ChatPanelProps = {
   workspaceId?: string | null
   onCompact?: () => void
   compacting?: boolean
+  /** The open session's worktree, for the setup line or card above the composer. */
+  worktree?: Worktree | null
+  onWorktreeDecided?: (sessionId: string) => void
 }
 
 export function ChatPanel(props: ChatPanelProps) {
@@ -79,8 +83,16 @@ export function ChatPanel(props: ChatPanelProps) {
           deciding={props.deciding}
           onDecide={props.onDecide}
           error={props.error}
+          worktree={props.worktree}
         />
         <div class={styles.dock} ref={dock}>
+          <Show when={props.sessionId && props.worktree}>
+            <WorktreeStatus
+              sessionId={props.sessionId!}
+              worktree={props.worktree}
+              onDecided={(id) => props.onWorktreeDecided?.(id)}
+            />
+          </Show>
           <Composer
             disabled={props.disabled}
             pending={props.pending}

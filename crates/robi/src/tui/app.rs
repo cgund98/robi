@@ -19,7 +19,7 @@
 //! subscriber falls behind (`make_room` in `domain/events`), so a transcript
 //! rendered from deltas would silently lose tokens.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -41,8 +41,8 @@ use crate::domain::chat_session::model::{
 };
 use crate::domain::events::{
     EventEnvelope, APP_ERROR, AWAITING_APPROVAL, MCP_STATUS, MESSAGE_ADDED, MESSAGE_DELTA,
-    MESSAGE_UPDATED, SESSION_CREATED, SESSION_DELETED, SESSION_UPDATED, TOOL_CALL_UPDATED,
-    TRANSCRIPT_COMPACTED, TURN_FINISHED, TURN_STARTED,
+    MESSAGE_UPDATED, SESSION_CREATED, SESSION_DELETED, SESSION_UPDATED, SESSION_WORKTREE,
+    TOOL_CALL_UPDATED, TRANSCRIPT_COMPACTED, TURN_FINISHED, TURN_STARTED,
 };
 use crate::domain::workspace::model::Workspace;
 use crate::tui::action::{Action, ActionOutcome};
@@ -71,6 +71,7 @@ use crate::tui::state::settings::{
 use crate::tui::state::status::Status;
 use crate::tui::state::transcript::{pending_calls, Transcript};
 use crate::tui::state::workspaces::{self, Screen, WorkspacesView, RECENT_LIMIT};
+use crate::tui::state::worktree::{self as worktree_view, Card, WorktreeView};
 use crate::tui::state::{Focus, Mode, Notice, Phase};
 use crate::tui::view;
 
@@ -212,6 +213,14 @@ pub struct App {
     status: Status,
     /// Sessions with a live actor, as the last list read reported them.
     running: BTreeSet<SessionId>,
+    /// Worktree setup steps in flight and the cards' details, per session.
+    worktree: WorktreeView,
+    /// Sessions whose "no worktree" reason was already shown once.
+    root_noted: BTreeSet<SessionId>,
+    /// Instructions the runtime holds until the session's worktree is ready,
+    /// with the user-message count at the time. Dropped when that session's
+    /// turn starts; the transcript keeps drawing it until the message is stored.
+    held: HashMap<SessionId, (String, usize)>,
     /// A rename the service has not answered yet, so a refusal can reopen the
     /// field with the title that was typed.
     pending_rename: Option<(SessionId, String)>,
@@ -312,6 +321,9 @@ impl App {
             confirm: None,
             status: Status::new(),
             running: BTreeSet::new(),
+            worktree: WorktreeView::default(),
+            root_noted: BTreeSet::new(),
+            held: HashMap::new(),
             pending_rename: None,
             workspaces_generation: 0,
             sessions_generation: 0,
@@ -608,6 +620,56 @@ impl App {
         self.activity.is_busy() || self.composer.sending()
     }
 
+    /// The open session's worktree, while it has one worth showing.
+    pub fn open_worktree(&self) -> Option<&crate::domain::chat_session::model::Worktree> {
+        self.open_session()?.worktree.as_ref()
+    }
+
+    /// The status strip's worktree line, while the open session's tree is
+    /// being made.
+    pub fn worktree_status(&self) -> Option<String> {
+        let session = self.open_session()?;
+        let worktree = session.worktree.as_ref()?;
+        if worktree.state != crate::domain::chat_session::model::WorktreeState::Preparing {
+            return None;
+        }
+        Some(worktree_view::status_line(
+            worktree,
+            self.worktree.step(session.id),
+            self.worktree.now(),
+        ))
+    }
+
+    /// The card that replaces the composer, and its lines, when the open
+    /// session's worktree waits on the reader.
+    pub fn worktree_card(&self) -> Option<(Card, Vec<worktree_view::CardLine>)> {
+        if self.landing() {
+            return None;
+        }
+        let session = self.open_session()?;
+        let worktree = session.worktree.as_ref()?;
+        let detail = self.worktree.detail(session.id);
+        match worktree_view::card(Some(worktree))? {
+            Card::Approval => Some((Card::Approval, worktree_view::approval_lines(detail))),
+            Card::Failed => Some((
+                Card::Failed,
+                worktree_view::failure_lines(
+                    worktree,
+                    detail.and_then(|detail| detail.log_path.as_deref()),
+                ),
+            )),
+        }
+    }
+
+    /// Rows the composer band takes: the field, or the worktree card in its place.
+    pub fn band_rows(&self) -> u16 {
+        match self.worktree_card() {
+            // One row of padding above and below the card's lines.
+            Some((_, lines)) => u16::try_from(lines.len() + 2).unwrap_or(u16::MAX),
+            None => self.composer.height(),
+        }
+    }
+
     /// Whether a stop is in flight.
     pub fn is_stopping(&self) -> bool {
         self.stopping
@@ -700,7 +762,7 @@ impl App {
             .saturating_add(view::COMPOSER_GAP)
             .saturating_add(self.status_rows())
             .saturating_add(self.strip_gap())
-            .saturating_add(self.composer.height())
+            .saturating_add(self.band_rows())
             .saturating_add(self.prompt_rows());
         usize::from(self.height.saturating_sub(used)).max(1)
     }
@@ -715,7 +777,8 @@ impl App {
             || self.status.health().is_some()
             || self.is_stopping()
             || self.composer.sending()
-            || self.activity.label().is_some();
+            || self.activity.label().is_some()
+            || self.worktree_status().is_some();
         u16::from(anything)
     }
 
@@ -1055,6 +1118,7 @@ impl App {
                 self.reconcile_manage();
             }
             Mode::Settings => self.settings_input(&key),
+            Mode::Chat if self.focus.is_composer() && self.worktree_key(&key) => {}
             Mode::Chat if self.focus.is_composer() && !self.composer.sending() => {
                 self.composer.input(&key);
                 // Every character that reaches the field can open, narrow, or
@@ -1085,6 +1149,12 @@ impl App {
     /// `Esc` (or `Ctrl-C`) is the documented interrupt. So this refuses and
     /// says so.
     fn submit(&mut self) {
+        if self.worktree_card().is_some() {
+            // The field is behind the card; a send now would only replace the
+            // held message without the reader seeing what they sent.
+            self.notice = Some(Notice::info("decide the worktree setup first"));
+            return;
+        }
         if self.composer.is_blank() {
             self.notice = Some(Notice::info("nothing to send"));
             return;
@@ -2764,6 +2834,7 @@ impl App {
         // The view's only clock. Counted before anything can return early, so the
         // dots advance whether or not a turn is running.
         self.ticks = self.ticks.wrapping_add(1);
+        self.worktree.tick(chrono::Utc::now());
         if self.status.due() {
             self.actions.push(Action::Probe);
         }
@@ -2786,6 +2857,11 @@ impl App {
         match envelope.event_type.as_str() {
             SESSION_CREATED | SESSION_UPDATED | SESSION_DELETED => {
                 self.load_sessions();
+                return;
+            }
+            SESSION_WORKTREE => {
+                self.worktree.record(&envelope.data);
+                self.sync_worktree_setup();
                 return;
             }
             MCP_STATUS => {
@@ -2838,6 +2914,7 @@ impl App {
                 match envelope.event_type.as_str() {
                     TURN_STARTED => {
                         self.running.insert(other);
+                        self.held.remove(&other);
                     }
                     TURN_FINISHED => {
                         self.running.remove(&other);
@@ -2850,6 +2927,9 @@ impl App {
 
         match envelope.event_type.as_str() {
             TURN_STARTED => {
+                // The held text is running now. The transcript keeps its copy
+                // until the stored message replaces it, so nothing flickers.
+                self.held.remove(&open);
                 self.activity.start(Phase::Thinking);
                 // The overlay's mark must not wait for a list read.
                 self.running.insert(open);
@@ -2957,6 +3037,7 @@ impl App {
                 if let Some(slot) = self.sessions.iter_mut().find(|held| held.id == session.id) {
                     *slot = session.clone();
                 }
+                self.reconcile_worktree();
                 // Nothing to rebuild: the rail's fallback is read from the session
                 // at draw time, so an unstamped row follows the write on the next
                 // frame without the transcript knowing a mode exists.
@@ -3054,6 +3135,19 @@ impl App {
                 }
                 let rows = self.session_ids();
                 self.sessions_view.reconcile(&rows);
+                self.reconcile_worktree();
+            }
+            ActionOutcome::WorktreeDetail { session, detail } => {
+                self.worktree.set_detail(session, *detail);
+            }
+            ActionOutcome::WorktreeDecided { .. } => {
+                // The row's next update moves the card or the strip on.
+            }
+            ActionOutcome::WorktreeFailed { session, message } => {
+                if Some(session) == self.view.open_session_id {
+                    self.notice = Some(Notice::error(message.clone()));
+                }
+                self.status.set_error(message);
             }
             ActionOutcome::Transcript {
                 session,
@@ -3106,6 +3200,16 @@ impl App {
                         self.notice = Some(Notice::info(
                             "nothing was sent \u{2014} the turn is waiting for approval",
                         ));
+                    }
+                    SubmitOutcome::Held => {
+                        // Taken, but no turn starts until the worktree is ready:
+                        // the transcript shows the text and the setup, or the
+                        // card replaces the field, and the text starts after.
+                        let text = self.composer.take_sent(Some(session));
+                        self.hold(session, text);
+                        self.activity.idle();
+                        self.notice =
+                            Some(Notice::info("message held until the worktree is ready"));
                     }
                 }
             }
@@ -3273,6 +3377,13 @@ impl App {
                         self.notice = Some(Notice::info(
                             "nothing was sent \u{2014} the turn is waiting for approval",
                         ));
+                    }
+                    Some(SubmitOutcome::Held) => {
+                        let text = self.composer.take_sent(None);
+                        self.hold(id, text);
+                        self.activity.idle();
+                        self.notice =
+                            Some(Notice::info("message held until the worktree is ready"));
                     }
                     None => {
                         self.activity.idle();
@@ -3633,12 +3744,107 @@ impl App {
         }
     }
 
+    /// Follow the rows' worktree states: drop stale steps and details, fetch the
+    /// approval card's detail, and say once why a session has no worktree.
+    /// Put the open session's setup card at the end of the transcript, or take
+    /// it away once the tree is no longer being made.
+    fn sync_worktree_setup(&mut self) {
+        let item = self.open_session().and_then(|session| {
+            worktree_view::setup_item(session.worktree.as_ref()?, self.worktree.step(session.id))
+        });
+        self.transcript.set_worktree_setup(item);
+        if let Some(held) = self
+            .view
+            .open_session_id
+            .and_then(|id| self.held.get(&id).cloned())
+        {
+            self.transcript.set_held(Some(held));
+        }
+    }
+
+    /// Keep a held instruction for `session` and draw it while it is open. A
+    /// second send while it waits replaces it, as the runtime does.
+    fn hold(&mut self, session: SessionId, text: String) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let users = if self.view.open_session_id == Some(session) {
+            self.transcript.user_count()
+        } else {
+            0
+        };
+        self.held.insert(session, (text, users));
+        self.sync_worktree_setup();
+    }
+
+    fn reconcile_worktree(&mut self) {
+        use crate::domain::chat_session::model::WorktreeState;
+        self.worktree.reconcile(
+            self.sessions
+                .iter()
+                .map(|session| (session.id, session.worktree.as_ref())),
+        );
+        self.sync_worktree_setup();
+        let Some(session) = self.open_session() else {
+            return;
+        };
+        let id = session.id;
+        let Some(worktree) = session.worktree.clone() else {
+            return;
+        };
+        match worktree.state {
+            WorktreeState::AwaitingSetup | WorktreeState::SetupFailed => {
+                if !self.worktree.has_detail_for(id, worktree.state) {
+                    self.actions.push(Action::LoadWorktree { session: id });
+                }
+            }
+            WorktreeState::Root => {
+                if let Some(message) = worktree.message {
+                    if self.root_noted.insert(id) {
+                        self.notice = Some(Notice::info(message));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A key on the worktree card. Returns whether the card took it.
+    fn worktree_key(&mut self, key: &KeyEvent) -> bool {
+        let Some((card, _)) = self.worktree_card() else {
+            return false;
+        };
+        let Some(session) = self.view.open_session_id else {
+            return false;
+        };
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return false;
+        }
+        let action = match (card, key.code) {
+            (Card::Approval, KeyCode::Char('a')) => "approve",
+            (Card::Approval, KeyCode::Char('s')) => "skip",
+            (Card::Failed, KeyCode::Char('r')) => "retry",
+            (Card::Failed, KeyCode::Char('c')) => "continue_without_setup",
+            // Every other key is swallowed: the field is not on screen, so a
+            // letter typed here must not land in a hidden draft.
+            _ => return true,
+        };
+        self.notice = None;
+        self.actions
+            .push(Action::DecideWorktree { session, action });
+        true
+    }
+
     fn select_session(&mut self, id: Option<SessionId>) {
         let previous = self.view.open_session_id;
         if previous != id {
             self.view.open_session_id = id;
             // The rows belonged to the previous session.
             self.transcript.clear();
+            self.sync_worktree_setup();
             self.actions.push(Action::SaveView {
                 view: self.snapshot(),
             });

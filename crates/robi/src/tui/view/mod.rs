@@ -23,6 +23,7 @@ pub mod settings;
 pub mod strip;
 pub mod transcript;
 pub mod workspaces;
+pub mod worktree;
 
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Stylize;
@@ -189,7 +190,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
     // layout agree by construction. Nothing status-like is drawn below the
     // composer: the strip is where a reader looks, and the footer under the band
     // is only the hint.
-    let band = app.composer().height();
+    // The worktree card takes the band's place while the open session's tree
+    // waits on the reader; `App::band_rows` and this layout ask the same thing.
+    let band = app.band_rows();
     let [top, rule, body, _, strip, _, composer, prompt_row, _, bottom] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -213,7 +216,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if app.status_rows() > 0 {
         strip::draw(frame, inset(strip), app);
     }
-    composer::draw(frame, composer, app);
+    match app.worktree_card() {
+        Some((card, lines)) => worktree::draw(frame, composer, card, &lines),
+        None => composer::draw(frame, composer, app),
+    }
     if app.prompt_rows() > 0 {
         prompt::draw(frame, inset(prompt_row), app);
     }

@@ -54,14 +54,16 @@ handler that takes 2 seconds or longer is logged at warning with its duration.
 | `GET` | `/api/v1/chat_sessions` | Sessions, optionally filtered by `workspace_id`. |
 | `GET` | `/api/v1/chat_sessions/{id}` | One session. Includes `has_pending_agent` and `turn_display`. |
 | `PATCH` | `/api/v1/chat_sessions/{id}` | Update title, mode, model config, or grants. |
-| `DELETE` | `/api/v1/chat_sessions/{id}` | `204`. Cascades to the session's messages. |
+| `DELETE` | `/api/v1/chat_sessions/{id}` | `204`. Cascades to the session's messages, and removes the session's worktree. |
+| `GET` | `/api/v1/chat_sessions/{id}/worktree` | The worktree record, whether its setup is approved, its change counts, the setup commands, the stored `message`, and `log_path`. `404` when the session has none. |
+| `POST` | `/api/v1/chat_sessions/{id}/worktree` | `{"action": "approve" \| "skip" \| "retry" \| "continue_without_setup"}`. Returns once the decision is stored; setup it starts runs in the background, and the held instruction runs when the tree is ready. |
 
 ## Messages and turns
 
 | Method | Path | Returns |
 |---|---|---|
 | `GET` | `/api/v1/chat_sessions/{id}/messages` | The transcript, in order. |
-| `POST` | `/api/v1/chat_sessions/{id}/messages` | `202` `{"status":"accepted"}`. A paused turn rejects the pending calls, then runs this instruction. |
+| `POST` | `/api/v1/chat_sessions/{id}/messages` | `202` `{"status":"accepted"}`. A paused turn rejects the pending calls, then runs this instruction. `202` `{"status":"held"}` when the session's worktree is not ready: the instruction waits, a later send replaces it, and it runs once the tree is made. |
 | `GET` | `/api/v1/chat_sessions/{id}/messages/{message_id}` | One message. |
 | `POST` | `/api/v1/chat_sessions/{id}/tool_calls/{call_id}` | `202`; settle one paused call. `409` when the actor is running. |
 | `POST` | `/api/v1/chat_sessions/{id}/stop` | `202` `{"status":"stopped"}`; cancel the running turn. |

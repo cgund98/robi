@@ -9,6 +9,7 @@
 - [Using an editor](guides/editor.md)
 - [Reviewing changes with git](guides/code-review.md)
 - [MCP servers](guides/mcp-servers.md)
+- [Session worktrees](guides/worktrees.md)
 - [Releases](guides/releases.md)
 
 # Concepts
@@ -57,6 +58,7 @@
         - [Web tools](design/tools/web-tools.md)
     - [Workspace]()
         - [Context and compaction](design/workspace/context-management.md)
+        - [Worktrees](design/workspace/worktrees.md)
     - [Reach]()
         - [MCP](design/reach/mcp.md)
         - [Skills](design/reach/skills.md)

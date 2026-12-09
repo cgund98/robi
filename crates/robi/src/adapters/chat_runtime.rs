@@ -61,6 +61,9 @@ pub struct AgentFactory {
     pub mcp: Option<Arc<crate::agent::mcp::McpHub>>,
     /// Capped shell streams. Absent in tests that do not compress.
     pub originals: Option<Arc<dyn crate::agent::compress::OriginalStore>>,
+    /// The `[worktrees]` harness. Absent in tests, and in a process that never
+    /// reads a workspace table.
+    pub worktrees: Option<Arc<crate::agent::worktree::Worktrees>>,
 }
 
 /// What one session actor is built from: the model and registry it drives, and the
@@ -160,12 +163,17 @@ impl AgentFactory {
             .get_workspace(chat.workspace_id)
             .await?
             .ok_or_else(|| ServiceError::NotFound(chat.workspace_id.to_string()))?;
-        let root = std::path::PathBuf::from(&workspace.root);
-        let root = root.canonicalize().unwrap_or(root);
+        let workspace_root = std::path::PathBuf::from(&workspace.root);
+        let workspace_root = workspace_root.canonicalize().unwrap_or(workspace_root);
+        // The session's own tree. A worktree is outside the workspace root, so
+        // the two are not interchangeable and every per-session reader wants
+        // this one.
+        let root = crate::agent::worktree::session_root(chat.worktree.as_ref(), &workspace_root);
         let registry = ToolRegistry::new();
         let ctx = Arc::new(crate::agent::tools::ToolContext {
             session_id: session,
             root: root.clone(),
+            workspace_root: workspace_root.clone(),
             sessions: Arc::clone(sessions),
             originals: self.originals.clone(),
             settings: self.settings.clone(),
@@ -204,7 +212,7 @@ impl AgentFactory {
                 let opener = mcp.opener();
                 mcp.attach(
                     workspace.id,
-                    &root,
+                    &workspace_root,
                     workspace.mcp_project_sha256.as_deref(),
                     &registry,
                     allows,
@@ -280,6 +288,9 @@ struct Slot {
     /// `idle` over an awaiting call or a failure. `None` until an actor of this
     /// process has gone idle; the row is read instead.
     last_display: Option<TurnDisplay>,
+    /// A worktree build for this session is running in the background. A
+    /// second send replaces the held instruction and starts no second build.
+    preparing: bool,
 }
 
 /// Orders one session's `turn_display` writes.
@@ -341,15 +352,19 @@ struct Slots {
 }
 
 /// Serializes `user_input` for each chat session.
+///
+/// Cheap to clone: a worktree build runs in a task that owns a clone, so it can
+/// start the held instruction when the tree is ready.
+#[derive(Clone)]
 pub struct SerializedChatRuntime {
-    factory: AgentFactory,
+    factory: Arc<AgentFactory>,
     slots: Arc<Slots>,
 }
 
 impl SerializedChatRuntime {
     pub fn new(factory: AgentFactory) -> Self {
         Self {
-            factory,
+            factory: Arc::new(factory),
             slots: Arc::new(Slots {
                 map: Mutex::new(HashMap::new()),
                 idle: Notify::new(),
@@ -416,6 +431,7 @@ impl SerializedChatRuntime {
         let slots = Arc::clone(&self.slots);
         let store = Arc::clone(&self.factory.store);
         let sessions = self.factory.sessions.clone();
+        let worktrees = self.factory.worktrees.clone();
         tracing::info!(%session, "session actor started");
         tokio::spawn(async move {
             run_actor(
@@ -423,6 +439,7 @@ impl SerializedChatRuntime {
                 model,
                 store,
                 sessions,
+                worktrees,
                 slots,
                 session,
                 initial_display,
@@ -509,6 +526,92 @@ impl SerializedChatRuntime {
         Ok(())
     }
 
+    /// Keep an instruction in the slot without starting an actor.
+    ///
+    /// Used when the worktree is waiting on its setup: the text is not lost, the
+    /// draft in the composer is not reopened, and the row's state says what the
+    /// session is waiting for.
+    async fn hold_instruction(
+        &self,
+        session: SessionId,
+        instruction: String,
+        images: Vec<robi_core::message::ImageAttachment>,
+        files: Vec<robi_core::message::FileAttachment>,
+    ) {
+        let mut slots = self.slots.map.lock().await;
+        let slot = slots.entry(session).or_default();
+        if slot.running {
+            replace_pending(slot, session, instruction, images, files);
+            return;
+        }
+        tracing::info!(%session, "instruction held until the worktree setup is decided");
+        slot.pending = Some(Work::Instruction {
+            instruction,
+            images,
+            files,
+        });
+    }
+
+    /// Run the session's worktree build in the background, once.
+    ///
+    /// A build already running for the session is left alone: the instruction a
+    /// second send held replaced the first, and the running build starts it.
+    ///
+    /// The build holds the session's `Turn` lease for its whole run, so another
+    /// process neither starts a second build nor, at its startup, mistakes this
+    /// one for a build that was interrupted.
+    async fn spawn_build(&self, session: SessionId) -> Result<(), ServiceError> {
+        let Some(worktrees) = self.factory.worktrees.clone() else {
+            return Ok(());
+        };
+        let lease = {
+            let mut slots = self.slots.map.lock().await;
+            let slot = slots.entry(session).or_default();
+            if slot.preparing {
+                return Ok(());
+            }
+            let lease = self
+                .factory
+                .locks
+                .try_acquire(&Resource::Session(session), Scope::Turn)
+                .map_err(|error| {
+                    tracing::info!(%session, refusal = %error, "worktree build refused: another process owns the chat");
+                    error.conflict()
+                })?;
+            slot.preparing = true;
+            lease
+        };
+        let runtime = self.clone();
+        tokio::spawn(async move {
+            let outcome = worktrees.build(session).await;
+            {
+                let mut slots = runtime.slots.map.lock().await;
+                slots.entry(session).or_default().preparing = false;
+            }
+            match outcome {
+                Ok(crate::agent::worktree::Preparation::Ready) => {
+                    if let Err(err) = runtime.resume_pending(session).await {
+                        tracing::warn!(%session, %err, "held instruction did not start after worktree setup");
+                        if let Some(sessions) = &runtime.factory.sessions {
+                            sessions.publish_user_error(format!(
+                                "The worktree is ready, but your message did not start: {}",
+                                err.user_message()
+                            ));
+                        }
+                    }
+                }
+                Ok(crate::agent::worktree::Preparation::Waiting) => {}
+                Err(err) => {
+                    tracing::warn!(%session, %err, "worktree build could not store its outcome")
+                }
+            }
+            // Held until the instruction has started, so the actor's own lease
+            // takes over from this one without a gap.
+            drop(lease);
+        });
+        Ok(())
+    }
+
     async fn note_turn_display(&self, session: SessionId, ticket: DisplayTicket) {
         store_display(
             self.factory.sessions.as_ref(),
@@ -575,6 +678,36 @@ impl ChatRuntime for SerializedChatRuntime {
         {
             self.note_turn_display(session, ticket).await;
             return Ok(SubmitOutcome::Accepted);
+        }
+
+        // The worktree gate, before the registry is built: the registry's root is
+        // the tree the turn will run in, and that is the tree the gate makes.
+        // A session waiting on its setup keeps the instruction in the slot, so
+        // the approval or the retry resumes the exact text the user sent.
+        //
+        // `begin` is fast: it refuses a bad table or a full workspace here, so the
+        // composer keeps the draft. Making the tree and running its setup happen
+        // in the background, and the row says how far they got.
+        if let Some(worktrees) = &self.factory.worktrees {
+            match worktrees.begin(session).await? {
+                crate::agent::worktree::Gate::Ready => {}
+                crate::agent::worktree::Gate::Waiting => {
+                    self.hold_instruction(session, instruction, images, files)
+                        .await;
+                    return Ok(SubmitOutcome::Held);
+                }
+                crate::agent::worktree::Gate::Build => {
+                    self.hold_instruction(session, instruction, images, files)
+                        .await;
+                    if let Err(err) = self.spawn_build(session).await {
+                        // Refused before anything ran: give the draft back.
+                        let mut slots = self.slots.map.lock().await;
+                        slots.entry(session).or_default().pending = None;
+                        return Err(err);
+                    }
+                    return Ok(SubmitOutcome::Held);
+                }
+            }
         }
 
         // Resolve before the slot is marked running, so a missing key does not
@@ -648,6 +781,52 @@ impl ChatRuntime for SerializedChatRuntime {
             .await?;
         self.note_turn_display(session, ticket).await;
         Ok(())
+    }
+
+    async fn resume_pending(&self, session: SessionId) -> Result<(), ServiceError> {
+        if self.actor_running(session).await {
+            // A running actor will pick the work up itself.
+            return Ok(());
+        }
+        let held = {
+            let mut slots = self.slots.map.lock().await;
+            let slot = slots.entry(session).or_default();
+            slot.pending.take()
+        };
+        match held {
+            Some(Work::Instruction {
+                instruction,
+                images,
+                files,
+            }) => self
+                .submit(session, instruction, images, files)
+                .await
+                .map(|_| ()),
+            Some(other) => {
+                let mut slots = self.slots.map.lock().await;
+                let slot = slots.entry(session).or_default();
+                if slot.pending.is_none() {
+                    slot.pending = Some(other);
+                }
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    async fn decide_worktree(&self, session: SessionId, action: &str) -> Result<(), ServiceError> {
+        let worktrees = self
+            .factory
+            .worktrees
+            .as_ref()
+            .ok_or_else(|| ServiceError::NotFound(format!("{session} has no worktree")))?;
+        let action = crate::agent::worktree::WorktreeAction::parse(action)
+            .map_err(ServiceError::BadRequest)?;
+        match worktrees.decide(session, action).await? {
+            crate::agent::worktree::Gate::Ready => self.resume_pending(session).await,
+            crate::agent::worktree::Gate::Waiting => Ok(()),
+            crate::agent::worktree::Gate::Build => self.spawn_build(session).await,
+        }
     }
 
     async fn running_session_ids(&self) -> Vec<SessionId> {
@@ -849,11 +1028,17 @@ async fn skill_loads(
     crate::agent::skills::loads_for_text(instruction, &skills)
 }
 
+// Eight parameters, one per thing the loop needs after the actor is built. The
+// list grew by one with the worktree harness, which owns the branch rename that
+// follows a title; bundling that with `sessions` would hide how little else
+// shares the handle.
+#[allow(clippy::too_many_arguments)]
 async fn run_actor(
     agent: Agent,
     model: Arc<dyn Model>,
     store: Arc<dyn MessageStore>,
     sessions: Option<Arc<ChatSessionService>>,
+    worktrees: Option<Arc<crate::agent::worktree::Worktrees>>,
     slots: Arc<Slots>,
     session: SessionId,
     initial_display: TurnDisplay,
@@ -954,8 +1139,9 @@ async fn run_actor(
         if let Some(sessions) = title_sessions {
             let model = Arc::clone(&model);
             let store = Arc::clone(&store);
+            let worktrees = worktrees.clone();
             tokio::spawn(async move {
-                title_completed_turn(session, model, store, sessions).await;
+                title_completed_turn(session, model, store, sessions, worktrees).await;
             });
         }
     }
@@ -1008,6 +1194,15 @@ mod tests {
                 sessions: Mutex::new(Vec::new()),
                 messages: Mutex::new(std::collections::HashMap::new()),
             }
+        }
+
+        /// Hold a transcript for a session whose row another repository made.
+        fn adopt(&self, id: SessionId) {
+            self.sessions.lock().expect("sessions").push(id);
+            self.messages
+                .lock()
+                .expect("messages")
+                .insert(id, Vec::new());
         }
     }
 
@@ -1170,6 +1365,7 @@ mod tests {
             settings: None,
             mcp: None,
             originals: None,
+            worktrees: None,
         })
     }
 
@@ -1730,6 +1926,7 @@ mod tests {
             settings: None,
             mcp: None,
             originals: None,
+            worktrees: None,
         });
 
         let error = runtime
@@ -1842,6 +2039,7 @@ mod tests {
             settings: None,
             mcp: None,
             originals: None,
+            worktrees: None,
         });
 
         runtime
@@ -1852,6 +2050,131 @@ mod tests {
             seen.lock().expect("choice").clone(),
             Some((AgentMode::Agent, choice.agent.clone()))
         );
+    }
+
+    /// A send to a workspace with a `[worktrees]` table returns before the tree
+    /// exists, and the held text runs once, after the background build.
+    #[tokio::test]
+    async fn a_worktree_send_is_held_and_runs_once_the_tree_is_ready() {
+        use crate::adapters::{
+            chat_session::repo::SqliteChatSessionRepository, sqlite,
+            workspace::repo::SqliteWorkspaceRepository,
+        };
+        use crate::domain::chat_session::model::{CreateChatSessionCommand, WorktreeState};
+        use crate::domain::workspace::service::WorkspaceService;
+
+        let root = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join("worktree-runtime-tests")
+            .join("held");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".robi")).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["config", "user.email", "test@example.com"],
+            &["config", "user.name", "Test"],
+            &["commit", "-q", "--allow-empty", "-m", "one"],
+        ] {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+        }
+        std::fs::write(root.join(".robi/sandbox.toml"), "[worktrees]\n").unwrap();
+        let root = root.canonicalize().unwrap();
+
+        let url = format!(
+            "sqlite://file:robi-held-{}?mode=memory&cache=shared",
+            uuid::Uuid::now_v7().simple()
+        );
+        let pool = Arc::new(sqlite::init_pool(&url).await.unwrap());
+        let workspaces = Arc::new(SqliteWorkspaceRepository::new(Arc::clone(&pool)));
+        let opened = WorkspaceService {
+            repository: workspaces.clone(),
+            asset_cleaner: None,
+        }
+        .open_workspace(root.to_str().unwrap())
+        .await
+        .unwrap();
+        let sessions = Arc::new(ChatSessionService {
+            locks: Arc::new(MemoryLocks::new()),
+            repository: Arc::new(SqliteChatSessionRepository::new(Arc::clone(&pool))),
+            workspaces,
+            events: None,
+            session_cleaner: None,
+        });
+        let chat = sessions
+            .create_chat_session(CreateChatSessionCommand {
+                workspace_id: opened.workspace.id,
+                title: Some("held".into()),
+                mode: AgentMode::Agent,
+                model_config: ModelConfig::default(),
+            })
+            .await
+            .unwrap();
+        let store = Arc::new(MemoryStore::new());
+        store.adopt(chat.id);
+        let worktrees = Arc::new(crate::agent::worktree::Worktrees {
+            sessions: Arc::clone(&sessions),
+            settings: None,
+            home: std::env::temp_dir(),
+        });
+        let runtime = SerializedChatRuntime::new(AgentFactory {
+            locks: Arc::new(MemoryLocks::new()),
+            store: store.clone(),
+            events: Arc::new(NopSink),
+            models: Arc::new(FixedModelSource::new(Arc::new(TitleModel {
+                calls: AtomicUsize::new(0),
+                prompts: Mutex::new(Vec::new()),
+                fail_user_turns: false,
+            }))),
+            tools: Arc::new(ToolRegistry::new()),
+            config: LoopConfig::default(),
+            sessions: Some(Arc::clone(&sessions)),
+            bus: None,
+            search: idle_search(),
+            settings: None,
+            mcp: None,
+            originals: None,
+            worktrees: Some(worktrees),
+        });
+
+        let outcome = runtime
+            .submit(chat.id, "first".into(), Vec::new(), Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(outcome, SubmitOutcome::Held);
+        // A second send during the build replaces the held text.
+        let outcome = runtime
+            .submit(chat.id, "second".into(), Vec::new(), Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(outcome, SubmitOutcome::Held);
+
+        let mut transcript = Vec::new();
+        for _ in 0..200 {
+            transcript = store.messages(chat.id).await.unwrap();
+            if transcript
+                .iter()
+                .any(|message| message.role == Role::Assistant)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let users: Vec<&str> = transcript
+            .iter()
+            .filter(|message| message.role == Role::User)
+            .map(|message| message.content.as_str())
+            .collect();
+        assert_eq!(users, vec!["second"], "{transcript:?}");
+        let row = sessions.get_chat_session(chat.id).await.unwrap();
+        let worktree = row.worktree.expect("a worktree");
+        assert_eq!(worktree.state, WorktreeState::Ready);
+        assert!(std::path::Path::new(&worktree.path).join(".git").exists());
     }
 
     fn titled_runtime(
@@ -1873,6 +2196,7 @@ mod tests {
             settings: None,
             mcp: None,
             originals: None,
+            worktrees: None,
         })
     }
 
@@ -2264,6 +2588,7 @@ mod tests {
             settings: Some(Arc::new(FailingSettings)),
             mcp: None,
             originals: None,
+            worktrees: None,
         });
 
         let error = runtime
@@ -2425,6 +2750,7 @@ mod tests {
             model,
             store,
             Some(Arc::clone(&sessions)),
+            None,
             Arc::clone(&slots),
             session,
             TurnDisplay::AwaitingApproval,
@@ -2514,6 +2840,7 @@ mod tests {
                 mode: AgentMode::Agent,
                 model_config: crate::domain::chat_session::model::ModelConfig::default(),
                 turn_display: crate::domain::chat_session::model::TurnDisplay::Idle,
+                worktree: None,
                 created_at: now,
                 updated_at: now,
                 last_used_at: now,

@@ -25,10 +25,16 @@ use crate::{
 /// How long the container remove may take before the delete carries on without it.
 pub const RELEASE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Deletes `sessions/<id>/` and the session's sandbox container.
+/// Deletes `sessions/<id>/`, the session's sandbox container, and its worktree.
 #[derive(Clone)]
 pub struct SessionCleanup {
     data: Arc<dyn SessionDataCleaner>,
+    /// The worktree harness, filled in once the runtime exists.
+    ///
+    /// A `OnceLock` rather than a plain field because the harness names the
+    /// session service, which is built with this cleaner inside it. The slot
+    /// breaks that cycle without a weak reference to reason about.
+    worktrees: Option<Arc<std::sync::OnceLock<Arc<crate::agent::worktree::Worktrees>>>>,
 }
 
 impl SessionCleanup {
@@ -37,13 +43,26 @@ impl SessionCleanup {
     pub fn new(blobs: SessionBlobs) -> Self {
         Self {
             data: Arc::new(FilesystemSessionData::new(blobs)),
+            worktrees: None,
         }
+    }
+
+    /// Hand the cleaner the harness, through a slot filled after startup.
+    pub fn with_worktrees(
+        mut self,
+        worktrees: Arc<std::sync::OnceLock<Arc<crate::agent::worktree::Worktrees>>>,
+    ) -> Self {
+        self.worktrees = Some(worktrees);
+        self
     }
 
     /// Composes any inner cleaner, so a test can drive the order without a disk
     /// or a daemon.
     pub fn with_data(data: Arc<dyn SessionDataCleaner>) -> Self {
-        Self { data }
+        Self {
+            data,
+            worktrees: None,
+        }
     }
 }
 
@@ -65,6 +84,28 @@ impl SessionDataCleaner for SessionCleanup {
             );
         }
         self.data.remove_session_data(session).await
+    }
+
+    async fn remove_worktree(
+        &self,
+        session: SessionId,
+        worktree: &crate::domain::chat_session::model::Worktree,
+        workspace_root: &std::path::Path,
+    ) -> Result<(), String> {
+        let Some(worktrees) = self.worktrees.as_ref().and_then(|slot| slot.get()) else {
+            return Ok(());
+        };
+        // Before the blobs: the teardown may read the setup log, and the delete
+        // reports whether the branch was kept.
+        let removal = worktrees.remove(session, worktree, workspace_root).await?;
+        tracing::info!(
+            %session,
+            uncommitted = removal.uncommitted,
+            commits = removal.commits,
+            kept_branch = removal.kept_branch,
+            "removed the session worktree"
+        );
+        Ok(())
     }
 }
 

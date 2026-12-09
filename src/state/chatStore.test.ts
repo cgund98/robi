@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../api/messages', () => ({
   listMessages: vi.fn(async () => []),
   decideToolCall: vi.fn(async () => {}),
   stopSession: vi.fn(async () => {}),
-  submitInstruction: vi.fn(async () => {}),
+  submitInstruction: vi.fn(async () => 'accepted' as const),
   getMessage: vi.fn(),
   getToolOriginal: vi.fn(),
   imageUrl: (sessionId: string, imageId: string) =>
@@ -357,5 +357,49 @@ describe('stream reconnects', () => {
     await older
 
     expect(chat.messagesBySession.s1?.map((message) => message.id)).toEqual(['newer'])
+  })
+})
+
+describe('a send held for the worktree', () => {
+  beforeEach(() => {
+    patchChat({
+      activeSessionId: 's1',
+      draftSelected: false,
+      sessions: [row('s1', 'idle')],
+      phaseBySession: {},
+      busy: false,
+      pendingEcho: null
+    })
+    vi.mocked(submitInstruction).mockReset()
+  })
+
+  it('keeps the echo and starts no turn', async () => {
+    vi.mocked(submitInstruction).mockResolvedValueOnce('held')
+
+    expect(await chat.sendInstruction('fix the login form')).toBe(true)
+
+    expect(chat.busy).toBe(false)
+    expect(chat.phaseBySession.s1 ?? 'idle').toBe('idle')
+    expect(chat.pendingEcho?.text).toBe('fix the login form')
+  })
+})
+
+describe('a worktree change on the session row', () => {
+  it('replaces the row even when nothing else changed', async () => {
+    patchChat({ activeSessionId: 's1', draftSelected: false, sessions: [row('s1', 'idle')] })
+    vi.mocked(getSession).mockResolvedValueOnce({
+      ...row('s1', 'idle'),
+      worktree: {
+        path: '/work/app/.robi/worktrees/s1',
+        branch: 'robi/s1',
+        base: '0'.repeat(40),
+        base_ref: 'HEAD',
+        state: 'awaiting_setup'
+      }
+    } as ChatSession)
+
+    await chat.refreshSession('s1')
+
+    expect(chat.sessions[0].worktree?.state).toBe('awaiting_setup')
   })
 })

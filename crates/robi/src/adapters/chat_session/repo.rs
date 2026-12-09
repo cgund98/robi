@@ -11,14 +11,15 @@ use crate::domain::{
     chat_session::{
         model::{
             apply_session_update, AgentMode, ChatSession, CreateChatSessionCommand, McpAllow,
-            ModelConfig, PathRules, TurnDisplay, UpdateChatSessionCommand,
+            ModelConfig, PathRules, SetupPhase, TurnDisplay, UpdateChatSessionCommand, Worktree,
+            WorktreeState,
         },
         repo::ChatSessionRepository,
     },
     error::ServiceError,
 };
 
-const SESSION_COLUMNS: &str = "id, workspace_id, title, path_allow_read, path_allow_write, path_deny_read, path_deny_write, allow_hosts, mcp_allows, mode, model_config, turn_display, created_at, updated_at, last_used_at";
+const SESSION_COLUMNS: &str = "id, workspace_id, title, path_allow_read, path_allow_write, path_deny_read, path_deny_write, allow_hosts, mcp_allows, mode, model_config, turn_display, created_at, updated_at, last_used_at, worktree_path, worktree_branch, worktree_base, worktree_base_ref, worktree_state, worktree_setup_phase, worktree_message, worktree_phase_started_at";
 
 fn log_unknown(context: &'static str, err: impl std::fmt::Debug + 'static) -> ServiceError {
     if let Some(sql) = (&err as &dyn std::any::Any).downcast_ref::<sqlx::Error>() {
@@ -59,6 +60,7 @@ fn chat_session_from_row(
     let model_config = decode_model_config(context, &row_text(context, &row, "model_config")?)?;
     let turn_display = TurnDisplay::parse(&row_text(context, &row, "turn_display")?)
         .map_err(|err| log_unknown(context, err))?;
+    let worktree = decode_worktree(context, &row)?;
     let created_at: String = row
         .try_get("created_at")
         .map_err(|err| log_unknown(context, err))?;
@@ -79,6 +81,7 @@ fn chat_session_from_row(
         mode,
         model_config,
         turn_display,
+        worktree,
         created_at: parse_timestamp(context, &created_at)?,
         updated_at: parse_timestamp(context, &updated_at)?,
         last_used_at: parse_timestamp(context, &last_used_at)?,
@@ -91,6 +94,54 @@ fn row_text(
     column: &'static str,
 ) -> Result<String, ServiceError> {
     row.try_get(column).map_err(|err| log_unknown(context, err))
+}
+
+/// The worktree columns, as one value. `worktree_path` null means none.
+fn decode_worktree(
+    context: &'static str,
+    row: &SqliteRow,
+) -> Result<Option<Worktree>, ServiceError> {
+    let path: Option<String> = row
+        .try_get("worktree_path")
+        .map_err(|err| log_unknown(context, err))?;
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let state = WorktreeState::parse(&row_text(context, row, "worktree_state")?)
+        .map_err(|err| log_unknown(context, err))?;
+    let phase: Option<String> = row
+        .try_get("worktree_setup_phase")
+        .map_err(|err| log_unknown(context, err))?;
+    let setup_phase = match phase {
+        Some(phase) => Some(SetupPhase::parse(&phase).map_err(|err| log_unknown(context, err))?),
+        None => None,
+    };
+    let text_or_empty = |column: &'static str| -> Result<String, ServiceError> {
+        let value: Option<String> = row
+            .try_get(column)
+            .map_err(|err| log_unknown(context, err))?;
+        Ok(value.unwrap_or_default())
+    };
+    let message: Option<String> = row
+        .try_get("worktree_message")
+        .map_err(|err| log_unknown(context, err))?;
+    let started: Option<String> = row
+        .try_get("worktree_phase_started_at")
+        .map_err(|err| log_unknown(context, err))?;
+    let phase_started_at = match started {
+        Some(value) => Some(parse_timestamp(context, &value)?),
+        None => None,
+    };
+    Ok(Some(Worktree {
+        path,
+        branch: text_or_empty("worktree_branch")?,
+        base: text_or_empty("worktree_base")?,
+        base_ref: text_or_empty("worktree_base_ref")?,
+        state,
+        setup_phase,
+        message,
+        phase_started_at,
+    }))
 }
 
 fn decode_patterns(context: &'static str, value: &str) -> Result<Vec<String>, ServiceError> {
@@ -197,6 +248,7 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
             mode: command.mode,
             model_config: command.model_config,
             turn_display: TurnDisplay::Idle,
+            worktree: None,
             created_at: now,
             updated_at: now,
             last_used_at: now,
@@ -368,6 +420,104 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
             .map(|row| chat_session_from_row("list_unsettled_chat_sessions: map row", row))
             .collect()
     }
+
+    async fn set_worktree(&self, id: SessionId, worktree: Worktree) -> Result<(), ServiceError> {
+        let result = sqlx::query(
+            r#"
+            UPDATE chat_sessions
+            SET worktree_path = ?1,
+                worktree_branch = ?2,
+                worktree_base = ?3,
+                worktree_base_ref = ?4,
+                worktree_state = ?5,
+                worktree_setup_phase = ?6,
+                worktree_message = ?7,
+                worktree_phase_started_at = ?8,
+                updated_at = ?9
+            WHERE id = ?10
+            "#,
+        )
+        .bind(&worktree.path)
+        .bind(&worktree.branch)
+        .bind(&worktree.base)
+        .bind(&worktree.base_ref)
+        .bind(worktree.state.as_str())
+        .bind(worktree.setup_phase.map(|phase| phase.as_str()))
+        .bind(worktree.message.as_deref())
+        .bind(worktree.setup_phase.map(|_| {
+            worktree
+                .phase_started_at
+                .unwrap_or_else(Utc::now)
+                .to_rfc3339()
+        }))
+        .bind(Utc::now().to_rfc3339())
+        .bind(id.to_string())
+        .execute(self.pool.as_ref())
+        .await
+        .map_err(|err| log_unknown("set_worktree: update", err))?;
+        if result.rows_affected() == 0 {
+            return Err(ServiceError::NotFound(id.to_string()));
+        }
+        Ok(())
+    }
+
+    async fn set_worktree_state(
+        &self,
+        id: SessionId,
+        state: WorktreeState,
+        phase: Option<SetupPhase>,
+        message: Option<String>,
+    ) -> Result<(), ServiceError> {
+        // The start time stays while the state and the phase stay, and resets
+        // when either changes, so a retry of the same phase counts from zero.
+        let result = sqlx::query(
+            r#"
+            UPDATE chat_sessions
+            SET worktree_phase_started_at = CASE
+                    WHEN ?2 IS NULL THEN NULL
+                    WHEN worktree_state = ?1 AND worktree_setup_phase IS ?2
+                        AND worktree_phase_started_at IS NOT NULL
+                        THEN worktree_phase_started_at
+                    ELSE ?4
+                END,
+                worktree_state = ?1,
+                worktree_setup_phase = ?2,
+                worktree_message = ?3,
+                updated_at = ?4
+            WHERE id = ?5
+            "#,
+        )
+        .bind(state.as_str())
+        .bind(phase.map(|phase| phase.as_str()))
+        .bind(message.as_deref())
+        .bind(Utc::now().to_rfc3339())
+        .bind(id.to_string())
+        .execute(self.pool.as_ref())
+        .await
+        .map_err(|err| log_unknown("set_worktree_state: update", err))?;
+        if result.rows_affected() == 0 {
+            return Err(ServiceError::NotFound(id.to_string()));
+        }
+        Ok(())
+    }
+
+    async fn set_worktree_branch(&self, id: SessionId, branch: String) -> Result<(), ServiceError> {
+        let result = sqlx::query(
+            r#"
+            UPDATE chat_sessions SET worktree_branch = ?1, updated_at = ?2 WHERE id = ?3
+            "#,
+        )
+        .bind(&branch)
+        .bind(Utc::now().to_rfc3339())
+        .bind(id.to_string())
+        .execute(self.pool.as_ref())
+        .await
+        .map_err(|err| log_unknown("set_worktree_branch: update", err))?;
+        if result.rows_affected() == 0 {
+            return Err(ServiceError::NotFound(id.to_string()));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -453,6 +603,112 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn a_worktree_survives_every_write_and_read() {
+        let repo = repository().await;
+        let workspace_id = WorkspaceId::new();
+        insert_workspace(repo.pool.as_ref(), &workspace_id.to_string()).await;
+        let created = repo
+            .create_chat_session(CreateChatSessionCommand {
+                workspace_id,
+                title: None,
+                mode: AgentMode::Agent,
+                model_config: ModelConfig::default(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(created.worktree, None);
+
+        let worktree = Worktree {
+            path: "/work/app/.robi/worktrees/5e6f7a8b".into(),
+            branch: "robi/5e6f7a8b".into(),
+            base: "a".repeat(40),
+            base_ref: "origin/main".into(),
+            state: WorktreeState::Preparing,
+            setup_phase: Some(SetupPhase::Host),
+            message: None,
+            phase_started_at: Some(
+                DateTime::parse_from_rfc3339("2026-12-08T10:00:00Z")
+                    .unwrap()
+                    .with_timezone(&Utc),
+            ),
+        };
+        repo.set_worktree(created.id, worktree.clone())
+            .await
+            .unwrap();
+        let loaded = repo.get_chat_session(created.id).await.unwrap().unwrap();
+        assert_eq!(loaded.worktree.as_ref(), Some(&worktree));
+
+        // Same state and phase: the start time stays.
+        repo.set_worktree_state(
+            created.id,
+            WorktreeState::Preparing,
+            Some(SetupPhase::Host),
+            None,
+        )
+        .await
+        .unwrap();
+        let loaded = repo.get_chat_session(created.id).await.unwrap().unwrap();
+        assert_eq!(
+            loaded.worktree.unwrap().phase_started_at,
+            worktree.phase_started_at
+        );
+
+        // A new phase restarts the clock.
+        repo.set_worktree_state(
+            created.id,
+            WorktreeState::Preparing,
+            Some(SetupPhase::Sandbox),
+            None,
+        )
+        .await
+        .unwrap();
+        let loaded = repo.get_chat_session(created.id).await.unwrap().unwrap();
+        assert_ne!(
+            loaded.worktree.unwrap().phase_started_at,
+            worktree.phase_started_at
+        );
+
+        repo.set_worktree_state(
+            created.id,
+            WorktreeState::SetupFailed,
+            Some(SetupPhase::Sandbox),
+            Some("`pnpm install` exited with 1".into()),
+        )
+        .await
+        .unwrap();
+        let loaded = repo.get_chat_session(created.id).await.unwrap().unwrap();
+        assert_eq!(
+            loaded.worktree.unwrap().message.as_deref(),
+            Some("`pnpm install` exited with 1")
+        );
+
+        repo.set_worktree_state(created.id, WorktreeState::Ready, None, None)
+            .await
+            .unwrap();
+        let loaded = repo.get_chat_session(created.id).await.unwrap().unwrap();
+        let stored = loaded.worktree.unwrap();
+        assert_eq!(stored.state, WorktreeState::Ready);
+        assert_eq!(stored.setup_phase, None);
+        assert_eq!(stored.message, None);
+        assert_eq!(stored.phase_started_at, None);
+
+        repo.set_worktree_branch(created.id, "robi/fix-the-form-5e6f7a8b".into())
+            .await
+            .unwrap();
+        let loaded = repo.get_chat_session(created.id).await.unwrap().unwrap();
+        assert_eq!(
+            loaded.worktree.unwrap().branch,
+            "robi/fix-the-form-5e6f7a8b"
+        );
+
+        assert!(matches!(
+            repo.set_worktree_state(SessionId::new(), WorktreeState::Ready, None, None)
+                .await,
+            Err(ServiceError::NotFound(_))
+        ));
     }
 
     #[tokio::test]

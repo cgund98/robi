@@ -34,6 +34,10 @@ pub fn router(state: AppState) -> Router {
                 .patch(update_chat_session)
                 .delete(delete_chat_session),
         )
+        .route(
+            "/api/v1/chat_sessions/{id}/worktree",
+            get(get_worktree).post(decide_worktree),
+        )
         .with_state(state)
 }
 
@@ -193,6 +197,140 @@ async fn running_sessions(state: &AppState) -> HashSet<SessionId> {
         .collect()
 }
 
+#[axum::debug_handler]
+#[utoipa::path(
+    get,
+    path = "/api/v1/chat_sessions/{id}/worktree",
+    params(("id" = String, Path, description = "Chat session id")),
+    responses(
+        (status = 200, description = "The session's worktree", body = WorktreeDetail),
+        (status = 404, description = "The session has no worktree")
+    )
+)]
+pub async fn get_worktree(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<WorktreeDetail>, ServiceError> {
+    let session = parse_chat_session_id(&id)?;
+    let worktrees = state
+        .worktrees
+        .as_ref()
+        .ok_or_else(|| ServiceError::NotFound(format!("{session} has no worktree")))?;
+    Ok(Json(WorktreeDetail::from(worktrees.detail(session).await?)))
+}
+
+#[axum::debug_handler]
+#[utoipa::path(
+    post,
+    path = "/api/v1/chat_sessions/{id}/worktree",
+    params(("id" = String, Path, description = "Chat session id")),
+    request_body = WorktreeDecision,
+    responses(
+        (status = 200, description = "The decision was applied. A setup it started is still running", body = WorktreeDetail),
+        (status = 400, description = "Unknown action"),
+        (status = 404, description = "The session has no worktree")
+    )
+)]
+pub async fn decide_worktree(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<WorktreeDecision>,
+) -> Result<Json<WorktreeDetail>, ServiceError> {
+    let session = parse_chat_session_id(&id)?;
+    let worktrees = state
+        .worktrees
+        .as_ref()
+        .ok_or_else(|| ServiceError::NotFound(format!("{session} has no worktree")))?;
+    // Returns once the decision is stored. A setup it starts runs in the
+    // background; the row and `robi.session.v1.worktree` report its progress,
+    // and the held instruction starts when the tree is ready.
+    state
+        .chat_message_service
+        .runtime
+        .decide_worktree(session, &body.action)
+        .await?;
+    tracing::info!(%session, action = body.action, "worktree decision applied");
+    Ok(Json(WorktreeDetail::from(worktrees.detail(session).await?)))
+}
+
+/// What the worktree card and the window bar show.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct WorktreeDetail {
+    pub path: String,
+    pub branch: String,
+    pub base: String,
+    pub base_ref: String,
+    /// `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`, or `root`.
+    pub state: String,
+    /// `create`, `host`, or `sandbox` while a setup step runs or after it failed.
+    pub setup_phase: Option<String>,
+    /// The failure for `setup_failed`, the reason for `root`, or a skipped-step
+    /// note for `ready`.
+    pub message: Option<String>,
+    /// When the current phase began, RFC 3339.
+    pub phase_started_at: Option<String>,
+    /// The setup log beside the worktree. It may not exist yet.
+    pub log_path: Option<String>,
+    pub include: Vec<String>,
+    pub pass_env: Vec<String>,
+    pub host_setup: bool,
+    pub sandbox_setup: bool,
+    /// False when `worktree_host_setup` is `off` on this machine.
+    pub host_setup_enabled: bool,
+    /// `[worktrees.host] setup`, one command per entry.
+    pub host_commands: Vec<String>,
+    /// `[worktrees.host] teardown`, one command per entry.
+    pub host_teardown: Vec<String>,
+    /// `[worktrees.sandbox] setup`, one command per entry.
+    pub sandbox_commands: Vec<String>,
+    /// `unrestricted` or `deny`, when there is a sandbox section.
+    pub sandbox_network: Option<String>,
+    /// Whether the current setup digest is approved.
+    pub approved: bool,
+    pub uncommitted: usize,
+    pub commits: usize,
+}
+
+impl From<crate::agent::worktree::Detail> for WorktreeDetail {
+    fn from(detail: crate::agent::worktree::Detail) -> Self {
+        Self {
+            path: detail.worktree.path,
+            branch: detail.worktree.branch,
+            base: detail.worktree.base,
+            base_ref: detail.worktree.base_ref,
+            state: detail.worktree.state.as_str().to_owned(),
+            setup_phase: detail
+                .worktree
+                .setup_phase
+                .map(|phase| phase.as_str().to_owned()),
+            message: detail.worktree.message,
+            phase_started_at: detail
+                .worktree
+                .phase_started_at
+                .map(|time| time.to_rfc3339()),
+            log_path: detail.log_path,
+            include: detail.include,
+            pass_env: detail.pass_env,
+            host_setup: detail.host_setup,
+            sandbox_setup: detail.sandbox_setup,
+            host_setup_enabled: detail.host_setup_enabled,
+            host_commands: detail.host_commands,
+            host_teardown: detail.host_teardown,
+            sandbox_commands: detail.sandbox_commands,
+            sandbox_network: detail.sandbox_network,
+            approved: detail.approved,
+            uncommitted: detail.uncommitted,
+            commits: detail.commits,
+        }
+    }
+}
+
+/// One of `approve`, `skip`, `retry`, or `continue_without_setup`.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct WorktreeDecision {
+    pub action: String,
+}
+
 fn to_response(session: DomainChatSession, running: &HashSet<SessionId>) -> ChatSession {
     ChatSession {
         has_pending_agent: running.contains(&session.id),
@@ -210,6 +348,9 @@ fn to_response(session: DomainChatSession, running: &HashSet<SessionId>) -> Chat
         created_at: rfc3339(session.created_at),
         updated_at: rfc3339(session.updated_at),
         last_used_at: rfc3339(session.last_used_at),
+        // A `root` session is sent too, with the reason it has no worktree, so
+        // a user who turned worktrees on learns why this session did not get one.
+        worktree: session.worktree.map(WorktreeBody::from),
     }
 }
 
@@ -419,6 +560,46 @@ pub struct ChatSession {
     pub has_pending_agent: bool,
     /// Display summary of the latest turn: `idle`, `pending`, `awaiting_approval`, or `failed`.
     pub turn_display: String,
+    /// The session's own git worktree, or null when it works in the workspace root.
+    pub worktree: Option<WorktreeBody>,
+}
+
+/// Where a session's work lives, when its workspace opts into worktrees.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct WorktreeBody {
+    /// Absolute path of the worktree directory.
+    pub path: String,
+    /// The branch, for example `robi/0193ab12`.
+    pub branch: String,
+    /// The commit the branch started from, as a full SHA.
+    pub base: String,
+    /// What the table's `base` said, for display: `HEAD`, `origin/main`.
+    pub base_ref: String,
+    /// `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`, or `root`.
+    pub state: String,
+    /// `create`, `host`, or `sandbox` while a setup step runs or after it
+    /// failed. Null otherwise.
+    pub setup_phase: Option<String>,
+    /// The failure for `setup_failed`, the reason for `root`, or a skipped-step
+    /// note for `ready`. Null otherwise.
+    pub message: Option<String>,
+    /// When the current phase began, RFC 3339. Null when no phase is set.
+    pub phase_started_at: Option<String>,
+}
+
+impl From<crate::domain::chat_session::model::Worktree> for WorktreeBody {
+    fn from(worktree: crate::domain::chat_session::model::Worktree) -> Self {
+        Self {
+            path: worktree.path,
+            branch: worktree.branch,
+            base: worktree.base,
+            base_ref: worktree.base_ref,
+            state: worktree.state.as_str().to_owned(),
+            setup_phase: worktree.setup_phase.map(|phase| phase.as_str().to_owned()),
+            message: worktree.message,
+            phase_started_at: worktree.phase_started_at.map(|time| time.to_rfc3339()),
+        }
+    }
 }
 
 fn rfc3339(timestamp: DateTime<Utc>) -> String {
@@ -569,6 +750,7 @@ mod tests {
             originals: Arc::new(crate::agent::compress::MemoryOriginals::default()),
             image_source: Arc::new(crate::adapters::chat_image_store::MemoryImageStore::new()),
             locks: Arc::new(crate::domain::chat_session::lease::MemoryLocks::new()),
+            worktrees: None,
         }
     }
 

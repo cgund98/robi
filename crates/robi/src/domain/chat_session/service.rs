@@ -11,7 +11,7 @@ use crate::domain::{
         lease::{Locks, Resource, Scope},
         model::{
             ChatSession, CreateChatSessionCommand, ModeOverride, ModeOverrideUpdate, ModelConfig,
-            TurnDisplay, UpdateChatSessionCommand,
+            SetupPhase, TurnDisplay, UpdateChatSessionCommand, Worktree, WorktreeState,
         },
         repo::ChatSessionRepository,
     },
@@ -163,6 +163,64 @@ impl ChatSessionService {
         }
     }
 
+    /// Store the worktree a session's first turn made.
+    ///
+    /// Publishes `robi.session.v1.updated`, so both front ends pick the new row
+    /// up through the event they already handle.
+    pub async fn set_worktree(
+        &self,
+        id: SessionId,
+        worktree: Worktree,
+    ) -> Result<ChatSession, ServiceError> {
+        self.repository.set_worktree(id, worktree).await?;
+        let session = self.get_chat_session(id).await?;
+        self.publish(EventEnvelope::session_updated(id));
+        Ok(session)
+    }
+
+    /// Move the worktree to another state, set or clear its setup phase, and
+    /// replace its message.
+    pub async fn set_worktree_state(
+        &self,
+        id: SessionId,
+        state: WorktreeState,
+        phase: Option<SetupPhase>,
+        message: Option<String>,
+    ) -> Result<ChatSession, ServiceError> {
+        self.repository
+            .set_worktree_state(id, state, phase, message)
+            .await?;
+        let session = self.get_chat_session(id).await?;
+        self.publish(EventEnvelope::session_updated(id));
+        Ok(session)
+    }
+
+    /// Report a failure the shell should show in its error strip.
+    pub fn publish_user_error(&self, message: impl Into<String>) {
+        self.publish(EventEnvelope::user_error(message));
+    }
+
+    /// Announce a worktree setup step. Nothing is stored.
+    pub fn publish_worktree_progress(
+        &self,
+        id: SessionId,
+        progress: &crate::domain::events::WorktreeProgress,
+    ) {
+        self.publish(EventEnvelope::session_worktree(id, progress));
+    }
+
+    /// Store a new branch name after `git branch -m` has run.
+    pub async fn set_worktree_branch(
+        &self,
+        id: SessionId,
+        branch: String,
+    ) -> Result<ChatSession, ServiceError> {
+        self.repository.set_worktree_branch(id, branch).await?;
+        let session = self.get_chat_session(id).await?;
+        self.publish(EventEnvelope::session_updated(id));
+        Ok(session)
+    }
+
     /// Store the display summary and publish it on `robi.session.v1.updated`.
     pub async fn set_turn_display(
         &self,
@@ -235,6 +293,35 @@ impl ChatSessionService {
             .locks
             .try_acquire(&Resource::Session(id), Scope::Turn)
             .map_err(|error| error.conflict())?;
+        // The worktree goes while the row is still readable: the delete needs the
+        // path, the branch, and the base commit. A failure is logged and does not
+        // stop the delete, so a broken teardown cannot pin a session either.
+        if let (Some(cleaner), Ok(Some(chat))) = (
+            &self.session_cleaner,
+            self.repository.get_chat_session(id).await,
+        ) {
+            if let Some(worktree) = chat
+                .worktree
+                .as_ref()
+                .filter(|worktree| worktree.state.holds_a_worktree())
+            {
+                let root = match self.workspaces.get_workspace(chat.workspace_id).await {
+                    Ok(Some(workspace)) => Some(std::path::PathBuf::from(workspace.root)),
+                    _ => None,
+                };
+                match root {
+                    Some(root) => {
+                        if let Err(err) = cleaner.remove_worktree(id, worktree, &root).await {
+                            tracing::warn!(%id, %err, "failed to remove the session worktree");
+                        }
+                    }
+                    None => tracing::warn!(
+                        %id,
+                        "worktree left in place: the workspace row could not be read"
+                    ),
+                }
+            }
+        }
         self.repository.delete_chat_session(id).await?;
         if let Some(cleaner) = &self.session_cleaner {
             if let Err(err) = cleaner.remove_session_data(id).await {
@@ -452,6 +539,7 @@ mod tests {
                 mode: command.mode,
                 model_config: command.model_config,
                 turn_display: TurnDisplay::Idle,
+                worktree: None,
                 created_at: now,
                 updated_at: now,
                 last_used_at: now,
@@ -1020,6 +1108,7 @@ mod tests {
             mode: AgentMode::Agent,
             model_config: ModelConfig::default(),
             turn_display: TurnDisplay::Idle,
+            worktree: None,
             created_at: last_used_at,
             updated_at: last_used_at,
             last_used_at,

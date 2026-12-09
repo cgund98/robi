@@ -19,6 +19,7 @@ export const AGENT_EVENT_TYPES = [
   'robi.session.v1.created',
   'robi.session.v1.updated',
   'robi.session.v1.deleted',
+  'robi.session.v1.worktree',
   'robi.app.v1.error',
   'robi.mcp.v1.status'
 ] as const

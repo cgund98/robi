@@ -102,6 +102,7 @@ impl SettingsService {
                 | keys::PROVIDER_ANTHROPIC
                 | keys::PROVIDER_DEEPSEEK
                 | keys::SANDBOX_PROJECT_FILES
+                | keys::WORKTREE_HOST_SETUP
         ) && value != keys::PROVIDER_ON
             && value != keys::PROVIDER_OFF
         {
@@ -148,6 +149,9 @@ impl SettingsService {
         ) && !in_sandbox_range(key, &value)
         {
             return Err(ServiceError::BadRequest(sandbox_range_message(key)));
+        }
+        if key == keys::WORKTREE_BRANCH_PREFIX {
+            keys::validate_worktree_prefix(&value).map_err(ServiceError::BadRequest)?;
         }
         if let Some(limit) = bounded_limit(key) {
             if keys::parse_bounded(Some(&value), 0, limit) == 0 {
@@ -245,6 +249,7 @@ fn host_cpus() -> u32 {
 fn bounded_limit(key: &str) -> Option<u32> {
     match key {
         keys::MAX_ITERATIONS | keys::SUBAGENT_MAX_ITERATIONS => Some(keys::MAX_ITERATIONS_LIMIT),
+        keys::WORKTREE_MAX_PER_WORKSPACE => Some(keys::WORKTREE_MAX_LIMIT),
         keys::SUBAGENT_TIMEOUT_SECONDS | keys::TOOL_TIMEOUT_SECONDS => {
             Some(keys::TIMEOUT_LIMIT_SECONDS)
         }

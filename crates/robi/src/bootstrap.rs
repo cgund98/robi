@@ -232,11 +232,18 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
     let image_source: Arc<BlobImageStore> = Arc::new(BlobImageStore::new(blobs.clone()));
     let originals: Arc<dyn OriginalStore> = Arc::new(BlobOriginals::new(blobs.clone()));
     let workspaces = Arc::new(SqliteWorkspaceRepository::new(Arc::clone(&pool)));
+    // The cleaner needs the worktree harness, and the harness needs the session
+    // service the cleaner is part of. The slot breaks the cycle: it is filled
+    // once, just below, before anything can delete a session.
+    let worktree_slot: Arc<std::sync::OnceLock<Arc<crate::agent::worktree::Worktrees>>> =
+        Arc::new(std::sync::OnceLock::new());
     let chat_session_service = Arc::new(ChatSessionService {
         repository: Arc::new(SqliteChatSessionRepository::new(Arc::clone(&pool))),
         workspaces: workspaces.clone(),
         events: Some(Arc::clone(&event_bus)),
-        session_cleaner: Some(Arc::new(SessionCleanup::new(blobs))),
+        session_cleaner: Some(Arc::new(
+            SessionCleanup::new(blobs).with_worktrees(Arc::clone(&worktree_slot)),
+        )),
         locks: Arc::clone(&locks) as Arc<dyn Locks>,
     });
     let mcp = Arc::new(McpHub::new(
@@ -244,6 +251,24 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
         config.settings_dir,
         Arc::clone(&event_bus),
     ));
+    // The worktree harness. It needs the user's home for the setup environment,
+    // and the session service to write the row and publish the update.
+    let worktrees: Option<Arc<crate::agent::worktree::Worktrees>> =
+        crate::adapters::settings::home_dir()
+            .ok()
+            .and_then(|dir| dir.parent().map(|home| home.to_path_buf()))
+            .map(|home| {
+                Arc::new(crate::agent::worktree::Worktrees {
+                    sessions: Arc::clone(&chat_session_service),
+                    settings: Some(Arc::clone(&settings)),
+                    home,
+                })
+            });
+    if let Some(worktrees) = &worktrees {
+        let _ = worktree_slot.set(Arc::clone(worktrees));
+    }
+    let runtime_worktrees = worktrees.clone();
+    let worktrees_for_sweep = worktrees.clone();
     let runtime = Arc::new(SerializedChatRuntime::new(AgentFactory {
         store: Arc::clone(&store),
         locks: Arc::clone(&locks) as Arc<dyn Locks>,
@@ -260,6 +285,7 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
         settings: Some(Arc::clone(&settings)),
         mcp: Some(Arc::clone(&mcp)),
         originals: Some(Arc::clone(&originals)),
+        worktrees: runtime_worktrees,
     }));
     let removed = chat_session_service
         .prune_excess_sessions()
@@ -277,6 +303,12 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
             skipped,
             "left turn display alone for sessions another process holds"
         );
+    }
+    // A worktree build does not survive the process that ran it. Rows it left in
+    // `preparing` are failed with a sentence saying so, unless another process
+    // holds the session and is still building.
+    if let Some(worktrees) = &worktrees_for_sweep {
+        worktrees.sweep_interrupted().await;
     }
     // Removes a sandbox container that nothing has run in for a while. On the
     // runtime that serves the API, so it ends with the process.
@@ -299,6 +331,7 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
         originals,
         image_source,
         locks: Arc::clone(&locks) as Arc<dyn Locks>,
+        worktrees,
     })
 }
 

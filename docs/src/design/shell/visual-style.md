@@ -91,7 +91,7 @@ system bar.
 | Region | Role | Content |
 |---|---|---|
 | **Session sidebar** | Workspace and history | `--bg-sidebar`, `--sidebar-width` (260px) wide. The workspace dropdown, **New chat**, **Workspaces**, then the **Recents** section, and **Settings** in the footer |
-| **Window bar** | Drag region and navigation | macOS window controls over the sidebar's end of the strip. Then back and forward, the session title as plain text, and the overflow holding MCP marks and the API health row |
+| **Window bar** | Drag region and navigation | macOS window controls over the sidebar's end of the strip. Then back and forward, the session title as plain text at the bar's left, and at its right the session's branch (the environment menu) and the overflow holding MCP marks and the API health row |
 | **Transcript** | The work | User bubbles, assistant text, activity lines, tool-call cards |
 | **Composer** | Primary input | Multiline field, send, mode, model, effort; stop when a turn is running |
 
