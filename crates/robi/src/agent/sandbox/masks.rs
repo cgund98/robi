@@ -1,15 +1,17 @@
-//! The workspace paths a sandbox must hide, whatever the mechanism.
+//! The paths a mount-based sandbox must hide, whatever the mechanism.
 //!
-//! Seatbelt, bubblewrap, and the container sandbox all need the same list: every
-//! protected file inside the workspace. `bwrap` emits one `--ro-bind /dev/null`
-//! per path. The container emits one read-only bind mount per path. Keeping the
-//! walk here is what stops the two lists from drifting apart.
+//! Bubblewrap and the container sandbox both start from mounts and need the same
+//! list: every protected file inside a mounted tree, and every credential
+//! directory a mounted tree contains. `bwrap` emits one `--ro-bind /dev/null` or
+//! `--tmpfs` per path. The container emits one read-only bind or tmpfs per path.
+//! Keeping the walk here is what stops the two lists from drifting apart.
+//! Seatbelt does not use it: its policy denies the same names by regex.
 //!
 //! The walk is filesystem work. Callers run it on the blocking pool.
 
 use std::path::{Path, PathBuf};
 
-use super::profile::{classify_path, AccessClass, Profile};
+use super::profile::{classify_path, credential_dirs, AccessClass, Profile};
 
 /// Directories the walk does not descend into.
 ///
@@ -18,69 +20,168 @@ use super::profile::{classify_path, AccessClass, Profile};
 /// calls on every command.
 const SKIP_DIRS: &[&str] = &["target", "node_modules", "dist", "vendor"];
 
-/// Upper bound on directories visited. A workspace past it refuses the command
-/// rather than spending seconds per `shell` call.
+/// Upper bound on directories visited, across the workspace and every granted
+/// directory. A tree past it refuses the command rather than spending seconds per
+/// `shell` call.
 pub const MAX_VISITED: usize = 20_000;
 
-/// Every protected file inside the workspace, as absolute paths.
+/// Every path a mount-based sandbox hides: protected files and credential
+/// directories, as absolute paths.
 ///
-/// A path the profile already opened explicitly is left alone: the grant wins
-/// over the floor, and re-hiding it here would contradict the profile.
+/// Three sources, in this order:
 ///
-/// Empty, with no walk, when the profile opens the workspace floor: a session
-/// in its own worktree.
+/// - the workspace, when `workspace_floor` is set. A session in its own worktree
+///   opens the floor inside its tree, so the tree is not walked;
+/// - every directory the profile grants outside the workspace. The floor applies
+///   there for every session, as it does under Seatbelt, so a read grant on
+///   `../other-repo` does not open `../other-repo/.env`;
+/// - every credential directory (`~/.ssh`, `~/.robi`, and the rest) that lies
+///   strictly inside the workspace or a granted directory, so a grant of `~`
+///   does not open them.
+///
+/// A path the profile opened explicitly is left alone: the grant wins over the
+/// floor, and re-hiding it here would contradict the profile.
 pub fn floor_files(profile: &Profile) -> Result<Vec<PathBuf>, String> {
-    if !profile.workspace_floor {
-        return Ok(Vec::new());
+    let mut walk = Walk {
+        profile,
+        visited: 0,
+        found: Vec::new(),
+    };
+    if profile.workspace_floor {
+        walk.dir(&profile.workspace)?;
     }
-    let mut found = Vec::new();
-    let mut pending = vec![profile.workspace.clone()];
-    let mut visited = 0usize;
-    let worktrees = crate::agent::worktree::paths::workspace_dir(&profile.workspace);
-    while let Some(dir) = pending.pop() {
-        visited += 1;
-        if visited > MAX_VISITED {
-            return Err(
-                "sandbox could not be applied: the workspace is too large to hide secret files"
-                    .to_owned(),
-            );
-        }
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+    for root in granted_dirs(profile) {
+        if root.starts_with(&profile.workspace) {
+            // Inside the workspace: already walked, or opened with the floor.
             continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            if path.is_dir() {
-                // Session worktrees: a root session is denied the directory, and
-                // walking every tree would spend the visit budget on copies.
-                if path == worktrees {
-                    continue;
-                }
-                if !SKIP_DIRS.contains(&name) {
-                    pending.push(path);
-                }
-                continue;
-            }
-            if profile
-                .protected_read_files
-                .iter()
-                .any(|open| open == &path)
-                || profile
-                    .protected_write_files
-                    .iter()
-                    .any(|open| open == &path)
-            {
-                continue;
-            }
-            if classify_path(&path, Path::new("/")) == AccessClass::ProtectedFile {
-                found.push(path);
-            }
+        }
+        walk.dir(&root)?;
+    }
+    let mut found = walk.found;
+    for dir in contained_credential_dirs(profile) {
+        if !found.contains(&dir) {
+            found.push(dir);
         }
     }
     Ok(found)
+}
+
+/// Every directory the profile mounts beside the workspace.
+///
+/// The toolchain roots are left out: they are read-only language installs, the
+/// container does not mount them, and walking `~/.rustup` would spend the whole
+/// visit budget.
+fn granted_dirs(profile: &Profile) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for path in profile
+        .extra_writes
+        .iter()
+        .chain(&profile.wide_writes)
+        .chain(&profile.wide_reads)
+        .chain(&profile.protected_write_dirs)
+        .chain(&profile.protected_read_dirs)
+    {
+        if path.is_dir() && !dirs.contains(path) {
+            dirs.push(path.clone());
+        }
+    }
+    dirs
+}
+
+/// Credential directories strictly inside the workspace or a granted directory,
+/// that the profile did not open by name.
+fn contained_credential_dirs(profile: &Profile) -> Vec<PathBuf> {
+    // Canonical on both sides, so `~` spelled through a symlink still contains
+    // `~/.ssh`.
+    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let mut roots = vec![canonical(&profile.workspace)];
+    roots.extend(granted_dirs(profile).iter().map(|dir| canonical(dir)));
+    let opened = |dir: &PathBuf| {
+        profile
+            .protected_read_dirs
+            .iter()
+            .chain(&profile.protected_write_dirs)
+            .any(|open| canonical(open) == *dir)
+    };
+    let mut found = Vec::new();
+    for dir in credential_dirs(&profile.home) {
+        if !dir.is_dir() {
+            continue;
+        }
+        let dir = canonical(&dir);
+        if opened(&dir) {
+            continue;
+        }
+        let inside = roots
+            .iter()
+            .any(|root| dir != *root && dir.starts_with(root));
+        if inside && !found.contains(&dir) {
+            found.push(dir);
+        }
+    }
+    found
+}
+
+struct Walk<'a> {
+    profile: &'a Profile,
+    visited: usize,
+    found: Vec<PathBuf>,
+}
+
+impl Walk<'_> {
+    fn dir(&mut self, root: &Path) -> Result<(), String> {
+        let profile = self.profile;
+        let worktrees = crate::agent::worktree::paths::workspace_dir(&profile.workspace);
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            self.visited += 1;
+            if self.visited > MAX_VISITED {
+                return Err(
+                    "sandbox could not be applied: the workspace is too large to hide secret files"
+                        .to_owned(),
+                );
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                    continue;
+                };
+                if path.is_dir() {
+                    // Session worktrees: a root session is denied the directory, and
+                    // walking every tree would spend the visit budget on copies. A
+                    // grant that contains the workspace skips the workspace too: it
+                    // was walked already, or its floor is open.
+                    if path == worktrees || path == profile.workspace {
+                        continue;
+                    }
+                    if !SKIP_DIRS.contains(&name) {
+                        pending.push(path);
+                    }
+                    continue;
+                }
+                if profile
+                    .protected_read_files
+                    .iter()
+                    .any(|open| open == &path)
+                    || profile
+                        .protected_write_files
+                        .iter()
+                        .any(|open| open == &path)
+                {
+                    continue;
+                }
+                if classify_path(&path, Path::new("/")) == AccessClass::ProtectedFile
+                    && !self.found.contains(&path)
+                {
+                    self.found.push(path);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -183,6 +284,75 @@ mod tests {
         // its parent directory, so the generated copy is not in the list either.
         assert_eq!(names, vec![".env".to_owned(), "id_rsa".to_owned()]);
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_floor_applies_inside_a_grant_outside_the_workspace() {
+        let root = scratch_dir("masks-outside-grant");
+        let other = root.join("other-repo");
+        std::fs::create_dir_all(other.join("config")).unwrap();
+        if !try_write(&other.join(".env"), "TOKEN=1") {
+            eprintln!("skipping: this test process is sandboxed against `.env` writes");
+            return;
+        }
+        std::fs::write(other.join("config/server.key"), "key").unwrap();
+        std::fs::write(other.join("README.md"), "docs").unwrap();
+        let workspace = root.join("app");
+        std::fs::create_dir_all(&workspace).unwrap();
+
+        // A worktree session opens its own floor, and still gets the floor in
+        // the grant: the floor applies outside the workspace for every session.
+        for floor in [true, false] {
+            let mut profile = profile(workspace.clone());
+            profile.workspace_floor = floor;
+            profile.wide_reads = vec![other.clone()];
+            let mut found = floor_files(&profile).unwrap();
+            found.sort();
+            assert_eq!(
+                found,
+                vec![other.join(".env"), other.join("config/server.key")],
+                "workspace_floor = {floor}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_credential_directory_inside_a_grant_is_hidden() {
+        let root = scratch_dir("masks-credentials").canonicalize().unwrap();
+        let home = root.join("home");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::create_dir_all(home.join(".robi")).unwrap();
+        let workspace = root.join("app");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let mut profile = profile(workspace);
+        profile.home = home.clone();
+        profile.wide_reads = vec![home.clone()];
+
+        let found = floor_files(&profile).unwrap();
+        assert!(found.contains(&home.join(".ssh")), "{found:?}");
+        assert!(found.contains(&home.join(".robi")), "{found:?}");
+
+        // Opened by name, it stays open.
+        profile.protected_read_dirs = vec![home.join(".ssh")];
+        let found = floor_files(&profile).unwrap();
+        assert!(!found.contains(&home.join(".ssh")), "{found:?}");
+        assert!(found.contains(&home.join(".robi")), "{found:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_workspace_that_is_home_hides_its_credential_directories() {
+        let root = scratch_dir("masks-home-workspace").canonicalize().unwrap();
+        std::fs::create_dir_all(root.join(".aws")).unwrap();
+        let mut profile = profile(root.clone());
+        profile.home = root.clone();
+        profile.workspace_floor = false;
+        // `scratch_dir` also made `.robi`, which as `~/.robi` is Robi's own state.
+        let mut found = floor_files(&profile).unwrap();
+        found.sort();
+        assert_eq!(found, vec![root.join(".aws"), root.join(".robi")]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -94,7 +94,7 @@ flowchart TD
   find -->|stopped| recreate["Remove, create, start, prepare volumes"]
   find -->|missing| create["Create, start, prepare volumes"]
   create --> exec
-  reuse --> fresh{"masks or config changed?"}
+  reuse --> fresh{"mounts or config changed?"}
   fresh -->|yes| recreate
   fresh -->|no| exec["create_exec + start_exec"]
   recreate --> exec
@@ -182,7 +182,7 @@ default  <  global settings  <  workspace sandbox.toml (when sandbox_project_fil
 
 `Sandbox` stores the resolved `Config` it was created with. `exec`
 re-resolves and compares; a changed `Config` marks the container for recreation,
-the same way a changed mask set does. A `memory_mb` raised mid-session therefore
+the same way a changed mount table does. A `memory_mb` raised mid-session therefore
 applies to the next command, not to the running container.
 
 On macOS only the mechanism differs. The settings mean the same thing; the
@@ -392,7 +392,10 @@ and talks to it.
 
 The container is recreated, and the layer with it, when three things change:
 
-- the path mask set, because a new secret file must be hidden;
+- the mount table, because a new secret file must be hidden, a grant or a deny
+  was added or removed, or the session switched between Agent and Ask or Plan.
+  `exec` takes the call's profile every time and rebuilds the table from it, so
+  nothing the session changes after its first command is left out;
 - the resolved `Config`, because memory, cpus, and the image are create-time
   properties;
 - the container is gone, because the daemon restarted or the reaper removed it.
@@ -403,9 +406,10 @@ when the container is created. A tree removed and made again at the same path
 is a new directory the container never mounted, and every exec in the old one
 fails with `chdir to cwd ("/workspace")`.
 
-The first two are cheap to trigger by accident: adding a `.env`, or bumping
-`memory_mb` in `sandbox.toml`, throws away the installed packages and costs a
-reinstall. The cache volumes make that reinstall offline and fast — `pip install`
+The first two are cheap to trigger by accident: adding a `.env`, switching to
+Plan mode and back, approving a call with `read_paths` or `write_paths`, or
+bumping `memory_mb` in `sandbox.toml` throws away the installed packages and
+costs a reinstall. The cache volumes make that reinstall offline and fast — `pip install`
 reads `~/.cache/pip` and `cargo build` reads `~/.cargo/registry` — which is why
 [the caches](#caches) are separate volumes rather than part of the layer.
 
@@ -504,23 +508,30 @@ filesystem and hides most of it.
 
 | Profile field | Container path | Mode |
 |---|---|---|
-| `workspace` | `/workspace` | `rw` for every mode. Ask and Plan are meant to be read-only; see the limitation below |
+| `workspace` | `/workspace` | `rw` in Agent mode, `ro` in Ask and Plan |
 | `workspace/.git` | `/workspace/.git` | `ro`. A nested mount over the workspace; Docker applies the longer destination last |
 | The main checkout's `.git`, for a session worktree | the same absolute host path | `ro`. A worktree's `.git` is a file, `gitdir: <host path>`, pointing under the main `.git`; `host::linked_git_dir` follows it and its `commondir`. Without this mount every `git` command in the tree fails with `not a git repository` |
 | `temp_dir` | not mounted; `/tmp` is a tmpfs | `rw`, private to the container |
-| `extra_writes`, `wide_writes`, `protected_write_*`, session write grants | `/workspace/<relative>` inside the workspace, the same absolute path outside | `rw`. A nested mount over a read-only workspace, used by Plan mode's `.robi/plans` |
+| `extra_writes` | `/workspace/<relative>` inside the workspace, the same absolute path outside | `rw` in every mode. A nested mount over a read-only workspace, used by Plan mode's `.robi/plans` |
+| `wide_writes`, `protected_write_*`, session write grants | same as above | `rw` in Agent mode, `ro` in Ask and Plan, as under `bwrap` |
 | `wide_reads`, `protected_read_*`, session read grants | `/workspace/<relative>` inside the workspace, the same absolute path outside | `ro` |
 | `toolchain_reads` | not mounted | The image supplies the toolchain |
-| `deny_reads`, `deny_writes` inside a mounted tree | masked | See below |
+| `deny_reads` inside a mounted tree | hidden | A file behind `/dev/null`, a directory behind an empty tmpfs, both `ro`. Other sessions' worktrees are one of these |
+| `deny_writes` inside a mounted tree | `ro` | The path bound over itself |
+| Credential directories inside a mounted tree | hidden | `~/.ssh`, `~/.aws`, `~/.kube`, `~/.gnupg`, `~/Library/Keychains`, `~/.robi`, unless the profile opened one by name |
 | Everything else on the host | absent | No mount, no path |
 
-**Limitation.** Ask and Plan are read-only on the OS sandbox. The container
-mounts `/workspace` read-write for those modes too. The mount table is fixed
-at container creation, and a mode switch in the same session reuses that
-container, so a Plan-mode mount left Agent mode unable to delete ordinary
-source files (`Read-only file system`). Until the container is recreated when
-`WriteAccess` changes, every mode gets the Agent write grant. `.git` and the
-secret-file masks stay read-only.
+A deny wins over a grant, as it does under Seatbelt and `bwrap`. A grant at or
+inside a read deny is not mounted. A grant at or inside a write deny is mounted
+read-only. Docker refuses two mounts at one target, so when a deny, a mask, the
+`.git` lock, and a grant name the same path, only the strongest is kept: hidden,
+then read-only, then the later of the open mounts. An approved write grant on
+`.git` is the later one, so it still opens `.git` for that call.
+
+The mount table is fixed when the container is created. `exec` rebuilds it from
+each call's profile and recreates the container when it differs, so a mode
+switch, a new grant, or a new deny applies to the next command. See
+[Container lifetime](#container-lifetime).
 
 Absolute paths outside the workspace are mounted at the same path so a command
 that names one still resolves. Inside the workspace the path changes: the host
@@ -542,17 +553,30 @@ different image gives a binary that links against host libraries the image does
 not have, and it reintroduces the host-toolchain problem. If a project needs a
 tool, it belongs in the image or in the project's own dependencies.
 
-The floor and the `.git` write deny are the one place a deny needs a mount. The
-host walks the workspace with the same `floor_files` function `bwrap` uses, and
-emits one read-only `/dev/null` bind per match. A session in its own worktree
-gets none:
+The floor, the credential directories, the `.git` write deny, and the session
+denies are the places a deny needs a mount. The host walks with the same
+`masks::floor_files` function `bwrap` uses, and emits one read-only `/dev/null`
+bind per file. The walk covers:
+
+- the workspace, unless the session is in its own worktree, which opens the
+  floor inside its tree;
+- every directory granted outside the workspace, for every session. A read
+  grant on `../other-repo` does not open `../other-repo/.env`, as under
+  Seatbelt;
+- every credential directory strictly inside the workspace or a granted
+  directory. A grant of `~` mounts the home directory with `~/.ssh` and the rest
+  hidden.
 
 ```text
 source: /dev/null  target: /workspace/.env    read_only: true
 ```
 
-A directory deny uses an empty read-only tmpfs at the target instead. The walk
-skips `target`, `node_modules`, `dist`, and `vendor`, as it does today.
+A directory uses an empty read-only tmpfs at the target instead. Nothing is
+mounted inside a hidden directory: a mask there would leave an empty mount point,
+and with it the file's name, in the tmpfs. The walk skips `target`,
+`node_modules`, `dist`, and `vendor`, and the 20,000-directory budget covers the
+workspace and the grants together, so a very large grant refuses the command
+with `the workspace is too large to hide secret files`.
 
 Two limits apply:
 
@@ -560,10 +584,12 @@ Two limits apply:
   always a mistake. Above the limit the command is refused with `workspace
   needs N path masks, above the 2000 limit`; the user can delete the files, add
   an explicit allow, or switch the workspace to `mechanism = "os"`.
-- **Time.** The mask set is captured when the container is created. `exec`
-  recomputes it with a cheap walk and compares the result. If a `.env` appeared
+- **Time.** The mount table is captured when the container is created. `exec`
+  rebuilds it with a cheap walk and compares the result. If a `.env` appeared
   since the last call, the container is recreated before the command runs, so a
-  file created mid-session is not readable through a stale mount.
+  file created mid-session is not readable through a stale mount. A background
+  process the agent left running can still read a file created between two
+  calls, before the next call recreates the container.
 
 On macOS a mask still works, because the workspace is inside a shared root by
 definition. An allow outside every shared root cannot be mounted, so it is
@@ -582,12 +608,15 @@ work with user mapping. Use a writable home volume instead:
 
 | Volume | Container path | Environment |
 |---|---|---|
-| `agent_home` | `/home/agent` | `HOME` |
-| `agent_cargo_registry` | `/home/agent/.cargo/registry` | `CARGO_HOME=/home/agent/.cargo` |
-| `agent_cargo_git` | `/home/agent/.cargo/git` | `CARGO_HOME=/home/agent/.cargo` |
-| `agent_pip_cache` | `/home/agent/.cache/pip` | `PIP_CACHE_DIR` |
-| `agent_uv_cache` | `/home/agent/.cache/uv` | `UV_CACHE_DIR` |
-| `agent_npm_cache` | `/home/agent/.npm` | `npm_config_cache` |
+| `robi-<hash>-home` | `/home/agent` | `HOME` |
+| `robi-<hash>-cargo-registry` | `/home/agent/.cargo/registry` | `CARGO_HOME=/home/agent/.cargo` |
+| `robi-<hash>-cargo-git` | `/home/agent/.cargo/git` | `CARGO_HOME=/home/agent/.cargo` |
+| `robi-<hash>-pip-cache` | `/home/agent/.cache/pip` | `PIP_CACHE_DIR` |
+| `robi-<hash>-uv-cache` | `/home/agent/.cache/uv` | `UV_CACHE_DIR` |
+| `robi-<hash>-npm-cache` | `/home/agent/.npm` | `npm_config_cache` |
+
+`<hash>` is the first 12 hex characters of the SHA-256 of the workspace root. A
+session worktree at `<root>/.robi/worktrees/<id>` uses its main checkout's hash.
 
 Declare every volume with `nocopy`, because the image has no content at those
 paths. The nested volumes sit on top of the home volume; Docker orders mounts by
@@ -606,14 +635,27 @@ two sessions on the same repository share it exactly as they share the files.
 `pip install --user` is the case worth calling out. It writes to
 `/home/agent/.local/lib`, which is inside the home volume rather than the
 container layer, so it survives a recreation and a new session. A package
-installed that way is available to every later session until the volume is
-removed. That is convenient and it is also a hidden dependency: a fresh machine
+installed that way is available to every later session in the same workspace
+until the volume is removed. That is convenient and it is also a hidden dependency: a fresh machine
 does not have it. Prefer a project-local venv in the workspace, which is visible
 and reproducible from the repository.
 
-The volumes are global, not per session. Two sessions may read the same registry
-concurrently; Cargo's registry cache is safe for that. Remove a volume only when
-the user asks, with `docker volume rm`.
+The volumes belong to one workspace and are shared by its sessions. Two sessions
+may read the same registry concurrently; Cargo's registry cache is safe for
+that. They are not shared across workspaces, for two reasons:
+
+- **The home volume carries state.** Shell history, tool config, and whatever a
+  `gh auth login` or `npm login` writes in one repository's sandbox would be
+  readable from every other repository's sandbox.
+- **A cache is an input to a build.** Cargo does not re-verify an extracted crate
+  under `registry/src`, and pip reuses a cached wheel. A shared cache would let
+  one repository's sandbox plant a package that another repository's build then
+  runs.
+
+The cost is one download per workspace instead of one per machine. Remove a
+volume only when the user asks, with `docker volume rm`. Volumes named
+`agent_home`, `agent_cargo_registry`, and the like are from the earlier global
+layout, are no longer mounted, and can be removed.
 
 ### Network
 
@@ -954,7 +996,7 @@ setting and quietly do something else with it.
 
 | File | Role |
 |---|---|
-| `sandbox/masks.rs` | The workspace floor. Every mechanism emits this one list, so `bwrap`, Seatbelt, and the container cannot drift apart |
+| `sandbox/masks.rs` | What a mount-based sandbox hides: the floor in the workspace and in grants, and credential directories inside either. `bwrap` and the container emit this one list, so they cannot drift apart |
 | `sandbox/container/config.rs` | The settings layers: `Config`, `Mechanism`, `resolve`, `parse_service`, and the per-command environment |
 | `sandbox/container/host.rs` | The `HostConfig`, its mounts, the UID/GID, and the base environment. Pure construction, so it is testable without a daemon |
 | `sandbox/container/mod.rs` | The lifecycle: preflight, create, exec, streaming, timeout, shutdown, and the per-session registry |
@@ -968,7 +1010,9 @@ talks to the socket, and its logic that is worth testing is `StreamBuffer` and
 Each module's tests cover the behaviour its doc comment claims:
 
 - `masks` — the floor finds a secret file and skips `target/`; an explicit grant
-  wins over the floor.
+  wins over the floor; the floor applies inside a grant outside the workspace,
+  for a worktree session too; a credential directory inside a grant is hidden
+  unless opened by name.
 - `config` — the defaults are `os` with no network; a workspace file overrides only
   the fields it sets; an unacknowledged file contributes nothing; a project file
   cannot name a mechanism; out-of-range values are refused; a service entry needs
@@ -1303,10 +1347,6 @@ only when the user asks, with `docker network rm` or `docker volume rm`.
 
 ## Follow-ups
 
-- **Read-only Ask and Plan mounts.** The container mounts `/workspace`
-  read-write for every mode, because the mount table is fixed at creation and
-  a mode switch reuses the container. Recreate when `WriteAccess` changes, then
-  mount Ask and Plan read-only again, with Plan's nested `.robi/plans` grant.
 - **Full-fidelity logs.** The original stored for `retrieve` is capped at 256
   KiB. A `full_log` field on `CommandOutput`, written by the sandbox to the
   session directory and read by the compressor, would keep a 1 GiB build log

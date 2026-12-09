@@ -113,6 +113,10 @@ Docker API, on macOS as well as Linux; `sandbox_mechanism` selects it. See
 Seatbelt is last-match-wins, and the bubblewrap mounts follow the same
 order: a later rule beats an earlier one. A directory grant is applied, then
 the floor is applied again, so the grant cannot open an `.env` inside it.
+Bubblewrap gets its floor from `masks::floor_files`, which walks the workspace
+and every directory granted outside it, and also hides each credential
+directory below (`~/.ssh` and the rest) that lies inside the workspace or a
+grant. A grant of `~` therefore does not open `~/.ssh` under either mechanism.
 
 Reads start allowed on `/`. Then these trees are denied: `$HOME`, `/Users`,
 `/private`, `/var`, `/tmp`, and `/Volumes`. Then these are allowed again:

@@ -150,16 +150,26 @@ pub fn classify_path(path: &Path, home: &Path) -> AccessClass {
 }
 
 fn credential_dir(path: &Path, home: &Path) -> bool {
+    credential_dirs(home).into_iter().any(|dir| path == dir)
+}
+
+/// The home directories that hold credentials, and Robi's own state.
+///
+/// Every mechanism keeps these closed unless the profile opens one by name.
+/// Seatbelt denies them by subpath. A mount-based mechanism hides each one that
+/// sits inside a mounted directory, so a grant of `~` does not open `~/.ssh`.
+pub fn credential_dirs(home: &Path) -> Vec<PathBuf> {
     [
-        home.join(".ssh"),
-        home.join(".aws"),
-        home.join(".kube"),
-        home.join(".gnupg"),
-        home.join("Library/Keychains"),
-        home.join(".robi"),
+        ".ssh",
+        ".aws",
+        ".kube",
+        ".gnupg",
+        "Library/Keychains",
+        ".robi",
     ]
     .into_iter()
-    .any(|dir| path == dir)
+    .map(|name| home.join(name))
+    .collect()
 }
 
 /// Whether the file name is on the floor: `.env`, `.env.*`, keys, and the rest.

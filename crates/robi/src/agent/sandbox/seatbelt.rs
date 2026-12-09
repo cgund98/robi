@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use super::profile::{NetworkMode, Profile, WriteAccess};
+use super::profile::{credential_dirs, NetworkMode, Profile, WriteAccess};
 
 pub fn seatbelt_policy(profile: &Profile) -> String {
     let read_only = profile.write == WriteAccess::ReadOnly;
@@ -137,20 +137,6 @@ fn outside_denies(home: &Path) -> Vec<String> {
         }
     }
     paths
-}
-
-fn credential_dirs(home: &Path) -> Vec<std::path::PathBuf> {
-    [
-        ".ssh",
-        ".aws",
-        ".kube",
-        ".gnupg",
-        "Library/Keychains",
-        ".robi",
-    ]
-    .into_iter()
-    .map(|name| home.join(name))
-    .collect()
 }
 
 fn git_write_denies(workspace: &Path) -> Vec<std::path::PathBuf> {
