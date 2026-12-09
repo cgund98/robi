@@ -319,7 +319,7 @@ pub struct McpAllow {
 ///
 /// `title` stays unset until something writes one. The model does that after
 /// the first turn, unless create or a rename already supplied one.
-/// Where a session's work lives when the workspace opts into worktrees.
+/// Where a session's work lives when the chat's worktree toggle is on.
 ///
 /// `None` on [`ChatSession`] means the session works in the workspace root. The
 /// four text fields are what the front ends show and what the harness passes to
@@ -409,6 +409,10 @@ pub struct MergeRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_failed: Option<String>,
 }
+
+/// The message on a session that works in the workspace root, which is where a
+/// session starts until its worktree toggle is turned on.
+pub const WORKTREE_ROOT: &str = "This session works in the workspace root";
 
 impl Worktree {
     /// A session that will never have a worktree, and the reason why.

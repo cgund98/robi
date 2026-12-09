@@ -1,10 +1,13 @@
 //! The `[worktrees]` table of `.robi/sandbox.toml`.
 //!
-//! The table's presence is the switch: without it every session works in the
-//! workspace root, as before. It is read whatever `sandbox_project_files` says,
-//! because making a worktree widens nothing. What carries risk is the two setup
+//! The table is optional. Without it a session that asks for a worktree still
+//! gets one, built from [`defaults`]: `base = HEAD`, no include, no setup. The
+//! table says what else to copy and run. What carries risk is the two setup
 //! scripts and the `include` list, and those need their own approval, recorded
 //! by [`Resolved::digest`].
+//!
+//! Which sessions ask is a front-end decision. The new-chat toggle starts off,
+//! so a session works in the workspace root until someone turns it on.
 //!
 //! Every sub-table is `deny_unknown_fields`, so a typo in a field name is an
 //! error rather than a step that silently never runs.
@@ -314,10 +317,16 @@ struct ProjectFile {
     worktrees: Option<WorktreesTable>,
 }
 
+/// The table a workspace with no `[worktrees]` section uses: no include, no
+/// setup, and `HEAD` as the base.
+pub fn defaults(workspace: &Path) -> Resolved {
+    resolve(workspace, WorktreesTable::default()).expect("an empty table has nothing to reject")
+}
+
 /// Read and validate `<workspace>/.robi/sandbox.toml`'s `[worktrees]`.
 ///
-/// `Ok(None)` means the file is absent or has no table. Either way the session
-/// works in the workspace root.
+/// `Ok(None)` means the file is absent or has no table. Callers that need a
+/// table to work from use [`defaults`] in that case.
 pub fn load(workspace: &Path) -> Result<Option<Resolved>, WorktreeConfigError> {
     let path = workspace.join(PROJECT_FILE);
     let text = match std::fs::read_to_string(&path) {
@@ -509,11 +518,22 @@ mod tests {
     }
 
     #[test]
-    fn no_file_and_no_table_both_mean_a_root_session() {
+    fn no_file_and_no_table_both_read_as_absent() {
         let root = scratch("absent");
         assert_eq!(load(&root).unwrap(), None);
         write(&root, "memory_mb = 8192\n");
         assert_eq!(load(&root).unwrap(), None);
+    }
+
+    #[test]
+    fn the_defaults_are_a_bare_worktree_from_head() {
+        let root = scratch("defaults");
+        let table = defaults(&root);
+        assert_eq!(table.base, "HEAD");
+        assert!(!table.needs_approval());
+        assert!(table.include.is_empty());
+        assert!(table.host.is_none());
+        assert!(table.sandbox.is_none());
     }
 
     #[test]

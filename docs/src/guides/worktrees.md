@@ -1,9 +1,15 @@
 # Session worktrees
 
 A workspace can give each chat session its own git worktree and branch, so two
-sessions never edit the same files. Turn it on with a `[worktrees]` table in
-`<workspace>/.robi/sandbox.toml`. The fields and the approval rules are in
-[Worktrees](../design/workspace/worktrees.md).
+sessions never edit the same files. Any git repository works. Give the chat its
+own tree with the worktree switch in the new chat composer, or with `/worktree`
+in the terminal. The switch starts off, so a chat works in the workspace root
+until you turn it on.
+
+A `[worktrees]` table in `<workspace>/.robi/sandbox.toml` adds what a bare tree
+has no way to know: files to copy, and setup to run. Without a table the tree is
+built from the defaults, with `HEAD` as the base and no setup. The fields and the
+approval rules are in [Worktrees](../design/workspace/worktrees.md).
 
 ```toml
 [worktrees]
@@ -141,13 +147,15 @@ Robi ignores that copy for the sandbox values and `[worktrees]`: it reads the
 file in the workspace root, so an edit you have not committed still applies to
 every session.
 
-## Turning the worktree off for one chat
+## Turning the worktree on for one chat
 
-In a workspace with worktrees, the new chat composer has a switch with a branch
-icon, left of the attach button. Turn it off and the chat you start works in the
-workspace root, the way it would with no `[worktrees]` table: no tree, no
-branch, and no slot used. The switch only applies when the chat is created, and
-the app remembers its position on this machine for the next new chat.
+In a git repository, the new chat composer has a switch with a branch icon, left
+of the attach button. It starts off, and a chat started with it off works in the
+workspace root: no tree, no branch, and no slot used. Turn it on and the chat you
+start gets a tree from the `[worktrees]` table, or from the defaults when there
+is no table. The switch only applies when the chat is created, and the app
+remembers its position on this machine for the next new chat. In the terminal,
+`/worktree` does the same for the next chat.
 
 ## When a session uses the workspace root
 

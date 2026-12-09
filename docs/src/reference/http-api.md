@@ -52,7 +52,7 @@ handler that takes 2 seconds or longer is logged at warning with its duration.
 
 | Method | Path | Returns |
 |---|---|---|
-| `POST` | `/api/v1/chat_sessions` | `201` and the new session. |
+| `POST` | `/api/v1/chat_sessions` | `201` and the new session. `{"worktree": true}` gives it its own tree; omitted or `false` keeps to the workspace root. |
 | `GET` | `/api/v1/chat_sessions` | Sessions, optionally filtered by `workspace_id`. |
 | `GET` | `/api/v1/chat_sessions/{id}` | One session. Includes `has_pending_agent` and `turn_display`. |
 | `PATCH` | `/api/v1/chat_sessions/{id}` | Update title, mode, model config, or grants. |

@@ -457,7 +457,7 @@ describe('a first send from the greeting', () => {
     vi.mocked(submitInstruction).mockReset()
   })
 
-  it('sends worktree: false only when the remembered switch is off', async () => {
+  it('sends the remembered switch as it stands', async () => {
     vi.mocked(createSession).mockReset()
     vi.mocked(submitInstruction).mockResolvedValue('accepted')
 
@@ -471,10 +471,11 @@ describe('a first send from the greeting', () => {
     expect(chat.draftWorktree).toBe(false)
 
     chat.setDraftWorktree(true)
+    expect(localStorage.getItem('robi.newChatWorktree')).toBe('on')
     patchChat({ activeSessionId: null, draftSelected: true, busy: false })
     vi.mocked(createSession).mockResolvedValueOnce(row('s-on', 'idle'))
     await chat.sendInstruction('in a tree')
-    expect(vi.mocked(createSession).mock.calls[1][2]).not.toHaveProperty('worktree')
+    expect(vi.mocked(createSession).mock.calls[1][2]).toMatchObject({ worktree: true })
   })
 
   it('stays on the greeting until the server takes the message', async () => {

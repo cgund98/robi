@@ -2224,7 +2224,7 @@ mod tests {
         );
     }
 
-    /// A send to a workspace with a `[worktrees]` table returns before the tree
+    /// A send to a session that asked for a worktree returns before the tree
     /// exists, and the held text runs once, after the background build.
     #[tokio::test]
     async fn a_worktree_send_is_held_and_runs_once_the_tree_is_ready() {

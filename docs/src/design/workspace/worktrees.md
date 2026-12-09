@@ -2,9 +2,13 @@
 
 A workspace can give each chat session its own git worktree. Two sessions then
 run in separate directories, on separate branches, and share no build output and
-no git index. A workspace opts in with a `[worktrees]` table in
-`.robi/sandbox.toml`; without it every session works in the workspace root, as
-before.
+no git index. The `[worktrees]` table in `.robi/sandbox.toml` is optional: it
+says which files to copy and what setup to run, and without it a tree is made
+from the defaults (`base = HEAD`, no include, no setup).
+
+The switch is per session. The new-chat toggle starts off, so every session works
+in the workspace root until someone turns it on, or the terminal runs
+`/worktree`.
 
 The proposal this follows is Claude Code's and Cursor's shape: one tree per
 session, project-defined setup, ignored files copied across by an explicit list,
@@ -53,9 +57,9 @@ A `setup` or `teardown` is either an array of strings, each run with `/bin/sh -c
 or one string naming a script path relative to the workspace root. The first
 failing command stops the rest.
 
-The table's presence is the switch. It is read whatever `sandbox_project_files`
-says, because making a worktree widens nothing; the parts that carry risk are the
-setups and `include`, and those need the approval below.
+The table is read whatever `sandbox_project_files` says, because making a
+worktree widens nothing; the parts that carry risk are the setups and `include`,
+and those need the approval below.
 
 `ProjectFile` in `container/config.rs` accepts `worktrees` only so its
 `deny_unknown_fields` stops refusing the table. `agent/worktree/config.rs` parses
@@ -79,17 +83,24 @@ route adds a digest, which is why a checked-in setup cannot approve itself.
 
 ### Making the tree
 
-A session created with `worktree: false` never reaches the steps below. Create
-stores a `root` record with the reason "Worktree turned off for this session",
-the gate reads `root` and runs the turn in the workspace root, and the session
-holds no slot against `max_worktrees`.
+A session created without `worktree: true` never reaches the steps below.
+Create stores a `root` record with the reason "This session works in the
+workspace root", the gate reads `root` and runs the turn in the workspace root,
+and the session holds no slot against `max_worktrees`. That is the default: the
+new-chat toggle starts off.
+
+A session created with `worktree: true` gets its record before the first send.
+Create calls `Worktrees::request`, which writes the `preparing` record from the
+table, or from `config::defaults` when the workspace has no table. A workspace at
+the cap, or one that cannot hold a tree, records the reason instead, so the create
+still succeeds and the user reads the sentence on the row.
 
 A send to a session in a workspace with `[worktrees]` returns before the tree
 exists. `submit` runs a fast gate, `Worktrees::begin`, and answers `Held` (HTTP
 `202` with `status: "held"`) unless the tree is already `ready`:
 
-1. Read `[worktrees]`. Absent: run in the workspace root. A table that does not
-   parse refuses the submit with `.robi/sandbox.toml: <reason>`.
+1. Read `[worktrees]`. A table that does not parse refuses the submit with
+   `.robi/sandbox.toml: <reason>`.
 2. A workspace that is not a git repository root, sits inside another repository,
    or declares submodules stores state `root` with a `message` naming the reason,
    once. No later send retries.
@@ -356,7 +367,7 @@ the same path as the remove route, snapshot included, and the row's message says
 how many days it was idle.
 
 At startup each process also runs `git worktree prune` in every workspace with a
-`[worktrees]` table.
+`[worktrees]` table or a session that has a tree.
 
 Deleting the session removes the tree. The teardown runs first, and only when the
 current digest is approved and the host setup ran. A branch with commits beyond

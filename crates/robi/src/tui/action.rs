@@ -117,6 +117,9 @@ pub enum Action {
         /// The mode the chat is created in, and its choice.
         mode: AgentMode,
         model_config: ModelConfig,
+        /// Whether the chat gets its own worktree. Off unless `/worktree` was
+        /// run on the landing page.
+        worktree: bool,
     },
     /// Rename a session.
     RenameSession { session: SessionId, title: String },

@@ -33,6 +33,7 @@ pub enum BuiltIn {
     Attach,
     Detach,
     Open,
+    Worktree,
     Worktrees,
     Merge,
 }
@@ -158,6 +159,13 @@ pub const BUILT_INS: &[CommandSpec] = &[
         key: "",
         about: "open a workspace file in your editor",
         built_in: BuiltIn::Open,
+    },
+    CommandSpec {
+        name: "worktree",
+        arg: Arg::None,
+        key: "",
+        about: "give the next chat its own worktree, or take that back",
+        built_in: BuiltIn::Worktree,
     },
     CommandSpec {
         name: "worktrees",
@@ -362,13 +370,15 @@ mod tests {
     #[test]
     fn a_command_with_no_keybinding_prints_no_separator() {
         // `/attach`, `/detach` and `/open` exist only as commands: they need a
-        // path, and a keystroke has nowhere to put one.
+        // path, and a keystroke has nowhere to put one. `/worktree` has no key
+        // because no key was free and it is not a per-turn gesture.
         for spec in BUILT_INS {
             if matches!(
                 spec.built_in,
                 BuiltIn::Attach
                     | BuiltIn::Detach
                     | BuiltIn::Open
+                    | BuiltIn::Worktree
                     | BuiltIn::Worktrees
                     | BuiltIn::Merge
             ) {

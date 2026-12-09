@@ -27,7 +27,8 @@ const LIST_PARALLEL: usize = 4;
 /// Every worktree in a workspace, for the list in both front ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeList {
-    /// The workspace has a `[worktrees]` table.
+    /// The workspace can hold worktrees: it is a git repository, or it already
+    /// has trees or leftovers from them.
     pub enabled: bool,
     /// `worktree_max_per_workspace`.
     pub max: u32,
@@ -112,11 +113,6 @@ impl Worktrees {
     pub async fn list(&self, workspace: WorkspaceId) -> Result<WorktreeList, ServiceError> {
         let workspace_row = self.workspace(workspace).await?;
         let root = canonical(&workspace_row.root);
-        let enabled = self
-            .load(&root)
-            .await
-            .map(|table| table.is_some())
-            .unwrap_or(true);
         let max = self.max_worktrees().await;
         let idle_days = self.idle_days().await;
         let sessions = self
@@ -173,7 +169,9 @@ impl Worktrees {
             Vec::new()
         };
         Ok(WorktreeList {
-            enabled: enabled || !entries.is_empty() || !orphans.is_empty(),
+            // A repository is the only requirement: the `[worktrees]` table
+            // adds setup, not the ability to make a tree.
+            enabled: is_repo || !entries.is_empty() || !orphans.is_empty(),
             max,
             used,
             idle_days,
@@ -481,15 +479,28 @@ impl Worktrees {
     }
 
     /// `git worktree prune` once in every workspace that has a `[worktrees]`
-    /// table. Called at startup; it drops git's records of trees whose
-    /// directories are gone, and touches no directory.
+    /// table or a session with a tree. Called at startup; it drops git's records
+    /// of trees whose directories are gone, and touches no directory.
+    ///
+    /// The session check is what finds a tree in a workspace with no table,
+    /// which is now the common case. It skips `git` in the workspaces that have
+    /// never used a worktree.
     pub async fn prune_records(&self) {
         let Ok(workspaces) = self.sessions.workspaces.list_workspaces().await else {
             return;
         };
         for workspace in workspaces {
             let root = canonical(&workspace.root);
-            if matches!(self.load(&root).await, Ok(Some(_))) {
+            let configured = matches!(self.load(&root).await, Ok(Some(_)));
+            let has_trees = configured
+                || self
+                    .sessions
+                    .repository
+                    .list_chat_sessions(Some(workspace.id))
+                    .await
+                    .map(|sessions| sessions.iter().any(|chat| chat.worktree.is_some()))
+                    .unwrap_or(false);
+            if has_trees {
                 if let Err(err) = git::prune(&root).await {
                     tracing::debug!(root = %root.display(), %err, "git worktree prune failed");
                 }
@@ -597,7 +608,7 @@ pub const PRUNE_FIRST_DELAY: Duration = Duration::from_secs(5 * 60);
 /// Start the idle job on the current runtime. It ends with the process.
 ///
 /// First it drops git's records of trees whose directories are gone, in each
-/// workspace with a `[worktrees]` table. Then, [`PRUNE_FIRST_DELAY`] after
+/// workspace with a `[worktrees]` table or a session that has a tree. Then, [`PRUNE_FIRST_DELAY`] after
 /// start and every [`PRUNE_INTERVAL`] after that, it runs one pass of
 /// [`Worktrees::prune_idle`], skipping the sessions `runtime` is busy with.
 pub fn spawn_idle_job(

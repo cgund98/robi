@@ -1052,6 +1052,7 @@ it is answered with a notice rather than a decision.
 | `/attach` | `<path>` | — | put a file or an image on this message |
 | `/detach` | optional `name` | — | take that attachment off, or every one |
 | `/open` | `<path>` | — | open a workspace file in the configured program |
+| `/worktree` | none | — | give the next chat its own worktree, or take that back |
 | `/worktrees` | none | — | the worktrees list for the open workspace |
 | `/merge` | optional branch | — | the merge view for the open session, targeting that branch or the main checkout's |
 
@@ -1059,9 +1060,9 @@ it is answered with a notice rather than a decision.
 A twin is the discoverable spelling of a key a reader may not know yet, and
 `state/help.rs` prints the pair. `/attach`, `/detach`, and `/open` have a `—` in
 the Key column because what they need is a path, and a keystroke has nowhere to
-put one. `/merge` takes a branch the same way. `/worktrees` is the one exception
-with no argument: every chord worth giving it is taken, and the list is opened
-rarely enough that the command is the way in. They print no key in the menu, because `· ` with nothing after it reads as a
+put one. `/merge` takes a branch the same way. `/worktree` and `/worktrees` are
+the exceptions with no argument: every chord worth giving them is taken, and the
+list is opened rarely enough that the command is the way in. They print no key in the menu, because `· ` with nothing after it reads as a
 column that failed to render.
 
 `Arg` is `None`, `Optional` or `Required` in the table, so `/open <path>`,

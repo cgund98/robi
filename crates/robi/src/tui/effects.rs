@@ -403,6 +403,7 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
             images,
             mode,
             model_config,
+            worktree,
         } => {
             // The landing page's one gesture: create the row, then send into it.
             // Creating first is what makes the row exist at all — the terminal has
@@ -424,6 +425,39 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
             {
                 Ok(session) => session,
                 Err(error) => return ActionOutcome::failed(error.to_string()),
+            };
+            // The toggle starts off, so the row says where this session works
+            // before the gate ever runs. With the toggle on, the harness records
+            // the tree, from the table or from the defaults.
+            let session = if worktree {
+                match &state.worktrees {
+                    Some(worktrees) => match worktrees.request(session.id).await {
+                        Ok(()) => match state
+                            .chat_session_service
+                            .get_chat_session(session.id)
+                            .await
+                        {
+                            Ok(session) => session,
+                            Err(error) => return ActionOutcome::failed(error.to_string()),
+                        },
+                        Err(error) => return ActionOutcome::failed(error.to_string()),
+                    },
+                    None => session,
+                }
+            } else {
+                match state
+                    .chat_session_service
+                    .set_worktree(
+                        session.id,
+                        crate::domain::chat_session::model::Worktree::root(
+                            crate::domain::chat_session::model::WORKTREE_ROOT,
+                        ),
+                    )
+                    .await
+                {
+                    Ok(session) => session,
+                    Err(error) => return ActionOutcome::failed(error.to_string()),
+                }
             };
             let images = match store_images(state, session.id, images).await {
                 Ok(images) => images,

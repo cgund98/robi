@@ -684,9 +684,10 @@ export interface components {
             title?: string | null;
             workspace_id: string;
             /**
-             * @description `false` makes the session work in the workspace root even when
-             *     `.robi/sandbox.toml` has a `[worktrees]` table: no tree is made and none
-             *     counts against the cap. `true` or omitted follows the table.
+             * @description `true` gives the session its own worktree, built from the workspace's
+             *     `[worktrees]` table or from the defaults when there is none. `false` or
+             *     omitted works in the workspace root, which is the default: no tree is
+             *     made and none counts against the cap.
              */
             worktree?: boolean | null;
         };
@@ -1068,7 +1069,10 @@ export interface components {
         };
         /** @description Every worktree in a workspace. */
         WorktreeListBody: {
-            /** @description The workspace has a `[worktrees]` table, or has trees or leftovers. */
+            /**
+             * @description The workspace can hold worktrees: it is a git repository, or it already
+             *     has trees or leftovers from them.
+             */
             enabled: boolean;
             /** @description The branch the main checkout has checked out. Null when detached. */
             host_branch?: string | null;

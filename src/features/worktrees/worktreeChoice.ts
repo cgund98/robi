@@ -1,14 +1,15 @@
 const STORAGE_KEY = 'robi.newChatWorktree'
 
 /**
- * The new-chat worktree switch as last set on this machine. On unless it was
- * turned off: on follows the workspace's `[worktrees]` table.
+ * The new-chat worktree switch as last set on this machine. Off unless it was
+ * turned on: a new chat works in the workspace root until someone asks for a
+ * tree.
  */
 export function readNewChatWorktree(): boolean {
   try {
-    return localStorage.getItem(STORAGE_KEY) !== 'off'
+    return localStorage.getItem(STORAGE_KEY) === 'on'
   } catch {
-    return true
+    return false
   }
 }
 

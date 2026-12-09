@@ -250,6 +250,9 @@ pub struct App {
     draft_model: Option<String>,
     /// The reasoning effort this chat will be created with.
     draft_effort: Option<String>,
+    /// Whether the next chat gets a worktree. Off until `/worktree` turns it
+    /// on, which is the same default as the webview's toggle.
+    draft_worktree: bool,
     /// The models a turn can drive, as the provider filter allows.
     models: Vec<ModelInfo>,
     /// Each mode's inheritable choice, read with the list.
@@ -340,6 +343,7 @@ impl App {
             draft_mode: AgentMode::Agent,
             draft_model: None,
             draft_effort: None,
+            draft_worktree: false,
             models: Vec::new(),
             defaults: None,
             models_generation: 0,
@@ -1306,6 +1310,7 @@ impl App {
                 images: self.composer.pending_images(),
                 mode: self.draft_mode,
                 model_config: self.draft_config(),
+                worktree: self.draft_worktree,
             });
             return;
         }
@@ -1370,6 +1375,7 @@ impl App {
             BuiltIn::Attach => self.attach(run.argument),
             BuiltIn::Detach => self.detach(run.argument),
             BuiltIn::Open => self.open_file(run.argument),
+            BuiltIn::Worktree => self.toggle_worktree(),
             BuiltIn::Worktrees => self.open_worktrees(),
             BuiltIn::Merge => self.merge_open_session(run.argument),
         }
@@ -1564,6 +1570,19 @@ impl App {
             "{} mode",
             crate::tui::state::facts::mode_label(next).to_lowercase()
         )));
+    }
+
+    /// `/worktree`: what the next chat does about its own tree.
+    ///
+    /// Only the next chat: a session's root is decided before its first send and
+    /// does not move after that. Persisted for the process, like the draft mode.
+    fn toggle_worktree(&mut self) {
+        self.draft_worktree = !self.draft_worktree;
+        self.notice = Some(Notice::info(if self.draft_worktree {
+            "the next chat gets its own worktree"
+        } else {
+            "the next chat works in the workspace root"
+        }));
     }
 
     /// Set the mode: the session's row, or the draft.

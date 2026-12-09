@@ -38,8 +38,10 @@ attachments.
 
 When the workspace list reports `enabled`, the greeting's composer shows a
 worktree switch (`role="switch"`, `data-testid worktree-toggle`) just left of
-the attach button. Off sends `worktree: false` on the create post; on sends
-nothing. The position is the store's `draftWorktree`, read from and written to
+the attach button. The switch starts off, so a new chat works in the workspace
+root; turning it on sends `worktree: true` on the create post, which makes a tree
+from the workspace's `[worktrees]` table or from the defaults when there is none.
+The position is the store's `draftWorktree`, read from and written to
 localStorage under `robi.newChatWorktree`, so it holds across new chats and
 reloads. The docked composer of an existing chat does not show it.
 

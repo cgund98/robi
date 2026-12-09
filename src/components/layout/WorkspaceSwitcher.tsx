@@ -78,6 +78,9 @@ export function WorkspaceSwitcher() {
                     value={workspace.id}
                     class={styles.item}
                     title={workspace.root}
+                    // Kobalte leaves a radio item open by default; switching a
+                    // workspace is the menu's only job, so close on it.
+                    closeOnSelect
                   >
                     <FolderIcon open={workspace.id === workspaces.activeWorkspaceId} />
                     <span class={styles.itemCopy}>

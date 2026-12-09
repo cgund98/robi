@@ -1,9 +1,9 @@
 //! One git worktree per chat session.
 //!
-//! A workspace opts in with a `[worktrees]` table in `.robi/sandbox.toml`.
-//! Without it every session works in the workspace root, as before. With it,
-//! each session gets its own worktree and branch, prepared by a host setup and
-//! a sandbox setup before its first turn.
+//! A session opts in with its new-chat toggle, or with `/worktree` in the
+//! terminal. The `[worktrees]` table in `.robi/sandbox.toml` is optional: it
+//! says what to copy and what setup to run, and without it the tree comes from
+//! [`config::defaults`]. A session left off works in the workspace root.
 //!
 //! The design is [docs/src/design/workspace/worktrees.md]. This module holds
 //! the table and the paths; [`session_root`] is the one function every

@@ -195,6 +195,25 @@ async fn the_list_reads_each_tree_and_finds_a_leftover_directory() {
 }
 
 #[tokio::test]
+async fn the_list_is_enabled_in_a_repository_with_no_table() {
+    let root = repo("list-no-table", "");
+    let (worktrees, session) = harness(&root).await;
+    let workspace = worktrees
+        .sessions
+        .get_chat_session(session)
+        .await
+        .unwrap()
+        .workspace_id;
+
+    let list = worktrees.list(workspace).await.unwrap();
+    assert!(
+        list.enabled,
+        "a repository can hold worktrees without a table"
+    );
+    assert!(list.entries.is_empty());
+}
+
+#[tokio::test]
 async fn the_idle_job_removes_old_trees_and_skips_busy_ones() {
     let (_root, worktrees, session, tree) = ready("idle").await;
     std::fs::write(tree.join("a.txt"), "keep me\n").unwrap();

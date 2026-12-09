@@ -364,8 +364,9 @@ function draftConfig(state: ChatState): {
   modelConfig?: ModelConfigBody
   worktree?: boolean
 } {
-  // Only the opt-out is sent: omitted follows the workspace's table.
-  const worktree = state.draftWorktree ? {} : { worktree: false }
+  // Sent every time: the toggle is the only thing that decides whether a
+  // session gets a tree, and the server defaults to the workspace root.
+  const worktree = { worktree: state.draftWorktree }
   const mode = state.draftMode
   const override: { model?: string; reasoning_effort?: string } = {}
   if (state.draftModel) {

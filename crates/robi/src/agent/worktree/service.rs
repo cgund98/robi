@@ -10,9 +10,11 @@
 //! [`Worktrees::remove`] runs from the session delete, before the row goes, so
 //! the worktree record is still there to read.
 //!
-//! Nothing here runs until a workspace has a `[worktrees]` table, and nothing
-//! here runs for a second turn: a session can only ever have one worktree, and
-//! its root does not move after the branch is made.
+//! A session only gets a tree when its new-chat toggle asked for one, so
+//! nothing here runs for a session left off, and nothing runs for a second
+//! turn: a session can only ever have one worktree, and its root does not move
+//! after the branch is made. The `[worktrees]` table is optional; without it the
+//! tree is built from [`config::defaults`].
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,7 +25,9 @@ use crate::agent::sandbox::project_files;
 use crate::agent::sandbox::{NetworkMode, Profile, WriteAccess};
 use crate::agent::worktree::setup::{Hooks, Log};
 use crate::agent::worktree::{config, git, include, paths, setup};
-use crate::domain::chat_session::model::{ChatSession, SetupPhase, Worktree, WorktreeState};
+use crate::domain::chat_session::model::{
+    ChatSession, SetupPhase, Worktree, WorktreeState, WORKTREE_ROOT,
+};
 use crate::domain::chat_session::service::ChatSessionService;
 use crate::domain::error::ServiceError;
 use crate::domain::events::WorktreeProgress;
@@ -484,11 +488,12 @@ impl Worktrees {
             .expect("a parked session has a worktree");
         let workspace = self.workspace(chat.workspace_id).await?;
         let root = canonical(&workspace.root);
-        let Some(table) = self.load(&root).await? else {
-            // Worktrees were turned off since. Work in the root, as a session
-            // made now would.
-            return Ok(Gate::Ready);
-        };
+        // No table means the defaults: the tree this session asked for is still
+        // its to make again.
+        let table = self
+            .load(&root)
+            .await?
+            .unwrap_or_else(|| config::defaults(&root));
         self.check_cap(chat.workspace_id, session).await?;
         if worktree.state == WorktreeState::Merged {
             // `merged into <target> at <sha>` names where to start from.
@@ -551,26 +556,74 @@ impl Worktrees {
         }
     }
 
+    /// Record the tree this session asked for when the user turned the toggle
+    /// on, before its first send.
+    ///
+    /// The workspace needs no `[worktrees]` table: without one the tree is made
+    /// from [`config::defaults`]. A workspace that cannot hold a worktree, or
+    /// one at the cap, records the reason on the row. That way a full cap does
+    /// not fail the create, and the user reads the same sentence they would have
+    /// seen on the send.
+    pub async fn request(&self, session: SessionId) -> Result<(), ServiceError> {
+        let chat = self.sessions.get_chat_session(session).await?;
+        let workspace = self.workspace(chat.workspace_id).await?;
+        let root = canonical(&workspace.root);
+        let (table, configured) = match self.load(&root).await? {
+            Some(table) => (table, true),
+            None => (config::defaults(&root), false),
+        };
+        match self.plan(chat, root, table, configured).await {
+            Ok(_) => Ok(()),
+            Err(ServiceError::Conflict(message)) => {
+                self.sessions
+                    .set_worktree(session, Worktree::root(message))
+                    .await?;
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     /// Record the tree a first send is about to make, or why it cannot have one.
+    ///
+    /// A session with no record and no table works in the workspace root: rows
+    /// written before the toggle existed must not sprout a tree. A table keeps
+    /// the old behaviour, so those rows get the tree the table describes.
     async fn start(&self, chat: ChatSession) -> Result<Gate, ServiceError> {
         let session = chat.id;
         let workspace = self.workspace(chat.workspace_id).await?;
         let root = canonical(&workspace.root);
         let Some(table) = self.load(&root).await? else {
+            self.sessions
+                .set_worktree(session, Worktree::root(WORKTREE_ROOT))
+                .await?;
             return Ok(Gate::Ready);
         };
+        self.plan(chat, root, table, true).await
+    }
+
+    /// Write the preparing record a build starts from, with the branch and the
+    /// base the table or the defaults named.
+    async fn plan(
+        &self,
+        chat: ChatSession,
+        root: PathBuf,
+        table: config::Resolved,
+        configured: bool,
+    ) -> Result<Gate, ServiceError> {
+        let session = chat.id;
 
         // A directory that cannot hold a worktree records that once, with the
         // reason, so no later turn retries and the user learns why.
         if let Some(reason) = refusal(&root).await {
             tracing::info!(%session, %reason, "workspace cannot hold worktrees; running in the root");
+            let message = if configured {
+                format!("Worktrees are on in .robi/sandbox.toml, but {reason}. This session works in the workspace root")
+            } else {
+                format!("This session asked for a worktree, but {reason}. It works in the workspace root")
+            };
             self.sessions
-                .set_worktree(
-                    session,
-                    Worktree::root(format!(
-                        "Worktrees are on in .robi/sandbox.toml, but {reason}. This session works in the workspace root"
-                    )),
-                )
+                .set_worktree(session, Worktree::root(message))
                 .await?;
             return Ok(Gate::Ready);
         }
@@ -609,15 +662,11 @@ impl Worktrees {
         };
         let workspace = self.workspace(chat.workspace_id).await?;
         let root = canonical(&workspace.root);
+        // No table is not an error: the tree is built from the defaults. The
+        // table may also have been removed since the send.
         let table = match self.load(&root).await {
             Ok(Some(table)) => table,
-            Ok(None) => {
-                // The table was removed since the send. Nothing to set up.
-                self.sessions
-                    .set_worktree_state(session, WorktreeState::Ready, None, None)
-                    .await?;
-                return Ok(Preparation::Ready);
-            }
+            Ok(None) => config::defaults(&root),
             Err(err) => return Err(BuildError::Failed(SetupPhase::Create, err.user_message())),
         };
         let path = PathBuf::from(&worktree.path);
@@ -1722,6 +1771,31 @@ pub(crate) mod tests {
             write_table(&root, "[worktrees]\n");
             assert_eq!(worktrees.retry(session).await.unwrap(), Gate::Build);
             assert_eq!(worktrees.build(session).await.unwrap(), Preparation::Ready);
+        }
+
+        #[tokio::test]
+        async fn a_repository_with_no_table_still_makes_the_tree_it_asked_for() {
+            let root = repo("no-table", "");
+            let (worktrees, session) = harness(&root).await;
+            worktrees.request(session).await.unwrap();
+            let asked = row(&worktrees, session).await;
+            assert_eq!(asked.state, WorktreeState::Preparing);
+            assert_eq!(asked.base_ref, "HEAD");
+            assert_eq!(worktrees.begin(session).await.unwrap(), Gate::Build);
+            assert_eq!(worktrees.build(session).await.unwrap(), Preparation::Ready);
+            let ready = row(&worktrees, session).await;
+            assert_eq!(ready.state, WorktreeState::Ready);
+            assert!(Path::new(&ready.path).is_dir(), "{}", ready.path);
+        }
+
+        #[tokio::test]
+        async fn a_session_that_asked_for_nothing_stays_in_the_root_with_no_table() {
+            let root = repo("no-table-off", "");
+            let (worktrees, session) = harness(&root).await;
+            assert_eq!(worktrees.begin(session).await.unwrap(), Gate::Ready);
+            let stayed = row(&worktrees, session).await;
+            assert_eq!(stayed.state, WorktreeState::Root);
+            assert_eq!(stayed.message.as_deref(), Some(WORKTREE_ROOT));
         }
 
         #[tokio::test]

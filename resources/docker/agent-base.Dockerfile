@@ -29,7 +29,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # System packages are the floor: a shell, a way to fetch things, version
 # control, search, archive and diff tools, a C toolchain for native builds, and
-# the three language runtimes whose caches the sandbox declares volumes for.
+# Python. Node and Rust are installed below, from nvm and rustup, because the
+# archive versions lag what the repository builds against.
 # `passwd` is here for groupadd and useradd, which create the agent account
 # below; the ubuntu base image does not include them.
 RUN apt-get update \
@@ -70,8 +71,6 @@ RUN apt-get update \
         python3-pip \
         python3-venv \
         pipx \
-        nodejs \
-        npm \
         iproute2 \
         iputils-ping \
         dnsutils \
@@ -121,8 +120,41 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     && /usr/local/cargo/bin/cargo-clippy --version \
     && /usr/local/cargo/bin/rustfmt --version
 
-# pnpm is not in Ubuntu's archive, and Corepack's bundled version is not
-# guaranteed by the `nodejs` package, so install it from npm.
+# Node comes from nvm, not Ubuntu's archive, which carries a version older than
+# the one the repository builds against. NVM_DIR is a system path rather than
+# ~/.nvm because the harness mounts the home volume over /home/agent, so a copy
+# installed under it at build time would vanish on the first container.
+#
+# NVM_SYMLINK_CURRENT keeps $NVM_DIR/current pointing at whichever version
+# `nvm use` last selected. One PATH entry then stays right across `nvm install`
+# and `nvm use 20`, which a hard-coded versions/node/v24.x/bin path would not.
+# The symlink exists from this layer on, because `nvm install` runs `nvm use`.
+#
+# PROFILE=/dev/null stops the installer editing root's shell profile: the
+# container runs commands as an arbitrary UID with no profile of its own, and
+# `node` on PATH is what has to work, not a sourced nvm.sh.
+#
+# The install tree is made writable so the invoking user can `nvm install`
+# another version at runtime; the sandbox still drops every capability.
+# PATH is extended here for the layers below, which run npm and pnpm before the
+# runtime ENV near the end of the file replaces it with its own list.
+ENV NVM_DIR=/usr/local/nvm \
+    NODE_VERSION=24 \
+    NVM_SYMLINK_CURRENT=true \
+    PATH=/usr/local/nvm/current/bin:${PATH}
+
+RUN mkdir -p "${NVM_DIR}" \
+    && curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh \
+        | PROFILE=/dev/null bash \
+    && . "${NVM_DIR}/nvm.sh" \
+    && nvm install "${NODE_VERSION}" \
+    && nvm alias default "${NODE_VERSION}" \
+    && chmod -R a+rwX "${NVM_DIR}" \
+    && "${NVM_DIR}/current/bin/node" --version \
+    && "${NVM_DIR}/current/bin/npm" --version
+
+# pnpm is not in Ubuntu's archive, so it installs from the npm that ships with
+# the node above, into that node version's bin directory on PATH.
 #
 # PNPM_HOME is /home/agent/.local/bin, which the harness already puts first on
 # PATH, so `pnpm add -g` needs no shell setup. The store stays under
@@ -198,7 +230,7 @@ RUN test -x /usr/sbin/groupadd \
 ENV HOME=/home/agent \
     USER=agent \
     LOGNAME=agent \
-    PATH=/home/agent/.local/bin:/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin \
+    PATH=/home/agent/.local/bin:/usr/local/nvm/current/bin:/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin \
     TMPDIR=/tmp \
     XDG_CACHE_HOME=/home/agent/.cache \
     CARGO_HOME=/home/agent/.cargo

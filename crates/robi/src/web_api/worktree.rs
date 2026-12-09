@@ -373,7 +373,8 @@ pub async fn ask_agent(
 /// Every worktree in a workspace.
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct WorktreeListBody {
-    /// The workspace has a `[worktrees]` table, or has trees or leftovers.
+    /// The workspace can hold worktrees: it is a git repository, or it already
+    /// has trees or leftovers from them.
     pub enabled: bool,
     /// `worktree_max_per_workspace`.
     pub max: u32,

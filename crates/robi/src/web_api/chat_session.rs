@@ -22,9 +22,9 @@ use crate::{
     web_api::state::AppState,
 };
 
-/// The `root` reason for a session created with `worktree: false`.
-pub const WORKTREE_OFF: &str =
-    "Worktree turned off for this session. It works in the workspace root";
+/// The `root` reason for a session created without a worktree, which is every
+/// session unless the toggle asked for one.
+pub const WORKTREE_OFF: &str = crate::domain::chat_session::model::WORKTREE_ROOT;
 
 pub fn router(state: AppState) -> Router {
     Router::new()
@@ -71,10 +71,23 @@ pub async fn create_chat_session(
                 .unwrap_or_default(),
         })
         .await?;
-    // Stored before the first send, so the gate reads `root` and never makes a
-    // tree. Nothing else needs it: a root session runs where any session
-    // without a table runs.
-    let session = if payload.worktree == Some(false) {
+    // The toggle starts off, so a session keeps to the workspace root unless it
+    // asked for a tree. The record is written before the first send, so the gate
+    // reads it instead of deciding again.
+    let session = if payload.worktree == Some(true) {
+        match &state.worktrees {
+            Some(worktrees) => {
+                worktrees.request(session.id).await?;
+                state
+                    .chat_session_service
+                    .get_chat_session(session.id)
+                    .await?
+            }
+            // No harness in this process: the session works in the root, as any
+            // session without a tree does.
+            None => session,
+        }
+    } else {
         state
             .chat_session_service
             .set_worktree(
@@ -82,14 +95,12 @@ pub async fn create_chat_session(
                 crate::domain::chat_session::model::Worktree::root(WORKTREE_OFF.to_owned()),
             )
             .await?
-    } else {
-        session
     };
     tracing::info!(
         session = %session.id,
         workspace = %session.workspace_id,
         mode = session.mode.as_str(),
-        worktree_off = payload.worktree == Some(false),
+        worktree_on = payload.worktree == Some(true),
         "chat session created"
     );
     let running = running_sessions(&state).await;
@@ -405,9 +416,10 @@ pub struct CreateChatSession {
     /// Per-mode session overrides. Omitted keys inherit that mode's setting.
     #[serde(default)]
     pub model_config: Option<ModelConfigBody>,
-    /// `false` makes the session work in the workspace root even when
-    /// `.robi/sandbox.toml` has a `[worktrees]` table: no tree is made and none
-    /// counts against the cap. `true` or omitted follows the table.
+    /// `true` gives the session its own worktree, built from the workspace's
+    /// `[worktrees]` table or from the defaults when there is none. `false` or
+    /// omitted works in the workspace root, which is the default: no tree is
+    /// made and none counts against the cap.
     #[serde(default)]
     pub worktree: Option<bool>,
 }
@@ -589,7 +601,7 @@ pub struct ChatSession {
     pub worktree: Option<WorktreeBody>,
 }
 
-/// Where a session's work lives, when its workspace opts into worktrees.
+/// Where a session's work lives, when the chat's worktree toggle is on.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct WorktreeBody {
     /// Absolute path of the worktree directory.
@@ -787,7 +799,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn worktree_false_creates_a_session_in_the_workspace_root() {
+    async fn a_session_without_the_toggle_works_in_the_workspace_root() {
         use super::{create_chat_session, CreateChatSession, WORKTREE_OFF};
         use axum::Json;
 
@@ -807,23 +819,21 @@ mod tests {
             worktree,
         };
 
-        let (_, Json(off)) = create_chat_session(State(state.clone()), Json(create(Some(false))))
+        for off in [None, Some(false)] {
+            let (_, Json(session)) = create_chat_session(State(state.clone()), Json(create(off)))
+                .await
+                .unwrap();
+            let worktree = session.worktree.expect("a root record");
+            assert_eq!(worktree.state, "root");
+            assert_eq!(worktree.message.as_deref(), Some(WORKTREE_OFF));
+        }
+
+        // This state has no harness, so asking for a tree leaves no record and
+        // the session works in the root.
+        let (_, Json(asked)) = create_chat_session(State(state.clone()), Json(create(Some(true))))
             .await
             .unwrap();
-        let worktree = off.worktree.expect("a root record");
-        assert_eq!(worktree.state, "root");
-        assert_eq!(worktree.message.as_deref(), Some(WORKTREE_OFF));
-
-        for follows_the_table in [None, Some(true)] {
-            let (_, Json(on)) =
-                create_chat_session(State(state.clone()), Json(create(follows_the_table)))
-                    .await
-                    .unwrap();
-            assert!(
-                on.worktree.is_none(),
-                "{follows_the_table:?} wrote a worktree"
-            );
-        }
+        assert!(asked.worktree.is_none());
     }
 
     #[tokio::test]

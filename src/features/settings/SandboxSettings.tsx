@@ -338,8 +338,9 @@ export function SandboxSettings() {
       <section class={styles.section}>
         <h2 class={styles.sectionTitle}>Worktrees</h2>
         <p class={styles.sectionHint}>
-          For workspaces with a `[worktrees]` table in `.robi/sandbox.toml`, where each session gets
-          its own git worktree.
+          Sessions in a git repository can each get their own worktree and branch. A `[worktrees]`
+          table in `.robi/sandbox.toml` adds the setup steps; without one a tree is made from the
+          defaults. The new-chat toggle starts off.
         </p>
         <div class={styles.card}>
           <NumberRow
