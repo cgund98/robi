@@ -6900,7 +6900,7 @@ dependencies = [
 
 [[package]]
 name = "robi"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "async-trait",
  "axum",
@@ -6944,7 +6944,7 @@ dependencies = [
 
 [[package]]
 name = "robi-app"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -6964,7 +6964,7 @@ dependencies = [
 
 [[package]]
 name = "robi-core"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "async-trait",
  "serde",

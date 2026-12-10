@@ -7,7 +7,7 @@
 //! returned and the clock the app passes in, so a test pins both.
 
 use chrono::{DateTime, Utc};
-use robi_core::ids::WorkspaceId;
+use robi_core::ids::{SessionId, WorkspaceId};
 
 use crate::agent::worktree::{Orphan, WorktreeEntry, WorktreeList};
 use crate::domain::chat_session::model::WorktreeState;
@@ -116,6 +116,29 @@ pub fn idle_sentence(days: u32) -> String {
 /// `ready`, `setup failed`, `removed`.
 pub fn state_label(state: WorktreeState) -> String {
     state.as_str().replace('_', " ")
+}
+
+/// The session and the words for a `robi.session.v1.cleanup` frame:
+/// `removing the worktree (3/5)`.
+pub fn cleanup_step(data: &serde_json::Value) -> Option<(SessionId, String)> {
+    let session = uuid::Uuid::parse_str(data["session_id"].as_str()?).ok()?;
+    let step = data["step"].as_str()?;
+    let what = match (step, data["command"].as_str()) {
+        ("teardown", Some(command)) => format!("running {command}"),
+        ("stop", _) => "stopping the turn".to_owned(),
+        ("snapshot", _) => "saving uncommitted work".to_owned(),
+        ("remove_tree", _) => "removing the worktree".to_owned(),
+        ("branch", _) => "cleaning up the branch".to_owned(),
+        ("sandbox", _) => "stopping the sandbox".to_owned(),
+        ("data", _) => "removing chat data".to_owned(),
+        (other, _) => other.to_owned(),
+    };
+    let index = data["index"].as_u64().unwrap_or(0);
+    let total = data["total"].as_u64().unwrap_or(0);
+    Some((
+        SessionId::from_uuid(session),
+        format!("{what} ({index}/{total})"),
+    ))
 }
 
 fn plural(count: usize, one: &str, many: &str) -> String {

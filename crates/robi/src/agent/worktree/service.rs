@@ -25,6 +25,7 @@ use crate::agent::sandbox::project_files;
 use crate::agent::sandbox::{NetworkMode, Profile, WriteAccess};
 use crate::agent::worktree::setup::{Hooks, Log};
 use crate::agent::worktree::{config, git, include, paths, setup};
+use crate::domain::chat_session::cleanup::{CleanupProgress, CleanupStep};
 use crate::domain::chat_session::model::{
     ChatSession, SetupPhase, Worktree, WorktreeState, WORKTREE_ROOT,
 };
@@ -105,12 +106,21 @@ impl WorktreeAction {
 }
 
 /// What removing a worktree did, for the delete result.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Removal {
     pub uncommitted: usize,
     pub commits: usize,
     /// The branch outlived the worktree because it has commits.
     pub kept_branch: bool,
+    /// Steps that failed without stopping the removal.
+    pub warnings: Vec<String>,
+}
+
+/// A teardown that is approved and due to run.
+struct Teardown {
+    commands: Vec<String>,
+    env: Vec<(String, String)>,
+    timeout: std::time::Duration,
 }
 
 /// Why a build stopped. A `Failed` is the user's to read and is stored on the
@@ -148,7 +158,9 @@ impl Worktrees {
     /// `preparing` and left to [`Self::build`].
     pub async fn begin(&self, session: SessionId) -> Result<Gate, ServiceError> {
         let chat = self.sessions.get_chat_session(session).await?;
+        chat.ensure_not_deleting()?;
         match chat.worktree.as_ref().map(|worktree| worktree.state) {
+            Some(WorktreeState::Removing) => Err(removing()),
             Some(WorktreeState::Root) => Ok(Gate::Ready),
             // One `stat` per send: a tree deleted from disk is made again
             // rather than leaving every shell call in a missing directory.
@@ -235,6 +247,15 @@ impl Worktrees {
         session: SessionId,
         action: WorktreeAction,
     ) -> Result<Gate, ServiceError> {
+        let chat = self.sessions.get_chat_session(session).await?;
+        chat.ensure_not_deleting()?;
+        if chat
+            .worktree
+            .as_ref()
+            .is_some_and(|worktree| worktree.state == WorktreeState::Removing)
+        {
+            return Err(removing());
+        }
         match action {
             WorktreeAction::Approve => self.approve(session).await,
             WorktreeAction::Skip | WorktreeAction::ContinueWithoutSetup => self.skip(session).await,
@@ -372,27 +393,40 @@ impl Worktrees {
     ///
     /// The teardown runs first, from the record beside the tree, and only when
     /// it is still approved. A broken teardown is reported and never pins the
-    /// directory on disk.
+    /// directory on disk. Safe to run again after an interruption.
     pub async fn remove(
         &self,
         session: SessionId,
         worktree: &Worktree,
         workspace_root: &Path,
+        progress: &CleanupProgress,
     ) -> Result<Removal, String> {
         let path = PathBuf::from(&worktree.path);
-        let mut removal = Removal::default();
-        if path.exists() {
-            let counts = git::counts(&path, &worktree.base).await.unwrap_or_default();
-            removal.uncommitted = counts.uncommitted;
-            removal.commits = counts.commits;
-            self.teardown(&path, workspace_root).await;
-            git::remove(workspace_root, &path, true)
+        let mut removal = Removal {
+            // Counted from the repository, not the tree: a half-removed tree
+            // cannot answer, and reading that as "no commits" would delete
+            // the branch.
+            commits: commits_to_keep(workspace_root, worktree).await,
+            ..Removal::default()
+        };
+        if !worktree.path.is_empty() && path.exists() {
+            if git::is_worktree(&path).await {
+                removal.uncommitted = git::counts(&path, &worktree.base)
+                    .await
+                    .map(|counts| counts.uncommitted)
+                    .unwrap_or_default();
+            }
+            if let Some(warning) = self.teardown(&path, workspace_root, progress).await {
+                removal.warnings.push(warning);
+            }
+            progress.step(CleanupStep::RemoveTree, None);
+            git::force_remove_tree(workspace_root, &path)
                 .await
                 .map_err(|err| format!("git worktree remove: {err}"))?;
         }
-        let _ = std::fs::remove_file(paths::marker_path(&path));
-        let _ = std::fs::remove_file(paths::log_path(&path));
+        remove_sidecars(&path).await;
         git::delete_ref(workspace_root, &paths::snapshot_ref(session)).await;
+        progress.step(CleanupStep::Branch, None);
         if removal.commits > 0 {
             removal.kept_branch = true;
         } else if !worktree.branch.is_empty() {
@@ -409,6 +443,17 @@ impl Worktrees {
             .set_worktree_state(session, WorktreeState::Removed, None, None)
             .await;
         Ok(removal)
+    }
+
+    /// How many steps [`Self::remove`] reports for this tree.
+    pub async fn removal_steps(&self, worktree: &Worktree, workspace_root: &Path) -> usize {
+        let path = Path::new(&worktree.path);
+        if worktree.path.is_empty() || !path.exists() {
+            // The branch.
+            return 1;
+        }
+        // The teardown commands, the tree, and the branch.
+        self.teardown_steps(path, workspace_root).await + 2
     }
 
     /// Rename the branch once, after the title task wrote the session's title.
@@ -1204,33 +1249,69 @@ impl Worktrees {
             .map_err(|err| ServiceError::Conflict(format!(".robi/sandbox.toml: {err}")))
     }
 
-    pub(super) async fn teardown(&self, worktree: &Path, workspace_root: &Path) {
+    /// Run the approved teardown, reporting each command. Returns a warning
+    /// when it failed; the removal goes on either way.
+    pub(super) async fn teardown(
+        &self,
+        worktree: &Path,
+        workspace_root: &Path,
+        progress: &CleanupProgress,
+    ) -> Option<String> {
+        let teardown = self.planned_teardown(worktree, workspace_root).await?;
+        let on_step = |_: usize, command: &str| {
+            progress.step(CleanupStep::Teardown, Some(command));
+        };
+        let hooks = Hooks {
+            on_step: Some(&on_step),
+            ..Hooks::quiet("[worktrees.host]")
+        };
+        match setup::run(
+            worktree,
+            &teardown.commands,
+            teardown.env,
+            teardown.timeout,
+            &hooks,
+        )
+        .await
+        {
+            Ok(_) => None,
+            Err(err) => {
+                tracing::warn!(%err, "teardown failed");
+                Some(format!("The worktree teardown failed: {err}"))
+            }
+        }
+    }
+
+    /// How many commands [`Self::teardown`] would run.
+    pub(super) async fn teardown_steps(&self, worktree: &Path, workspace_root: &Path) -> usize {
+        self.planned_teardown(worktree, workspace_root)
+            .await
+            .map_or(0, |teardown| teardown.commands.len())
+    }
+
+    /// The teardown due for this tree: the host setup ran, the table still has
+    /// a teardown, and it is the one the user approved.
+    async fn planned_teardown(&self, worktree: &Path, workspace_root: &Path) -> Option<Teardown> {
         if self.setting(keys::WORKTREE_HOST_SETUP).await == Some("off".to_owned()) {
-            return;
+            return None;
         }
         let marker = setup::read_marker(worktree);
         if !marker.host_setup_ran {
-            return;
+            return None;
         }
         let root = workspace_root.to_path_buf();
         let table = match crate::agent::blocking::call(move || config::load(&root)).await {
             Ok(Ok(Some(table))) => table,
-            _ => return,
+            _ => return None,
         };
-        let Some(host) = &table.host else {
-            return;
-        };
-        let Some(teardown) = &host.teardown else {
-            return;
-        };
+        let host = table.host.as_ref()?;
+        let teardown = host.teardown.as_ref()?;
         // A teardown edited since the approval is not run: the digest the user
         // agreed to is not this one.
-        let Ok(digest) = self.digest(&table).await else {
-            return;
-        };
+        let digest = self.digest(&table).await.ok()?;
         if !self.approved(&digest).await {
             tracing::warn!("teardown skipped: the setup changed since it was approved");
-            return;
+            return None;
         }
         let branch = worktree
             .file_name()
@@ -1246,17 +1327,11 @@ impl Worktrees {
             pass_env: &table.pass_env,
             path_entries: &path_entries,
         });
-        if let Err(err) = setup::run(
-            worktree,
-            &teardown.commands(),
+        Some(Teardown {
+            commands: teardown.commands(),
             env,
-            host.timeout,
-            &Hooks::quiet("[worktrees.host]"),
-        )
-        .await
-        {
-            tracing::warn!(%err, "teardown failed");
-        }
+            timeout: host.timeout,
+        })
     }
 
     pub(super) async fn check_cap(
@@ -1283,7 +1358,7 @@ impl Worktrees {
             .await?;
         let live: Vec<&ChatSession> = sessions
             .iter()
-            .filter(|chat| chat.id != session)
+            .filter(|chat| chat.id != session && chat.deleting_at.is_none())
             .filter(|chat| {
                 chat.worktree
                     .as_ref()
@@ -1460,6 +1535,36 @@ pub(super) fn canonical(root: &str) -> PathBuf {
     root.canonicalize().unwrap_or(root)
 }
 
+/// The refusal for a session whose tree is on its way out.
+pub(super) fn removing() -> ServiceError {
+    ServiceError::Conflict("the worktree is being removed. Wait for it to finish".into())
+}
+
+/// How many commits the session's branch holds beyond its base. A count that
+/// cannot be read for a branch that exists is one, so the branch is kept.
+async fn commits_to_keep(workspace_root: &Path, worktree: &Worktree) -> usize {
+    if worktree.branch.is_empty()
+        || worktree.base.is_empty()
+        || !git::branch_exists(workspace_root, &worktree.branch).await
+    {
+        return 0;
+    }
+    git::branch_commits(workspace_root, &worktree.base, &worktree.branch)
+        .await
+        .unwrap_or(1)
+}
+
+/// Delete the marker and the setup log kept beside a tree.
+pub(super) async fn remove_sidecars(worktree: &Path) {
+    let files = [paths::marker_path(worktree), paths::log_path(worktree)];
+    let _ = crate::agent::blocking::call(move || {
+        for file in files {
+            let _ = std::fs::remove_file(file);
+        }
+    })
+    .await;
+}
+
 /// Run blocking filesystem work off the async workers, flattening both errors.
 pub(super) async fn blocking<T, F>(work: F) -> Result<T, String>
 where
@@ -1627,6 +1732,7 @@ pub(crate) mod tests {
     #[test]
     fn a_removed_or_root_worktree_is_not_removed_again() {
         let mut chat = ChatSession {
+            deleting_at: None,
             id: SessionId::new(),
             workspace_id: WorkspaceId::new(),
             title: None,
@@ -1660,6 +1766,7 @@ pub(crate) mod tests {
     #[test]
     fn the_cap_refusal_names_a_session_by_title_and_the_setting() {
         let mut chat = ChatSession {
+            deleting_at: None,
             id: SessionId::new(),
             workspace_id: WorkspaceId::new(),
             title: Some("Fix the login form".into()),

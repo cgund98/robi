@@ -16,6 +16,8 @@ pub struct AppState {
     pub workspace_service: Arc<WorkspaceService>,
     pub chat_session_service: Arc<ChatSessionService>,
     pub chat_message_service: Arc<ChatMessageService>,
+    /// Session deletes and worktree removals running in the background.
+    pub jobs: crate::agent::worktree::jobs::Jobs,
     pub settings_service: Arc<SettingsService>,
     pub event_bus: Arc<EventBus>,
     /// MCP client supervisor. Absent in tests that do not list servers.

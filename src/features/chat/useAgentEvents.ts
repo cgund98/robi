@@ -12,6 +12,7 @@ import { AGENT_EVENT_TYPES, buildAgentEventsStreamUrl, parseEventEnvelope } from
 import { fetchStillCurrent, startFetch } from '../../app/latestFetch'
 import { transcriptCatchUpDue } from './transcriptCatchUp'
 import { noteWorktreeStep } from './worktreeSteps'
+import { clearCleanupStep, noteCleanupStep } from './cleanupSteps'
 
 type DeltaData = {
   session_id?: string
@@ -22,6 +23,8 @@ type DeltaData = {
   title?: string
   /** Display summary on a `robi.session.v1.updated` frame. */
   turn_display?: string
+  /** Cleanup steps that failed, on `robi.session.v1.deleted`. */
+  warnings?: string[]
   delta?: { kind?: string }
   outcome?: { kind?: string; message?: string }
 }
@@ -231,9 +234,25 @@ export function useAgentEvents(): void {
         }
         return
       }
+      case 'robi.session.v1.cleanup': {
+        const id = typeof data?.session_id === 'string' ? data.session_id : sessionId
+        noteCleanupStep(id, data)
+        // A step means a job is running. A row that does not say so missed
+        // its `updated` frame: read it again.
+        const row = chat.sessions.find((session) => session.id === id)
+        if (row && !row.deleting && row.worktree?.state !== 'removing') {
+          void chat.refreshSession(id)
+        }
+        return
+      }
       case 'robi.session.v1.deleted': {
         const id = typeof data?.session_id === 'string' ? data.session_id : null
         if (id) {
+          clearCleanupStep(id)
+          const warnings = Array.isArray(data?.warnings) ? data.warnings : []
+          if (warnings.length > 0) {
+            errors.report(`The chat was deleted, but: ${warnings.join(' ')}`, null)
+          }
           void chat.forgetSession(id)
         }
         return

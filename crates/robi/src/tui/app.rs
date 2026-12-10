@@ -42,8 +42,8 @@ use crate::domain::chat_session::model::{
 };
 use crate::domain::events::{
     EventEnvelope, APP_ERROR, AWAITING_APPROVAL, MCP_STATUS, MESSAGE_ADDED, MESSAGE_DELTA,
-    MESSAGE_UPDATED, SESSION_CREATED, SESSION_DELETED, SESSION_UPDATED, SESSION_WORKTREE,
-    TOOL_CALL_UPDATED, TRANSCRIPT_COMPACTED, TURN_FINISHED, TURN_STARTED,
+    MESSAGE_UPDATED, SESSION_CLEANUP, SESSION_CREATED, SESSION_DELETED, SESSION_UPDATED,
+    SESSION_WORKTREE, TOOL_CALL_UPDATED, TRANSCRIPT_COMPACTED, TURN_FINISHED, TURN_STARTED,
 };
 use crate::domain::workspace::model::Workspace;
 use crate::tui::action::{Action, ActionOutcome};
@@ -218,6 +218,8 @@ pub struct App {
     running: BTreeSet<SessionId>,
     /// Worktree setup steps in flight and the cards' details, per session.
     worktree: WorktreeView,
+    /// The current step of each running delete or worktree removal.
+    cleanups: std::collections::HashMap<SessionId, String>,
     /// Sessions whose "no worktree" reason was already shown once.
     root_noted: BTreeSet<SessionId>,
     /// A rename the service has not answered yet, so a refusal can reopen the
@@ -333,6 +335,7 @@ impl App {
             status: Status::new(),
             running: BTreeSet::new(),
             worktree: WorktreeView::default(),
+            cleanups: Default::default(),
             root_noted: BTreeSet::new(),
             pending_rename: None,
             workspaces_generation: 0,
@@ -3169,13 +3172,45 @@ impl App {
         }
     }
 
+    /// Forget a deleted session's progress, and say what the delete could not
+    /// clean up.
+    fn note_deleted(&mut self, envelope: &EventEnvelope) {
+        if let Some(session) = session_id(envelope) {
+            self.cleanups.remove(&session);
+        }
+        let warnings: Vec<&str> = envelope.data["warnings"]
+            .as_array()
+            .map(|list| list.iter().filter_map(|value| value.as_str()).collect())
+            .unwrap_or_default();
+        if !warnings.is_empty() {
+            self.status
+                .set_error(format!("The chat was deleted, but: {}", warnings.join(" ")));
+        }
+    }
+
+    /// The step a session's delete or worktree removal last reported.
+    pub fn cleanup_text(&self, session: SessionId) -> Option<&str> {
+        self.cleanups.get(&session).map(String::as_str)
+    }
+
     /// One frame from the bus.
     fn on_agent(&mut self, envelope: EventEnvelope) {
         // The list, the header title, and the marks come from the session rows,
         // so any front end's change refetches them. The transcript is untouched:
         // a rename in another window is not a reason to reread the messages.
         match envelope.event_type.as_str() {
+            SESSION_CLEANUP => {
+                if let Some((session, text)) =
+                    crate::tui::state::worktrees::cleanup_step(&envelope.data)
+                {
+                    self.cleanups.insert(session, text);
+                }
+                return;
+            }
             SESSION_CREATED | SESSION_UPDATED | SESSION_DELETED => {
+                if envelope.event_type == SESSION_DELETED {
+                    self.note_deleted(&envelope);
+                }
                 self.load_sessions();
                 if self.worktrees_open() {
                     self.load_worktrees();
@@ -3446,7 +3481,12 @@ impl App {
                 let first = !self.sessions_loaded;
                 self.sessions_loaded = true;
                 let open = self.view.open_session_id;
-                let listed = open.is_some_and(|id| self.sessions.iter().any(|s| s.id == id));
+                // One being deleted from another window is as good as gone.
+                let listed = open.is_some_and(|id| {
+                    self.sessions
+                        .iter()
+                        .any(|s| s.id == id && s.deleting_at.is_none())
+                });
                 if first || !listed {
                     let picked = lifecycle::pick_session(&self.sessions, workspace, open);
                     if picked.is_some() || open.is_some() {
@@ -3498,20 +3538,10 @@ impl App {
                     self.status.clear_error();
                 }
             }
-            ActionOutcome::WorktreeRemoved {
-                session,
-                uncommitted,
-            } => {
-                let _ = session;
-                self.notice = Some(Notice::info(match uncommitted {
-                    0 => "worktree removed; the chat and branch are kept".to_owned(),
-                    1 => {
-                        "worktree removed; 1 uncommitted file is saved for the next send".to_owned()
-                    }
-                    count => format!(
-                        "worktree removed; {count} uncommitted files are saved for the next send"
-                    ),
-                }));
+            ActionOutcome::RemoveAccepted { session: _ } => {
+                self.notice = Some(Notice::info(
+                    "removing the worktree; the chat, the branch, and uncommitted work are kept",
+                ));
                 self.load_sessions();
                 self.load_worktrees();
             }
@@ -3829,11 +3859,17 @@ impl App {
                 }
                 self.notice = None;
             }
-            ActionOutcome::SessionDeleted { session } => {
+            ActionOutcome::DeleteAccepted { session } => {
                 self.status.clear_error();
-                self.sessions.retain(|held| held.id != session);
+                if let Some(held) = self.sessions.iter_mut().find(|held| held.id == session) {
+                    held.deleting_at.get_or_insert_with(chrono::Utc::now);
+                }
                 if self.view.open_session_id == Some(session) {
-                    let next = self.sessions.first().map(|held| held.id);
+                    let next = self
+                        .sessions
+                        .iter()
+                        .find(|held| held.deleting_at.is_none())
+                        .map(|held| held.id);
                     self.select_session(next);
                 }
                 self.reconcile_sessions_view();
@@ -4567,6 +4603,14 @@ impl App {
     }
 
     fn select_session(&mut self, id: Option<SessionId>) {
+        if self
+            .sessions
+            .iter()
+            .any(|held| Some(held.id) == id && held.deleting_at.is_some())
+        {
+            self.notice = Some(Notice::info("that chat is being deleted"));
+            return;
+        }
         let previous = self.view.open_session_id;
         if previous != id {
             self.view.open_session_id = id;

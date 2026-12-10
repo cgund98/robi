@@ -5,14 +5,27 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 use robi_core::ids::SessionId;
 
+use crate::adapters::chat_message::SqliteMessageStore;
+use crate::adapters::session_blobs::SessionBlobs;
+use crate::agent::worktree::git;
+use crate::agent::worktree::jobs::Jobs;
+use crate::agent::worktree::lifecycle::SNAPSHOT_SAVED;
 use crate::agent::worktree::merge::{MergeOptions, MergeStatus, Side, StartPoint};
 use crate::agent::worktree::service::tests::build::{git, harness, repo, row};
 use crate::agent::worktree::{paths, Gate, Preparation, Worktrees};
+use crate::domain::chat_message::service::ChatMessageService;
+use crate::domain::chat_session::cleanup::CleanupProgress;
+use crate::domain::chat_session::lease::{
+    LeaseError, LeaseGuard, LeaseHolder, Locks, MemoryLocks, Resource, Scope,
+};
 use crate::domain::chat_session::model::{MergeStrategy, WorktreeState};
+use crate::domain::chat_session::service::ChatSessionService;
 use crate::domain::settings::keys;
+use crate::web_api::chat_session::tests::RecordingRuntime;
 
 fn out(cwd: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -622,4 +635,177 @@ async fn a_session_created_with_the_worktree_off_never_makes_one() {
         .unwrap()
         .workspace_id;
     assert_eq!(worktrees.list(workspace).await.unwrap().used, 0);
+}
+
+/// The jobs over a harness, with a runtime that runs nothing.
+fn jobs(worktrees: Worktrees) -> (Arc<Worktrees>, Jobs) {
+    let worktrees = Arc::new(worktrees);
+    let url = format!(
+        "sqlite://file:robi-jobs-{}?mode=memory&cache=shared",
+        uuid::Uuid::now_v7().simple()
+    );
+    let pool = Arc::new(
+        sqlx::sqlite::SqlitePoolOptions::new()
+            .connect_lazy(&url)
+            .unwrap(),
+    );
+    let messages = Arc::new(ChatMessageService {
+        namer: None,
+        sessions: Arc::clone(&worktrees.sessions),
+        runtime: Arc::new(RecordingRuntime::new()),
+        store: Arc::new(SqliteMessageStore::new(
+            pool,
+            SessionBlobs::new(std::env::temp_dir().join("robi-jobs-blobs")),
+        )),
+        locks: Arc::new(MemoryLocks::new()),
+    });
+    let jobs = Jobs::new(messages, Some(Arc::clone(&worktrees)));
+    (worktrees, jobs)
+}
+
+#[tokio::test]
+async fn a_removal_job_saves_the_work_and_takes_the_tree() {
+    let (root, worktrees, session, tree) = ready("job-remove").await;
+    std::fs::write(tree.join("a.txt"), "edited\n").unwrap();
+    let (worktrees, jobs) = jobs(worktrees);
+
+    jobs.remove(session).await.unwrap();
+    jobs.wait(session).await;
+
+    assert!(!tree.exists());
+    assert_eq!(row(&worktrees, session).await.state, WorktreeState::Removed);
+    assert!(!out(&root, &["for-each-ref", "refs/robi/snapshots"]).is_empty());
+    let again = jobs.remove(session).await.unwrap_err();
+    assert!(again.user_message().contains("already removed"), "{again}");
+}
+
+#[tokio::test]
+async fn a_send_is_refused_while_the_tree_is_being_removed() {
+    let (_root, worktrees, session, _tree) = ready("job-send-refused").await;
+    worktrees.begin_park(session).await.unwrap();
+    assert_eq!(
+        row(&worktrees, session).await.state,
+        WorktreeState::Removing
+    );
+
+    let refused = worktrees.begin(session).await.unwrap_err();
+    assert!(
+        refused.user_message().contains("being removed"),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
+async fn an_interrupted_removal_is_finished_without_snapshotting_a_half_removed_tree() {
+    let (root, worktrees, session, tree) = ready("job-resume-remove").await;
+    std::fs::write(tree.join("a.txt"), "edited\n").unwrap();
+    // As far as an earlier process got: the work saved, then part of the tree
+    // deleted.
+    worktrees.begin_park(session).await.unwrap();
+    git::snapshot(&tree, &paths::snapshot_ref(session))
+        .await
+        .unwrap();
+    worktrees
+        .sessions
+        .set_worktree_state(
+            session,
+            WorktreeState::Removing,
+            None,
+            Some(SNAPSHOT_SAVED.to_owned()),
+        )
+        .await
+        .unwrap();
+    let saved = out(&root, &["rev-parse", &paths::snapshot_ref(session)]);
+    std::fs::remove_file(tree.join(".git")).unwrap();
+    std::fs::remove_file(tree.join("a.txt")).unwrap();
+    let (worktrees, jobs) = jobs(worktrees);
+
+    jobs.resume_interrupted().await;
+    jobs.wait(session).await;
+
+    assert!(!tree.exists(), "the half-removed tree is still there");
+    assert_eq!(row(&worktrees, session).await.state, WorktreeState::Removed);
+    assert_eq!(
+        out(&root, &["rev-parse", &paths::snapshot_ref(session)]),
+        saved,
+        "the good snapshot was overwritten"
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_half_removed_tree_keeps_a_branch_with_commits() {
+    let (root, worktrees, session, tree) = ready("job-half-delete").await;
+    commit(&tree, "b.txt", "committed\n", "add b");
+    let worktree = row(&worktrees, session).await;
+    std::fs::remove_file(tree.join(".git")).unwrap();
+
+    let removal = worktrees
+        .remove(session, &worktree, &root, &CleanupProgress::silent())
+        .await
+        .unwrap();
+
+    assert!(removal.kept_branch);
+    assert!(!tree.exists());
+    assert!(!out(&root, &["rev-parse", "--verify", &worktree.branch]).is_empty());
+}
+
+#[tokio::test]
+async fn an_interrupted_delete_is_finished_at_the_next_start() {
+    let (_root, worktrees, session, _tree) = ready("job-resume-delete").await;
+    worktrees.sessions.mark_deleting(session).await.unwrap();
+    let refused = worktrees.begin(session).await.unwrap_err();
+    assert!(
+        refused.user_message().contains("being deleted"),
+        "{refused}"
+    );
+    let (worktrees, jobs) = jobs(worktrees);
+
+    jobs.resume_interrupted().await;
+    // A second request while it runs is accepted, not refused.
+    let _ = jobs.delete(session).await;
+    jobs.wait(session).await;
+
+    assert!(worktrees.sessions.get_chat_session(session).await.is_err());
+}
+
+/// Held by another process for the first three asks, then free: a restart where
+/// the old process is still shutting down. Counts the asks.
+struct HeldAtFirst(std::sync::atomic::AtomicUsize);
+
+impl Locks for HeldAtFirst {
+    fn try_acquire(&self, resource: &Resource, scope: Scope) -> Result<LeaseGuard, LeaseError> {
+        if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 3 {
+            return Err(LeaseError::held(resource, LeaseHolder::new(4812, scope)));
+        }
+        Ok(LeaseGuard::noop())
+    }
+
+    fn holder(&self, _resource: &Resource) -> Option<LeaseHolder> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn a_cleanup_still_held_at_startup_is_tried_again() {
+    let (_root, mut worktrees, session, _tree) = ready("job-retry").await;
+    worktrees.sessions.mark_deleting(session).await.unwrap();
+    let sessions = &worktrees.sessions;
+    worktrees.sessions = Arc::new(ChatSessionService {
+        locks: Arc::new(HeldAtFirst(0.into())),
+        repository: Arc::clone(&sessions.repository),
+        workspaces: Arc::clone(&sessions.workspaces),
+        events: None,
+        session_cleaner: None,
+    });
+    let (worktrees, jobs) = jobs(worktrees);
+
+    jobs.resume_interrupted().await;
+
+    for _ in 0..200 {
+        if worktrees.sessions.get_chat_session(session).await.is_err() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the delete was never resumed");
 }

@@ -175,6 +175,35 @@ pub async fn prune(workspace: &Path) -> Result<(), String> {
     run(workspace, &["worktree", "prune"]).await.map(|_| ())
 }
 
+/// Take a worktree off disk, however much of it is left.
+///
+/// `git worktree remove --force` first. It refuses a directory an earlier,
+/// interrupted removal left half deleted, so a directory under
+/// `.robi/worktrees` is then deleted outright and git's record pruned. A tree
+/// the user locked is left alone.
+pub async fn force_remove_tree(workspace: &Path, path: &Path) -> Result<(), String> {
+    let Err(refused) = remove(workspace, path, true).await else {
+        return Ok(());
+    };
+    let managed = crate::agent::worktree::paths::workspace_dir(workspace);
+    let managed = managed.canonicalize().unwrap_or(managed);
+    let inside = path
+        .canonicalize()
+        .is_ok_and(|path| path != managed && path.starts_with(&managed));
+    if refused.contains("locked") || (path.exists() && !inside) {
+        return Err(refused);
+    }
+    if path.exists() {
+        tracing::warn!(err = %refused, path = %path.display(), "git worktree remove failed; deleting the directory");
+        let target = path.to_path_buf();
+        crate::agent::blocking::call(move || std::fs::remove_dir_all(&target))
+            .await
+            .map_err(|err| err.to_string())?
+            .map_err(|err| format!("could not delete {}: {err}", path.display()))?;
+    }
+    prune(workspace).await
+}
+
 /// Whether the branch has an upstream. A pushed branch keeps its name.
 pub async fn has_upstream(worktree: &Path) -> bool {
     run(

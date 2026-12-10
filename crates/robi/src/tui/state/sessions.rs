@@ -188,6 +188,7 @@ mod tests {
 
     fn session(workspace: WorkspaceId, title: Option<&str>) -> ChatSession {
         ChatSession {
+            deleting_at: None,
             id: SessionId::new(),
             workspace_id: workspace,
             title: title.map(str::to_owned),

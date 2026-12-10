@@ -5,6 +5,7 @@
 //! `chat_session.rs`. Everything here refuses while this process runs a turn
 //! on the session or builds its tree, and every step that changes a tree or a
 //! branch runs in its own task, so a closed connection cannot stop it halfway.
+//! Removal also answers before it is done: it is a background job.
 
 use std::sync::Arc;
 
@@ -22,7 +23,9 @@ use crate::agent::worktree::merge::{
 use crate::agent::worktree::{Orphan, WorktreeEntry, WorktreeList, Worktrees};
 use crate::domain::chat_session::model::MergeStrategy;
 use crate::domain::error::ServiceError;
-use crate::web_api::chat_session::{parse_chat_session_id, WorktreeBody, WorktreeDetail};
+use crate::web_api::chat_session::{
+    parse_chat_session_id, JobAccepted, WorktreeBody, WorktreeDetail,
+};
 use crate::web_api::state::AppState;
 use crate::web_api::workspace::parse_workspace_id;
 
@@ -151,22 +154,20 @@ pub async fn remove_orphan(
     path = "/api/v1/chat_sessions/{id}/worktree/remove",
     params(("id" = String, Path, description = "Chat session id")),
     responses(
-        (status = 200, description = "The tree is off disk; the chat and branch are kept", body = RemovedWorktree),
-        (status = 409, description = "A turn, a setup, or a merge is running")
+        (status = 202, description = "The removal has started; the chat and branch are kept. The session's worktree reads `removing` until it is done", body = JobAccepted),
+        (status = 409, description = "A turn, a setup, a merge, or a delete is running")
     )
 )]
 pub async fn remove_worktree(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<RemovedWorktree>, ServiceError> {
+) -> Result<(axum::http::StatusCode, Json<JobAccepted>), ServiceError> {
     let session = parse_chat_session_id(&id)?;
-    idle(&state, session).await?;
-    let worktrees = Arc::clone(harness(&state)?);
-    let parked = to_completion(async move { worktrees.park(session, None).await }).await?;
-    Ok(Json(RemovedWorktree {
-        snapshot: parked.snapshot,
-        uncommitted: parked.uncommitted,
-    }))
+    state.jobs.remove(session).await?;
+    Ok((
+        axum::http::StatusCode::ACCEPTED,
+        Json(JobAccepted::new(session, "remove")),
+    ))
 }
 
 #[axum::debug_handler]
@@ -421,15 +422,6 @@ pub struct OrphanBody {
     pub registered: bool,
     /// Only git's record is left; the directory is gone.
     pub missing: bool,
-}
-
-/// What a removal saved.
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct RemovedWorktree {
-    /// The commit under `refs/robi/snapshots/<session id>` holding the
-    /// uncommitted work. Null when there was none.
-    pub snapshot: Option<String>,
-    pub uncommitted: usize,
 }
 
 /// A commit message for every change in the tree.

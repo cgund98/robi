@@ -3,13 +3,20 @@ import type { WorktreeEntry } from '../../api/worktrees'
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /** States with a tree on disk, or on its way there. They count against the cap. */
-export const HOLDS_A_TREE = new Set(['preparing', 'awaiting_setup', 'ready', 'setup_failed'])
+export const HOLDS_A_TREE = new Set([
+  'preparing',
+  'awaiting_setup',
+  'ready',
+  'setup_failed',
+  'removing'
+])
 
 export const STATE_LABEL: Record<string, string> = {
   preparing: 'Setting up',
   awaiting_setup: 'Waiting for approval',
   ready: 'Ready',
   setup_failed: 'Setup failed',
+  removing: 'Removing',
   removed: 'Removed',
   merged: 'Merged',
   root: 'Workspace root'

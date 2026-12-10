@@ -88,7 +88,7 @@ Rejected alternatives:
 | Query | Rule |
 |---|---|
 | `event_types` | Repeated. Optional. When present, only envelopes whose `type` is in the list. When absent, every agent type. |
-| `session_id` | Optional UUID. When present, only envelopes whose `subject` equals that session id, plus index progress and MCP status whose subject is that session's workspace, session create/update/delete, `robi.app.v1.error`, and `turn_started` / `turn_finished` for any session. Message and tool frames for another session stay off this stream. |
+| `session_id` | Optional UUID. When present, only envelopes whose `subject` equals that session id, plus index progress and MCP status whose subject is that session's workspace, session create/update/delete, worktree and cleanup progress, `robi.app.v1.error`, and `turn_started` / `turn_finished` for any session. Message and tool frames for another session stay off this stream. |
 | `workspace_id` | Optional UUID. The shell always sets this and does not set `session_id`. Every session frame is delivered. Index progress, MCP status, and file changes are limited to this workspace. |
 
 Response headers:
@@ -155,14 +155,15 @@ These are not core `Event`s. Build them with `EventEnvelope::from_payload`.
 |---|---|---|---|---|
 | `robi.session.v1.created` | `robi/session` | session id | `{ "session_id" }` | After a session row is stored |
 | `robi.session.v1.updated` | `robi/session` | session id | `{ "session_id", "title"?, "turn_display"? }` | After any stored field changes, including a generated title. `title` is set when the change is a rename, and when a send named the session from its first message. `turn_display` is set when the display summary changes |
-| `robi.session.v1.deleted` | `robi/session` | session id | `{ "session_id" }` | After the session row is removed |
+| `robi.session.v1.deleted` | `robi/session` | session id | `{ "session_id", "warnings", "kept_branch" }` | After the session row is removed. `warnings` lists cleanup steps that failed; `kept_branch` is the worktree branch left because it has commits, or null |
 | `robi.session.v1.worktree` | `robi/session` | session id | `{ "session_id", "phase", "command", "index", "total", "started_at" }` | Before each worktree setup step runs. `phase` is `create`, `host`, or `sandbox`; `index` counts from 1. The state itself arrives on `robi.session.v1.updated` |
+| `robi.session.v1.cleanup` | `robi/session` | session id | `{ "session_id", "job", "step", "command", "index", "total", "started_at" }` | Before each step of a background delete or worktree removal. `job` is `delete` or `remove`. `step` is `stop`, `snapshot`, `teardown`, `remove_tree`, `branch`, `sandbox`, or `data`. `command` is the teardown command, else null |
 | `robi.app.v1.error` | `robi/app` | `app` | `{ "message" }` | A failure the user should see. `message` is short text. The first publisher is an MCP server that failed to start |
 | `robi.mcp.v1.status` | `robi/mcp` | workspace id | `{ "workspace_id" }` | After an MCP server is marked starting, connected, or failed, and once when the stream opens. The shell refetches `GET /workspaces/{id}/mcp` |
 
-A `session_id` query still delivers these four types, plus `turn_started` and
-`turn_finished` for every session. The four are the session list and
-process-wide failures. The turn pair updates a sidebar row that is not on
+A `session_id` query still delivers the session types and `robi.app.v1.error`
+for every session, plus `turn_started` and `turn_finished`. These are the session
+list, its progress, and process-wide failures. The turn pair updates a sidebar row that is not on
 screen. Message frames for another session stay filtered out.
 
 `outcome` is one of:
@@ -243,7 +244,8 @@ behavior is specified in [chat-ui.md](chat-ui.md).
 | `robi.agent.v1.awaiting_approval` | When the desktop window is not in front, one OS notification for that pause. A click focuses the window and selects the session. See [chat-ui.md](chat-ui.md) |
 | `robi.agent.v1.turn_finished` | When that session is on screen: phase `idle`, then refetch the session and the message list. A `failed` outcome is recorded and drawn under the last row of that transcript until the next instruction is sent, or until the next turn's `pending` display arrives. The banner follows the session: it is there when that chat is opened later. When the desktop window is not in front, the same message is one OS notification; a click focuses the window and selects the session. The refetch does not put the phase back on `thinking` when `has_pending_agent` is still set: the actor clears that flag after this event. A `turn_started` that arrives during the refetch, including the next piece of work, sets `thinking` and the refetch leaves it. When another session is on screen: clear that row's running mark. A `failed` outcome is still recorded for that session and drawn under its transcript the next time the chat is opened, and posted as that same notification when the window is not in front. No transcript fetch |
 | `robi.session.v1.created`, `robi.session.v1.updated` | `GET /chat_sessions/{id}` and replace that session in the list. A title carried on the frame is applied immediately. A frame that carries `turn_display` applies that value to the row immediately and still refetches. A fetch that started before the frame does not overwrite `turn_display` or put the running spinner back on an `awaiting_approval` row. A title-only frame does not refetch. A fetch that started before a title, or before a local insert, does not wipe them. A refetched row replaces the listed one when any shown field differs, the `worktree` object included. The phase is unchanged |
-| `robi.session.v1.deleted` | Drop that session from the list. The phase is unchanged |
+| `robi.session.v1.deleted` | Drop that session from the list. Any `warnings` are shown at the top of the shell. The phase is unchanged |
+| `robi.session.v1.cleanup` | Record the step for that session. The sidebar row, the worktrees list, and the line above the composer name it. When the listed row reads as neither `deleting` nor `removing`, `GET /chat_sessions/{id}` and replace it |
 | `robi.session.v1.worktree` | Record the step for that session. The transcript's setup card names the command and its count from it. When the listed row's worktree is not `preparing`, the row missed its `updated` frame: `GET /chat_sessions/{id}` and replace it |
 | `robi.app.v1.error` | Record `message` and show it at the top of the shell until it is dismissed |
 | `robi.index.v1.progress` | Dropped. The default build publishes none, because nothing takes an index lease, and no client reads it. `--features semantic-index` restores the frames; a client that wants them must add its own reader |

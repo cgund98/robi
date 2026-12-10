@@ -46,6 +46,10 @@ tree's folder, commit there, and push the branch yourself. Deleting the session
 removes the tree, along with any uncommitted changes in it; the delete prompt
 says how many files that is. A branch with commits is kept.
 
+Deleting runs in the background, so a slow teardown does not hold anything up.
+The chat shows as **Deleting…** in the sidebar until it is gone. If you quit
+partway, Robi finishes the next time it starts.
+
 ## Seeing every tree
 
 **Worktrees** in the sidebar, under **Search**, opens the list for the current
@@ -64,6 +68,11 @@ stay. Uncommitted files are saved first and put back when you send another
 message in that session, which makes the tree again. If you delete the folder
 yourself, the next message makes it again too, from the branch; uncommitted
 changes in the deleted folder are gone, and the agent is told so.
+
+Removing also runs in the background, with the current step shown in the list.
+You can send to the session again once it is done. If Robi quits while a
+teardown command is running, the command runs again when it next starts, so
+write teardown commands that are safe to repeat.
 
 Trees idle for `worktree_idle_days` (14 by default) are removed the same way by
 a job that runs every six hours. The list says when each tree is due. Set the

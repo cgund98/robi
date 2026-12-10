@@ -216,20 +216,35 @@ pub async fn update_chat_session(
     path = "/api/v1/chat_sessions/{id}",
     params(("id" = String, Path, description = "Chat session id")),
     responses(
-        (status = 204, description = "Chat session deleted")
+        (status = 202, description = "The delete has started. `robi.session.v1.deleted` says when it is done", body = JobAccepted),
+        (status = 404, description = "Chat session not found"),
+        (status = 409, description = "Another process holds the session")
     )
 )]
 pub async fn delete_chat_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<StatusCode, ServiceError> {
+) -> Result<(StatusCode, Json<JobAccepted>), ServiceError> {
     let id = parse_chat_session_id(&id)?;
-    // Stop a running turn before the row goes. `stop` checks the session exists
-    // and returns after that session's actor has exited, so this is 404 for a
-    // missing session and a no-op for an idle one.
-    state.chat_message_service.stop(id).await?;
-    state.chat_session_service.delete_chat_session(id).await?;
-    Ok(StatusCode::NO_CONTENT)
+    state.jobs.delete(id).await?;
+    Ok((StatusCode::ACCEPTED, Json(JobAccepted::new(id, "delete"))))
+}
+
+/// A cleanup that runs after the response.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct JobAccepted {
+    pub session_id: String,
+    /// `delete` or `remove`.
+    pub job: String,
+}
+
+impl JobAccepted {
+    pub(crate) fn new(session: SessionId, job: &str) -> Self {
+        Self {
+            session_id: session.to_string(),
+            job: job.to_owned(),
+        }
+    }
 }
 
 async fn running_sessions(state: &AppState) -> HashSet<SessionId> {
@@ -304,8 +319,8 @@ pub struct WorktreeDetail {
     pub branch: String,
     pub base: String,
     pub base_ref: String,
-    /// `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`,
-    /// `merged`, or `root`.
+    /// `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removing`,
+    /// `removed`, `merged`, or `root`.
     pub state: String,
     /// `create`, `host`, or `sandbox` while a setup step runs or after it failed.
     pub setup_phase: Option<String>,
@@ -401,6 +416,7 @@ fn to_response(session: DomainChatSession, running: &HashSet<SessionId>) -> Chat
         // a user who turned worktrees on learns why this session did not get one.
         worktree: session.worktree.map(WorktreeBody::from),
         sandbox: SessionSandboxBody::from(session.sandbox),
+        deleting: session.deleting_at.is_some(),
     }
 }
 
@@ -644,6 +660,9 @@ pub struct ChatSession {
     pub worktree: Option<WorktreeBody>,
     /// The sandbox this session runs in. Fixed after create.
     pub sandbox: SessionSandboxBody,
+    /// A delete is running. The session takes no more changes, and goes when it
+    /// finishes.
+    pub deleting: bool,
 }
 
 /// The sandbox a session runs in.
@@ -842,16 +861,18 @@ pub(crate) mod tests {
                 std::env::temp_dir().join(format!("robi-delete-blobs-{}", Uuid::now_v7().simple())),
             ),
         ));
+        let chat_message_service = Arc::new(ChatMessageService {
+            namer: None,
+            sessions: Arc::clone(&sessions),
+            runtime,
+            store,
+            locks: Arc::new(MemoryLocks::new()),
+        });
         AppState {
             workspace_service,
-            chat_session_service: Arc::clone(&sessions),
-            chat_message_service: Arc::new(ChatMessageService {
-                namer: None,
-                sessions,
-                runtime,
-                store,
-                locks: Arc::new(MemoryLocks::new()),
-            }),
+            chat_session_service: sessions,
+            jobs: crate::agent::worktree::jobs::Jobs::new(Arc::clone(&chat_message_service), None),
+            chat_message_service,
             settings_service: Arc::new(SettingsService {
                 store: Arc::new(MemorySettingsStore::new()) as Arc<dyn SettingsStore>,
             }),
@@ -1014,10 +1035,13 @@ pub(crate) mod tests {
             .await
             .unwrap();
 
-        let status = delete_chat_session(State(state.clone()), Path(session.id.to_string()))
-            .await
-            .unwrap();
-        assert_eq!(status, axum::http::StatusCode::NO_CONTENT);
+        let (status, accepted) =
+            delete_chat_session(State(state.clone()), Path(session.id.to_string()))
+                .await
+                .unwrap();
+        assert_eq!(status, axum::http::StatusCode::ACCEPTED);
+        assert_eq!(accepted.job, "delete");
+        state.jobs.wait(session.id).await;
         assert_eq!(runtime.stopped(), vec![session.id]);
         assert!(state
             .chat_session_service

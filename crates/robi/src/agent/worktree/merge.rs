@@ -23,6 +23,7 @@ use robi_core::ids::{SessionId, WorkspaceId};
 use crate::agent::worktree::service::{blocking, canonical, Worktrees};
 use crate::agent::worktree::setup::{self, Log};
 use crate::agent::worktree::{git, paths};
+use crate::domain::chat_session::cleanup::CleanupProgress;
 use crate::domain::chat_session::lease::{Resource, Scope};
 use crate::domain::chat_session::model::{
     ChatSession, MergeRequest, MergeStrategy, Worktree, WorktreeState,
@@ -1015,7 +1016,8 @@ impl Worktrees {
         }
         let push = push_hint(&ctx.root, &merge.target).await;
         if merge.remove {
-            self.teardown(&ctx.tree, &ctx.root).await;
+            self.teardown(&ctx.tree, &ctx.root, &CleanupProgress::silent())
+                .await;
             if let Err(err) = git::remove(&ctx.root, &ctx.tree, true).await {
                 tracing::warn!(%session, %err, "merged worktree was not removed");
             }

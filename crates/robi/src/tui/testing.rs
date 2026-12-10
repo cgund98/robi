@@ -107,6 +107,7 @@ pub fn workspace(name: &str) -> Workspace {
 /// `ChatSession` is one edit for the whole module.
 pub fn session(workspace: WorkspaceId, title: Option<&str>) -> ChatSession {
     ChatSession {
+        deleting_at: None,
         id: SessionId::new(),
         workspace_id: workspace,
         title: title.map(str::to_owned),
@@ -2462,15 +2463,66 @@ fn deleting_the_open_session_opens_the_next_one_and_the_last_leaves_none() {
     }));
     app.take_actions();
 
-    app.update(Msg::Done(ActionOutcome::SessionDeleted { session: first }));
+    app.update(Msg::Done(ActionOutcome::DeleteAccepted { session: first }));
     assert_eq!(app.open_session_id(), Some(second_id));
 
     app.take_actions();
-    app.update(Msg::Done(ActionOutcome::SessionDeleted {
+    app.update(Msg::Done(ActionOutcome::DeleteAccepted {
         session: second_id,
     }));
-    assert_eq!(app.open_session_id(), None, "an empty workspace opens none");
-    assert!(app.sessions().is_empty());
+    assert_eq!(
+        app.open_session_id(),
+        None,
+        "nothing is left to open while both are being deleted"
+    );
+    assert!(app
+        .sessions()
+        .iter()
+        .all(|session| session.deleting_at.is_some()));
+}
+
+#[test]
+fn a_session_being_deleted_shows_its_step_and_cannot_be_opened() {
+    let (mut app, workspace, first) = booted(80, 24);
+    let second = session(workspace, Some("other chat"));
+    let second_id = second.id;
+    let open = app.open_session().expect("a session").clone();
+    let generation = app.sessions_generation();
+    app.update(Msg::Done(ActionOutcome::Sessions {
+        workspace,
+        generation,
+        sessions: vec![open, second],
+        running: Vec::new(),
+    }));
+    app.update(Msg::Done(ActionOutcome::DeleteAccepted {
+        session: second_id,
+    }));
+    app.update(Msg::Agent(
+        EventEnvelope::from_payload(
+            crate::domain::events::SESSION_SOURCE,
+            crate::domain::events::SESSION_CLEANUP,
+            second_id.to_string(),
+            serde_json::json!({
+                "session_id": second_id.to_string(),
+                "job": "delete",
+                "step": "remove_tree",
+                "index": 2,
+                "total": 5,
+            }),
+        )
+        .unwrap(),
+    ));
+
+    press(&mut app, ctrl(KeyCode::Char('s')));
+    let shown = screen(&app, 80, 24);
+    assert!(
+        shown.contains("deleting: removing the worktree (2/5)"),
+        "{shown}"
+    );
+
+    type_text(&mut app, "other");
+    press(&mut app, key(KeyCode::Enter));
+    assert_eq!(app.open_session_id(), Some(first));
 }
 
 #[test]
@@ -3611,7 +3663,7 @@ fn deleting_the_last_session_lands_on_the_greeting_rather_than_a_dead_composer()
     let (mut app, _, session) = restored(80, 24);
     app.take_actions();
 
-    app.update(Msg::Done(ActionOutcome::SessionDeleted { session }));
+    app.update(Msg::Done(ActionOutcome::DeleteAccepted { session }));
     assert_eq!(app.open_session_id(), None);
     assert!(app.landing());
     assert!(screen(&app, 80, 24).contains("Good morning"));
@@ -5995,14 +6047,11 @@ fn x_in_the_worktrees_view_removes_a_tree_or_a_leftover_behind_a_question() {
         }]
     );
 
-    // The removal lands: the footer says what was kept, and the list rereads.
-    app.update(Msg::Done(ActionOutcome::WorktreeRemoved {
-        session,
-        uncommitted: 4,
-    }));
+    // The removal starts: the footer says what is kept, and the list rereads.
+    app.update(Msg::Done(ActionOutcome::RemoveAccepted { session }));
     assert_eq!(
         app.notice().map(|notice| notice.text.as_str()),
-        Some("worktree removed; 4 uncommitted files are saved for the next send")
+        Some("removing the worktree; the chat, the branch, and uncommitted work are kept")
     );
     assert!(app
         .take_actions()

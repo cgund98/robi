@@ -440,19 +440,21 @@ mod tests {
             session_cleaner: None,
         });
         let settings: Arc<dyn SettingsStore> = Arc::new(MemorySettingsStore::new());
+        let chat_message_service = Arc::new(ChatMessageService {
+            namer: None,
+            sessions: Arc::clone(&sessions),
+            runtime: Arc::new(Unused),
+            store: Arc::new(Unused),
+            locks: Arc::new(MemoryLocks::new()),
+        });
         AppState {
             workspace_service: Arc::new(crate::domain::workspace::service::WorkspaceService {
                 repository: Arc::new(crate::domain::workspace::repo::AnyWorkspace),
                 asset_cleaner: None,
             }),
-            chat_session_service: Arc::clone(&sessions),
-            chat_message_service: Arc::new(ChatMessageService {
-                namer: None,
-                sessions,
-                runtime: Arc::new(Unused),
-                store: Arc::new(Unused),
-                locks: Arc::new(MemoryLocks::new()),
-            }),
+            chat_session_service: sessions,
+            jobs: crate::agent::worktree::jobs::Jobs::new(Arc::clone(&chat_message_service), None),
+            chat_message_service,
             settings_service: Arc::new(SettingsService { store: settings }),
             event_bus: Arc::clone(&fanout),
             mcp: None,

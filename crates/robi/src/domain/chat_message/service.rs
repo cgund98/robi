@@ -47,6 +47,7 @@ impl ChatMessageService {
         // The row is read here already, for the `NotFound`, so the title check
         // costs no extra query.
         let chat = self.sessions.get_chat_session(session).await?;
+        chat.ensure_not_deleting()?;
         let outcome = self
             .runtime
             .submit(session, instruction.to_owned(), images, files)
@@ -83,7 +84,10 @@ impl ChatMessageService {
         decision: &str,
         reason: Option<String>,
     ) -> Result<(), ServiceError> {
-        self.sessions.get_chat_session(session).await?;
+        self.sessions
+            .get_chat_session(session)
+            .await?
+            .ensure_not_deleting()?;
         let reject = match decision {
             "approve" => None,
             "reject" => Some(
@@ -111,7 +115,10 @@ impl ChatMessageService {
     /// `Ok` means the actor accepted the job. The rewrite completes later and
     /// announces itself on the `transcript_compacted` event.
     pub async fn compact(&self, session: SessionId) -> Result<(), ServiceError> {
-        self.sessions.get_chat_session(session).await?;
+        self.sessions
+            .get_chat_session(session)
+            .await?
+            .ensure_not_deleting()?;
         self.runtime.compact(session).await
     }
 
@@ -234,6 +241,7 @@ mod tests {
             self.sessions.lock().expect("fake sessions").insert(
                 session,
                 ChatSession {
+                    deleting_at: None,
                     id: session,
                     workspace_id: WorkspaceId::new(),
                     title: None,

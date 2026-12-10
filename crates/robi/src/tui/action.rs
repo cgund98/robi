@@ -360,7 +360,9 @@ pub enum ActionOutcome {
         error: Option<String>,
     },
     SessionRenamed(Box<ChatSession>),
-    SessionDeleted {
+    /// The delete has started. The row reads as deleting until the bus says
+    /// it is gone.
+    DeleteAccepted {
         session: SessionId,
     },
     Mcp {
@@ -467,10 +469,9 @@ pub enum ActionOutcome {
         generation: u64,
         list: Box<WorktreeList>,
     },
-    /// The tree is off disk. `uncommitted` paths were saved for the next send.
-    WorktreeRemoved {
+    /// The worktree removal has started.
+    RemoveAccepted {
         session: SessionId,
-        uncommitted: usize,
     },
     /// The leftover directory is gone.
     OrphanRemoved {
@@ -638,7 +639,7 @@ impl ActionOutcome {
                     session.title.as_deref().unwrap_or("untitled")
                 )
             }
-            ActionOutcome::SessionDeleted { session } => format!("removed {session}"),
+            ActionOutcome::DeleteAccepted { session } => format!("deleting {session}"),
             ActionOutcome::Mcp { servers, .. } => format!("{} server(s)", servers.len()),
             ActionOutcome::McpFocused { .. } => "focusing".to_owned(),
             ActionOutcome::Probed { error } => {
@@ -682,8 +683,8 @@ impl ActionOutcome {
                     list.orphans.len()
                 )
             }
-            ActionOutcome::WorktreeRemoved { uncommitted, .. } => {
-                format!("removed, {uncommitted} uncommitted saved")
+            ActionOutcome::RemoveAccepted { session } => {
+                format!("removing the worktree of {session}")
             }
             ActionOutcome::OrphanRemoved { name } => format!("removed {name}"),
             ActionOutcome::MergePreview { preview, .. } => {

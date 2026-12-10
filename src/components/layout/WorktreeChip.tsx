@@ -9,7 +9,7 @@ import { Check, ChevronDown, ChevronRight, Clipboard, GitBranch } from '../ui/ic
 import styles from './WorktreeChip.module.css'
 
 /** States with a tree on disk, or on its way there. */
-const HOLDS_A_TREE = new Set(['preparing', 'awaiting_setup', 'ready', 'setup_failed'])
+const HOLDS_A_TREE = new Set(['preparing', 'awaiting_setup', 'ready', 'setup_failed', 'removing'])
 /** States with a branch worth naming. `removed` and `merged` show it dimmed. */
 const SHOWN = new Set([...HOLDS_A_TREE, 'removed', 'merged'])
 
@@ -20,6 +20,7 @@ const STATE_LABEL: Record<string, string> = {
   awaiting_setup: 'Waiting for approval',
   ready: 'Ready',
   setup_failed: 'Setup failed',
+  removing: 'Removing',
   removed: 'Removed',
   merged: 'Merged'
 }

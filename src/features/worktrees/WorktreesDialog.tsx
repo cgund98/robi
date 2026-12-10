@@ -9,6 +9,7 @@ import {
   type WorktreeList
 } from '../../api/worktrees'
 import { worktrees } from '../../state/worktreeStore'
+import { cleanupText, clearCleanupStep } from '../chat/cleanupSteps'
 import { RemoveWorktreeDialog } from './RemoveWorktreeDialog'
 import styles from './Worktrees.module.css'
 import {
@@ -24,7 +25,7 @@ import {
 export type WorktreesDialogProps = {
   /** Open a session in the chat pane. The dialog closes first. */
   onOpenSession: (sessionId: string) => void
-  /** Called after a tree is removed, so the session row is read again. */
+  /** Called once a removal has started, so the session row is read again. */
   onRemoved?: (sessionId: string) => void
 }
 
@@ -65,6 +66,7 @@ export function WorktreesDialog(props: WorktreesDialogProps) {
     setBusy(true)
     setRemoveError(null)
     try {
+      clearCleanupStep(entry.session_id)
       await removeWorktree(entry.session_id)
       setRemoving(null)
       props.onRemoved?.(entry.session_id)
@@ -238,11 +240,13 @@ function EntryRow(props: {
   const idle = () => (holdsTree() ? idleText(props.entry.last_active_at, props.now) : null)
   const prune = () => pruneText(props.entry.prune_at, props.now)
   const meta = () =>
-    [STATE_LABEL[state()] ?? state(), idle(), prune()].filter((part) => part).join(' · ')
+    state() === 'removing'
+      ? cleanupText(props.entry.session_id, 'remove')
+      : [STATE_LABEL[state()] ?? state(), idle(), prune()].filter((part) => part).join(' · ')
   const inProgress = () => inProgressText(props.entry.in_progress)
   const canMerge = () =>
     state() === 'ready' && props.entry.on_disk && !props.entry.worktree.merge_target
-  const canRemove = () => state() !== 'removed' && state() !== 'merged'
+  const canRemove = () => !['removing', 'removed', 'merged'].includes(state())
 
   return (
     <li class={styles.row} data-testid="worktree-row">

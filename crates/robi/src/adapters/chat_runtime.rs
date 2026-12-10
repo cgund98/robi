@@ -336,6 +336,8 @@ struct Slot {
     /// A worktree build for this session is running in the background. A
     /// second send replaces the held instruction and starts no second build.
     preparing: bool,
+    /// A delete or a worktree removal is running for this session.
+    cleaning: bool,
 }
 
 /// Orders one session's `turn_display` writes.
@@ -1033,14 +1035,40 @@ impl ChatRuntime for SerializedChatRuntime {
             .lock()
             .await
             .get(&session)
-            .is_some_and(|slot| slot.running || slot.preparing)
+            .is_some_and(|slot| slot.running || slot.preparing || slot.cleaning)
+    }
+
+    async fn set_cleaning(&self, session: SessionId, cleaning: bool) {
+        self.slots
+            .map
+            .lock()
+            .await
+            .entry(session)
+            .or_default()
+            .cleaning = cleaning;
+    }
+
+    async fn wait_for_build(&self, session: SessionId) {
+        loop {
+            let preparing = self
+                .slots
+                .map
+                .lock()
+                .await
+                .get(&session)
+                .is_some_and(|slot| slot.preparing);
+            if !preparing {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
     }
 
     async fn busy_session_ids(&self) -> Vec<SessionId> {
         let slots = self.slots.map.lock().await;
         slots
             .iter()
-            .filter(|(_, slot)| slot.running || slot.preparing)
+            .filter(|(_, slot)| slot.running || slot.preparing || slot.cleaning)
             .map(|(id, _)| *id)
             .collect()
     }
@@ -3069,6 +3097,7 @@ mod tests {
         fn named_option(id: SessionId, title: Option<String>) -> Self {
             let now = chrono::Utc::now();
             let session = ChatSession {
+                deleting_at: None,
                 id,
                 workspace_id: WorkspaceId::new(),
                 title,

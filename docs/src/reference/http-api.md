@@ -64,9 +64,10 @@ handler that takes 2 seconds or longer is logged at warning with its duration.
 | `GET` | `/api/v1/chat_sessions` | Sessions, optionally filtered by `workspace_id`. |
 | `GET` | `/api/v1/chat_sessions/{id}` | One session. Includes `has_pending_agent`, `turn_display`, and `sandbox: {"mechanism", "source"}`. `mechanism` is null until a Default session runs a sandboxed command; `source` is `default` or `override`. The sandbox cannot be changed after create, and `PATCH` ignores the field. |
 | `PATCH` | `/api/v1/chat_sessions/{id}` | Update title, mode, model config, or grants. |
-| `DELETE` | `/api/v1/chat_sessions/{id}` | `204`. Cascades to the session's messages, and removes the session's worktree. |
+| `DELETE` | `/api/v1/chat_sessions/{id}` | `202` `{"session_id", "job": "delete"}`. The session reads `"deleting": true` while its turn is stopped, its worktree and sandbox are removed, and its data is deleted in the background. `robi.session.v1.deleted` says it is gone. `409` when another process holds the session. |
 | `GET` | `/api/v1/chat_sessions/{id}/worktree` | The worktree record, whether its setup is approved, its change counts, the setup commands, the stored `message`, and `log_path`. `404` when the session has none. |
 | `POST` | `/api/v1/chat_sessions/{id}/worktree` | `{"action": "approve" \| "skip" \| "retry" \| "continue_without_setup"}`. Returns once the decision is stored; setup it starts runs in the background, and the held instruction runs when the tree is ready. |
+| `POST` | `/api/v1/chat_sessions/{id}/worktree/remove` | `202` `{"session_id", "job": "remove"}`. Takes the tree off disk in the background, keeping the chat and the branch; the worktree reads `removing` until it is done. `409` while a turn is running, the tree is being built, or a merge is open. |
 
 ## Messages and turns
 
@@ -143,7 +144,8 @@ and `data` is the payload. A keep-alive comment is sent every 15 seconds.
 | `robi.agent.v1.turn_finished` | A turn ended, with an outcome. |
 | `robi.session.v1.created` | A session was created. |
 | `robi.session.v1.updated` | A session's metadata changed. |
-| `robi.session.v1.deleted` | A session was deleted. |
+| `robi.session.v1.deleted` | A session was deleted. Carries `warnings` and `kept_branch`. |
+| `robi.session.v1.cleanup` | A step of a background delete or worktree removal. |
 | `robi.app.v1.error` | A process-level error. |
 
 A `session_id` filter still delivers session lifecycle events and `app.error`.

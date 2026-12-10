@@ -20,7 +20,7 @@ use crate::domain::{
     settings::Mechanism,
 };
 
-const SESSION_COLUMNS: &str = "id, workspace_id, title, path_allow_read, path_allow_write, path_deny_read, path_deny_write, allow_hosts, mcp_allows, mode, model_config, turn_display, created_at, updated_at, last_used_at, worktree_path, worktree_branch, worktree_base, worktree_base_ref, worktree_state, worktree_setup_phase, worktree_message, worktree_phase_started_at, worktree_merge, sandbox_mechanism, sandbox_mechanism_source";
+const SESSION_COLUMNS: &str = "id, workspace_id, title, path_allow_read, path_allow_write, path_deny_read, path_deny_write, allow_hosts, mcp_allows, mode, model_config, turn_display, created_at, updated_at, last_used_at, worktree_path, worktree_branch, worktree_base, worktree_base_ref, worktree_state, worktree_setup_phase, worktree_message, worktree_phase_started_at, worktree_merge, sandbox_mechanism, sandbox_mechanism_source, deleting_at";
 
 fn log_unknown(context: &'static str, err: impl std::fmt::Debug + 'static) -> ServiceError {
     if let Some(sql) = (&err as &dyn std::any::Any).downcast_ref::<sqlx::Error>() {
@@ -63,6 +63,12 @@ fn chat_session_from_row(
         .map_err(|err| log_unknown(context, err))?;
     let worktree = decode_worktree(context, &row)?;
     let sandbox = decode_sandbox(context, &row)?;
+    let deleting_at: Option<String> = row
+        .try_get("deleting_at")
+        .map_err(|err| log_unknown(context, err))?;
+    let deleting_at = deleting_at
+        .map(|at| parse_timestamp(context, &at))
+        .transpose()?;
     let created_at: String = row
         .try_get("created_at")
         .map_err(|err| log_unknown(context, err))?;
@@ -85,6 +91,7 @@ fn chat_session_from_row(
         turn_display,
         worktree,
         sandbox,
+        deleting_at,
         created_at: parse_timestamp(context, &created_at)?,
         updated_at: parse_timestamp(context, &updated_at)?,
         last_used_at: parse_timestamp(context, &last_used_at)?,
@@ -287,6 +294,7 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
             turn_display: TurnDisplay::Idle,
             worktree: None,
             sandbox,
+            deleting_at: None,
             created_at: now,
             updated_at: now,
             last_used_at: now,
@@ -419,6 +427,23 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
             return Err(ServiceError::NotFound(id.to_string()));
         }
 
+        Ok(())
+    }
+
+    async fn set_deleting(
+        &self,
+        id: SessionId,
+        deleting_at: Option<DateTime<Utc>>,
+    ) -> Result<(), ServiceError> {
+        let result = sqlx::query("UPDATE chat_sessions SET deleting_at = ?1 WHERE id = ?2")
+            .bind(deleting_at.map(|at| at.to_rfc3339()))
+            .bind(id.to_string())
+            .execute(self.pool.as_ref())
+            .await
+            .map_err(|err| log_unknown("set_deleting: update", err))?;
+        if result.rows_affected() == 0 {
+            return Err(ServiceError::NotFound(id.to_string()));
+        }
         Ok(())
     }
 

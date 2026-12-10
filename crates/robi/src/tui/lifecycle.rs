@@ -121,21 +121,25 @@ pub fn pick_workspace(
 ///
 /// The remembered one when it is still in this workspace, otherwise the first,
 /// which `list_chat_sessions` orders by `last_used_at` — the most recent
-/// session.
+/// session. One being deleted is never picked.
 pub fn pick_session(
     sessions: &[ChatSession],
     workspace: WorkspaceId,
     preferred: Option<SessionId>,
 ) -> Option<SessionId> {
     if let Some(preferred) = preferred {
-        if sessions
-            .iter()
-            .any(|session| session.id == preferred && session.workspace_id == workspace)
-        {
+        if sessions.iter().any(|session| {
+            session.id == preferred
+                && session.workspace_id == workspace
+                && session.deleting_at.is_none()
+        }) {
             return Some(preferred);
         }
     }
-    sessions.first().map(|session| session.id)
+    sessions
+        .iter()
+        .find(|session| session.deleting_at.is_none())
+        .map(|session| session.id)
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ import { getWorktree, type Worktree } from '../../api/sessions'
 import styles from './DeleteSessionDialog.module.css'
 
 /** States with a tree on disk that the delete removes. */
-const HOLDS_A_TREE = new Set(['preparing', 'awaiting_setup', 'ready', 'setup_failed'])
+const HOLDS_A_TREE = new Set(['preparing', 'awaiting_setup', 'ready', 'setup_failed', 'removing'])
 
 function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`
@@ -80,7 +80,8 @@ export function DeleteSessionDialog(props: {
                   >
                     Its worktree is removed. Branch <code>{worktree().branch}</code> has{' '}
                     {plural(detail()?.commits ?? 0, 'commit', 'commits')} and is kept.
-                  </Show>
+                  </Show>{' '}
+                  This continues in the background.
                 </p>
               </>
             )}

@@ -931,16 +931,18 @@ mod tests {
                 std::env::temp_dir().join(format!("robi-compact-{}", Uuid::now_v7().simple())),
             ),
         ));
+        let chat_message_service = Arc::new(ChatMessageService {
+            namer: None,
+            sessions: Arc::clone(&sessions),
+            runtime,
+            store,
+            locks: Arc::new(MemoryLocks::new()),
+        });
         AppState {
             workspace_service,
-            chat_session_service: Arc::clone(&sessions),
-            chat_message_service: Arc::new(ChatMessageService {
-                namer: None,
-                sessions,
-                runtime,
-                store,
-                locks: Arc::new(MemoryLocks::new()),
-            }),
+            chat_session_service: sessions,
+            jobs: crate::agent::worktree::jobs::Jobs::new(Arc::clone(&chat_message_service), None),
+            chat_message_service,
             settings_service: Arc::new(SettingsService {
                 store: Arc::new(MemorySettingsStore::new()) as Arc<dyn SettingsStore>,
             }),

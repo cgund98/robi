@@ -631,6 +631,11 @@ export interface components {
             /** @description Hosts this session may fetch without another approval card. */
             allow_hosts: string[];
             created_at: string;
+            /**
+             * @description A delete is running. The session takes no more changes, and goes when it
+             *     finishes.
+             */
+            deleting: boolean;
             /** @description True while this session's actor is running. Read from memory, not the database. */
             has_pending_agent: boolean;
             id: string;
@@ -803,6 +808,12 @@ export interface components {
              */
             start_line?: number | null;
         };
+        /** @description A cleanup that runs after the response. */
+        JobAccepted: {
+            /** @description `delete` or `remove`. */
+            job: string;
+            session_id: string;
+        };
         /** @description The MCP JSON files for one workspace. Text is the file on disk. Secrets are not resolved. */
         McpConfig: {
             /** @description True when the stored project hash matches the file's current bytes. */
@@ -936,15 +947,6 @@ export interface components {
             path: string;
             /** @description Git still lists it as a worktree. */
             registered: boolean;
-        };
-        /** @description What a removal saved. */
-        RemovedWorktree: {
-            /**
-             * @description The commit under `refs/robi/snapshots/<session id>` holding the
-             *     uncommitted work. Null when there was none.
-             */
-            snapshot?: string | null;
-            uncommitted: number;
         };
         ResolvePaths: {
             /** @description Candidate paths from a reply, as written. At most 200. */
@@ -1170,8 +1172,8 @@ export interface components {
             /** @description `create`, `host`, or `sandbox` while a setup step runs or after it failed. */
             setup_phase?: string | null;
             /**
-             * @description `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`,
-             *     `merged`, or `root`.
+             * @description `preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removing`,
+             *     `removed`, `merged`, or `root`.
              */
             state: string;
             uncommitted: number;
@@ -1312,8 +1314,24 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Chat session deleted */
-            204: {
+            /** @description The delete has started. `robi.session.v1.deleted` says when it is done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobAccepted"];
+                };
+            };
+            /** @description Chat session not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another process holds the session */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1898,16 +1916,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The tree is off disk; the chat and branch are kept */
-            200: {
+            /** @description The removal has started; the chat and branch are kept. The session's worktree reads `removing` until it is done */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RemovedWorktree"];
+                    "application/json": components["schemas"]["JobAccepted"];
                 };
             };
-            /** @description A turn, a setup, or a merge is running */
+            /** @description A turn, a setup, a merge, or a delete is running */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -160,7 +160,7 @@ async fn health_check() -> &'static str {
         worktree::WorktreeListBody,
         worktree::WorktreeEntryBody,
         worktree::OrphanBody,
-        worktree::RemovedWorktree,
+        chat_session::JobAccepted,
         worktree::CommitWorktree,
         worktree::StartMerge,
         worktree::ContinueMerge,
