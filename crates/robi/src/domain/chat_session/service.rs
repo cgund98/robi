@@ -1,13 +1,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use chrono::Utc;
 use robi_core::ids::{SessionId, WorkspaceId};
 
 use crate::agent::providers::catalog::ModelCatalog;
 use crate::agent::providers::config::{ModelId, ReasoningEffort, OPENCODE_GO_PREFIX};
 use crate::domain::{
     chat_session::{
-        data::SessionDataCleaner,
+        cleanup::{CleanupProgress, CleanupStep},
+        data::{SessionDataCleaner, WorktreeCleanup},
         lease::{Locks, Resource, Scope},
         model::{
             ChatSession, CreateChatSessionCommand, ModeOverride, ModeOverrideUpdate, ModelConfig,
@@ -132,6 +134,7 @@ impl ChatSessionService {
             return self.get_chat_session(command.id).await;
         }
         let id = command.id;
+        self.get_chat_session(id).await?.ensure_not_deleting()?;
         let session = self.repository.update_chat_session(command).await?;
         self.publish(EventEnvelope::session_updated(id));
         Ok(session)
@@ -320,56 +323,135 @@ impl ChatSessionService {
         Ok(skipped)
     }
 
-    /// Delete the row and the data outside it.
+    /// Delete the row and the data outside it, and return once it is done.
     ///
     /// Refused while another process holds the session: the delete unlinks a
     /// directory that process may have open, which is a data-loss race rather
     /// than a stale render.
+    ///
+    /// For callers with nobody waiting on a connection, such as the startup
+    /// prune. A front end goes through the background job, which calls
+    /// [`Self::mark_deleting`] and [`Self::finish_delete`] itself.
     pub async fn delete_chat_session(&self, id: SessionId) -> Result<(), ServiceError> {
         let guard = self
             .locks
             .try_acquire(&Resource::Session(id), Scope::Turn)
             .map_err(|error| error.conflict())?;
-        // The worktree goes while the row is still readable: the delete needs the
-        // path, the branch, and the base commit. A failure is logged and does not
-        // stop the delete, so a broken teardown cannot pin a session either.
-        if let (Some(cleaner), Ok(Some(chat))) = (
-            &self.session_cleaner,
-            self.repository.get_chat_session(id).await,
-        ) {
-            if let Some(worktree) = chat
-                .worktree
-                .as_ref()
-                .filter(|worktree| worktree.state.holds_a_worktree() || worktree.state.is_parked())
-            {
-                let root = match self.workspaces.get_workspace(chat.workspace_id).await {
-                    Ok(Some(workspace)) => Some(std::path::PathBuf::from(workspace.root)),
-                    _ => None,
-                };
-                match root {
-                    Some(root) => {
-                        if let Err(err) = cleaner.remove_worktree(id, worktree, &root).await {
-                            tracing::warn!(%id, %err, "failed to remove the session worktree");
-                        }
-                    }
-                    None => tracing::warn!(
-                        %id,
-                        "worktree left in place: the workspace row could not be read"
-                    ),
-                }
-            }
-        }
-        self.repository.delete_chat_session(id).await?;
-        if let Some(cleaner) = &self.session_cleaner {
-            if let Err(err) = cleaner.remove_session_data(id).await {
-                tracing::warn!(session = %id, %err, "failed to remove session data");
-            }
-        }
-        self.publish(EventEnvelope::session_deleted(id));
+        self.mark_deleting(id).await?;
+        self.finish_delete(id, &CleanupProgress::silent()).await?;
         // Held until the row and the blobs are gone, so a second process cannot
         // start driving a session that is half deleted.
         drop(guard);
         Ok(())
+    }
+
+    /// Record that the session is being deleted. A session already marked is
+    /// left as it is.
+    pub async fn mark_deleting(&self, id: SessionId) -> Result<(), ServiceError> {
+        if self.get_chat_session(id).await?.deleting_at.is_some() {
+            return Ok(());
+        }
+        self.repository.set_deleting(id, Some(Utc::now())).await?;
+        self.publish(EventEnvelope::session_updated(id));
+        Ok(())
+    }
+
+    /// Take the mark back, for a delete that gave up before removing anything.
+    pub async fn clear_deleting(&self, id: SessionId) -> Result<(), ServiceError> {
+        self.repository.set_deleting(id, None).await?;
+        self.publish(EventEnvelope::session_updated(id));
+        Ok(())
+    }
+
+    /// Remove the worktree, the row, and the session's data. The caller holds
+    /// the session's `Turn` lease and has stopped its turn.
+    ///
+    /// Safe to run again after an interruption: every step skips what is
+    /// already gone. A failed cleanup step becomes a warning on the `deleted`
+    /// event and does not stop the delete.
+    pub async fn finish_delete(
+        &self,
+        id: SessionId,
+        progress: &CleanupProgress,
+    ) -> Result<(), ServiceError> {
+        let chat = self.get_chat_session(id).await?;
+        let mut report = WorktreeCleanup::default();
+        // The worktree goes while the row is still readable: the delete needs the
+        // path, the branch, and the base commit.
+        let worktree = chat
+            .worktree
+            .as_ref()
+            .filter(|worktree| worktree.state.holds_a_worktree() || worktree.state.is_parked());
+        if let (Some(cleaner), Some(worktree)) = (&self.session_cleaner, worktree) {
+            match self.workspaces.get_workspace(chat.workspace_id).await {
+                Ok(Some(workspace)) => {
+                    let root = std::path::PathBuf::from(workspace.root);
+                    match cleaner.remove_worktree(id, worktree, &root, progress).await {
+                        Ok(done) => report = done,
+                        Err(err) => {
+                            tracing::warn!(%id, %err, "failed to remove the session worktree");
+                            report.warnings.push(format!(
+                                "The worktree at {} was not removed: {err}",
+                                worktree.path
+                            ));
+                        }
+                    }
+                }
+                _ => {
+                    tracing::warn!(%id, "worktree left in place: the workspace row could not be read");
+                    report.warnings.push(format!(
+                        "The worktree at {} was left in place: its workspace could not be read",
+                        worktree.path
+                    ));
+                }
+            }
+        }
+        // The data before the row: an interrupted delete is found again by its
+        // row, so the row goes last.
+        if let Some(cleaner) = &self.session_cleaner {
+            progress.step(CleanupStep::Sandbox, None);
+            if let Err(err) = cleaner.remove_session_data(id).await {
+                tracing::warn!(session = %id, %err, "failed to remove session data");
+                report
+                    .warnings
+                    .push(format!("Some session data was not removed: {err}"));
+            }
+        }
+        progress.step(CleanupStep::Data, None);
+        self.repository.delete_chat_session(id).await?;
+        self.publish(EventEnvelope::session_deleted(
+            id,
+            &report.warnings,
+            report.kept_branch.as_deref(),
+        ));
+        Ok(())
+    }
+
+    /// How many steps [`Self::finish_delete`] will report for this session.
+    pub async fn delete_steps(&self, id: SessionId) -> usize {
+        let Ok(chat) = self.get_chat_session(id).await else {
+            return 0;
+        };
+        let Some(cleaner) = &self.session_cleaner else {
+            return 1;
+        };
+        let worktree = chat
+            .worktree
+            .as_ref()
+            .filter(|worktree| worktree.state.holds_a_worktree() || worktree.state.is_parked());
+        let tree_steps = match (
+            worktree,
+            self.workspaces.get_workspace(chat.workspace_id).await,
+        ) {
+            (Some(worktree), Ok(Some(workspace))) => {
+                cleaner
+                    .worktree_steps(worktree, std::path::Path::new(&workspace.root))
+                    .await
+            }
+            _ => 0,
+        };
+        // The sandbox release, then the data.
+        tree_steps + 2
     }
 
     /// Drop sessions past [`MAX_SESSIONS_PER_WORKSPACE`], least recently used first.
@@ -379,7 +461,11 @@ impl ChatSessionService {
     pub async fn prune_excess_sessions(&self) -> Result<usize, ServiceError> {
         let sessions = self.repository.list_chat_sessions(None).await?;
         let mut by_workspace: HashMap<WorkspaceId, Vec<SessionId>> = HashMap::new();
-        for session in sessions {
+        // A session already being deleted does not count against the limit.
+        for session in sessions
+            .into_iter()
+            .filter(|session| session.deleting_at.is_none())
+        {
             by_workspace
                 .entry(session.workspace_id)
                 .or_default()
@@ -567,6 +653,7 @@ mod tests {
         ) -> Result<ChatSession, ServiceError> {
             let now = Utc::now();
             let session = ChatSession {
+                deleting_at: None,
                 id: SessionId::new(),
                 workspace_id: command.workspace_id,
                 title: command.title,
@@ -1148,6 +1235,7 @@ mod tests {
 
     fn session_at(workspace_id: WorkspaceId, last_used_at: chrono::DateTime<Utc>) -> ChatSession {
         ChatSession {
+            deleting_at: None,
             id: SessionId::new(),
             workspace_id,
             title: None,

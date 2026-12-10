@@ -3,6 +3,7 @@ import { Cog, GitBranch, MagnifyingGlass, PencilSquare, Squares } from '../ui/ic
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 
 import { sessionDisplayTitle, type ChatSession } from '../../api/sessions'
+import { cleanupText } from '../../features/chat/cleanupSteps'
 import styles from './Sidebar.module.css'
 import { sessionMark, type SessionMark } from './recents'
 import { SessionSearchDialog } from './SessionSearchDialog'
@@ -11,7 +12,7 @@ import { workspaces } from '../../state/workspaceStore'
 import { worktrees } from '../../state/worktreeStore'
 
 /** Worktree states with a tree on disk, or on its way there. */
-const HOLDS_A_TREE = new Set(['preparing', 'awaiting_setup', 'ready', 'setup_failed'])
+const HOLDS_A_TREE = new Set(['preparing', 'awaiting_setup', 'ready', 'setup_failed', 'removing'])
 
 /** Rows the column shows before it asks for a click. */
 const INITIAL_VISIBLE = 5
@@ -182,7 +183,7 @@ export function Sidebar(props: SidebarProps) {
       </div>
       <SessionSearchDialog
         open={searchOpen()}
-        sessions={props.sessions}
+        sessions={props.sessions.filter((session) => !session.deleting)}
         activeSessionId={props.activeSessionId}
         draftSelected={props.draftSelected}
         phaseBySession={props.phaseBySession}
@@ -225,64 +226,88 @@ function SessionRow(props: {
   }
 
   return (
-    <li class={styles.sessionRow}>
+    <Show when={!props.session.deleting} fallback={<DeletingRow session={props.session} />}>
+      <li class={styles.sessionRow}>
+        <button
+          type="button"
+          class={`${styles.sessionButton} ${props.active ? styles.sessionButtonActive : ''}`}
+          onClick={() => props.onSelect(props.session.id)}
+          title={
+            props.mark === 'running'
+              ? `${label()} (running)`
+              : props.mark === 'awaiting'
+                ? `${label()} (needs approval)`
+                : label()
+          }
+          aria-label={
+            props.mark === 'running'
+              ? `${title()}, agent running`
+              : props.mark === 'awaiting'
+                ? `${title()}, waiting on approval`
+                : undefined
+          }
+          aria-current={props.active ? 'page' : undefined}
+          disabled={props.disabled}
+        >
+          <Mark kind={props.mark} />
+          <span class={styles.sessionTitle}>{title()}</span>
+          <Show when={tree()}>
+            {(branch) => (
+              <span
+                class={`${styles.treeMark} ${branch().removed ? styles.treeMarkRemoved : ''}`}
+                data-testid="session-tree-mark"
+                aria-hidden="true"
+              >
+                <GitBranch size={12} />
+              </span>
+            )}
+          </Show>
+        </button>
+        <div class={styles.sessionActions}>
+          <button
+            type="button"
+            class={styles.sessionAction}
+            onClick={() => props.onRename(props.session.id)}
+            disabled={props.disabled}
+            title="Rename"
+            aria-label={`Rename ${title()}`}
+          >
+            ✎
+          </button>
+          <button
+            type="button"
+            class={styles.sessionAction}
+            onClick={() => props.onDelete(props.session.id)}
+            disabled={props.disabled}
+            title="Delete"
+            aria-label={`Delete ${title()}`}
+          >
+            ×
+          </button>
+        </div>
+      </li>
+    </Show>
+  )
+}
+
+/** A session on its way out: not selectable, with how far the delete has got. */
+function DeletingRow(props: { session: ChatSession }) {
+  const title = () => sessionDisplayTitle(props.session)
+  const progress = () => cleanupText(props.session.id, 'delete')
+
+  return (
+    <li class={styles.sessionRow} data-testid="session-deleting">
       <button
         type="button"
-        class={`${styles.sessionButton} ${props.active ? styles.sessionButtonActive : ''}`}
-        onClick={() => props.onSelect(props.session.id)}
-        title={
-          props.mark === 'running'
-            ? `${label()} (running)`
-            : props.mark === 'awaiting'
-              ? `${label()} (needs approval)`
-              : label()
-        }
-        aria-label={
-          props.mark === 'running'
-            ? `${title()}, agent running`
-            : props.mark === 'awaiting'
-              ? `${title()}, waiting on approval`
-              : undefined
-        }
-        aria-current={props.active ? 'page' : undefined}
-        disabled={props.disabled}
+        class={styles.sessionButton}
+        title={`${title()}\n${progress()}`}
+        aria-label={`${title()}, being deleted`}
+        disabled
       >
-        <Mark kind={props.mark} />
+        <RunningSpinner />
         <span class={styles.sessionTitle}>{title()}</span>
-        <Show when={tree()}>
-          {(branch) => (
-            <span
-              class={`${styles.treeMark} ${branch().removed ? styles.treeMarkRemoved : ''}`}
-              data-testid="session-tree-mark"
-              aria-hidden="true"
-            >
-              <GitBranch size={12} />
-            </span>
-          )}
-        </Show>
+        <span class={styles.deletingNote}>Deleting…</span>
       </button>
-      <div class={styles.sessionActions}>
-        <button
-          type="button"
-          class={styles.sessionAction}
-          onClick={() => props.onRename(props.session.id)}
-          disabled={props.disabled}
-          title="Rename"
-          aria-label={`Rename ${title()}`}
-        >
-          ✎
-        </button>
-        <button
-          type="button"
-          class={styles.sessionAction}
-          onClick={() => props.onDelete(props.session.id)}
-          disabled={props.disabled}
-          title="Delete"
-          aria-label={`Delete ${title()}`}
-        >
-          ×
-        </button>
-      </div>
     </li>
   )
 }

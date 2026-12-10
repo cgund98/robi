@@ -313,7 +313,8 @@ touches `AppState`, and it is the only place a `.await` exists:
 | `Stop` / `Compact` | `chat_message_service.stop` / `.compact` |
 | `Reload` | `chat_message_service.list_messages` |
 | `LoadMessage` | `chat_message_service.get_message` |
-| `RenameSession` / `DeleteSession` / `StartSession` | `chat_session_service.*`; `StartSession` creates the row and submits the first message in one effect, and a delete stops the turn first, as the route does |
+| `RenameSession` / `StartSession` | `chat_session_service.*`; `StartSession` creates the row and submits the first message in one effect |
+| `DeleteSession` / `RemoveWorktree` | `jobs.delete` / `jobs.remove`, the background jobs the routes start. The outcome says the work was accepted; `robi.session.v1.cleanup` reports its steps |
 | `LoadWorkspaces` / `CreateWorkspace` / `DeleteWorkspace` | `workspace_service.*`; a delete closes that workspace's MCP connections |
 | `LoadSessions` | `list_chat_sessions` plus `running_session_ids` |
 | `LoadMcp` / `FocusMcp` | `mcp.status` / `mcp.focus`, the peer of `GET`/`POST /workspaces/{id}/mcp` |
@@ -438,6 +439,10 @@ uncommitted files its worktree will lose, whether its branch is removed or kept
 because it has commits, and a running turn. The worktree counts come from a
 `LoadWorktree` sent when the question opens, and the line gains them when they
 land.
+
+A session being deleted stays in the overlay as `deleting: <step> (n/total)` and
+cannot be opened. If it was the open one, the next session is opened at once. A
+tree being removed shows its step in the worktrees list.
 
 The confirmation is its own mode rather than a flag on the list because the list's
 field owns printable keys: `y` would otherwise be a character in a filter and an

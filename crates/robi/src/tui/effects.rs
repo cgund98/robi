@@ -297,8 +297,7 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
             },
             Err(message) => ActionOutcome::WorktreeFailed { session, message },
         },
-        Action::RemoveWorktree { session }
-        | Action::CommitTree { session, .. }
+        Action::CommitTree { session, .. }
         | Action::MergeStart { session, .. }
         | Action::MergeContinue { session, .. }
         | Action::MergeAbort { session }
@@ -506,25 +505,21 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
                 },
             }
         }
-        Action::DeleteSession { session } => {
-            // Stop before the row goes, as `DELETE /chat_sessions/{id}` does. A
-            // no-op for an idle session, so the delete is not conditional.
-            if let Err(error) = state.chat_message_service.stop(session).await {
-                return ActionOutcome::DeleteFailed {
-                    message: error.to_string(),
-                };
-            }
-            match state
-                .chat_session_service
-                .delete_chat_session(session)
-                .await
-            {
-                Ok(()) => ActionOutcome::SessionDeleted { session },
-                Err(error) => ActionOutcome::DeleteFailed {
-                    message: error.to_string(),
-                },
-            }
-        }
+        // Both run as background jobs, as their HTTP routes do: the outcome
+        // says the work started, and the bus says how it goes.
+        Action::DeleteSession { session } => match state.jobs.delete(session).await {
+            Ok(()) => ActionOutcome::DeleteAccepted { session },
+            Err(error) => ActionOutcome::DeleteFailed {
+                message: error.to_string(),
+            },
+        },
+        Action::RemoveWorktree { session } => match state.jobs.remove(session).await {
+            Ok(()) => ActionOutcome::RemoveAccepted { session },
+            Err(error) => ActionOutcome::WorktreeFailed {
+                session,
+                message: error.user_message(),
+            },
+        },
         Action::LoadMcp {
             workspace,
             generation,
@@ -688,16 +683,6 @@ async fn tree_write(
         },
     };
     match action {
-        Action::RemoveWorktree { session } => match worktrees.park(session, None).await {
-            Ok(parked) => ActionOutcome::WorktreeRemoved {
-                session,
-                uncommitted: parked.uncommitted,
-            },
-            Err(error) => ActionOutcome::WorktreeFailed {
-                session,
-                message: error.user_message(),
-            },
-        },
         Action::CommitTree { session, message } => {
             match worktrees.commit_tree_changes(session, &message).await {
                 Ok(()) => ActionOutcome::TreeCommitted { session },

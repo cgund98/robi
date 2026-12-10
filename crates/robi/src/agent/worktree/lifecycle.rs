@@ -14,8 +14,9 @@ use chrono::{DateTime, Utc};
 use futures_util::stream::{self, StreamExt};
 use robi_core::ids::{SessionId, WorkspaceId};
 
-use crate::agent::worktree::service::{blocking, canonical, Worktrees};
+use crate::agent::worktree::service::{blocking, canonical, remove_sidecars, Worktrees};
 use crate::agent::worktree::{git, paths};
+use crate::domain::chat_session::cleanup::{CleanupProgress, CleanupStep};
 use crate::domain::chat_session::lease::{Resource, Scope};
 use crate::domain::chat_session::model::{ChatSession, Worktree, WorktreeState};
 use crate::domain::error::ServiceError;
@@ -143,6 +144,7 @@ impl Worktrees {
         }
         let used = listed
             .iter()
+            .filter(|chat| chat.deleting_at.is_none())
             .filter(|chat| {
                 chat.worktree
                     .as_ref()
@@ -297,7 +299,8 @@ impl Worktrees {
         Ok(())
     }
 
-    /// Remove a session's tree from disk and keep the chat and the branch.
+    /// Remove a session's tree from disk and keep the chat and the branch, and
+    /// return once it is done.
     ///
     /// Uncommitted work, untracked files included, is saved under
     /// [`paths::snapshot_ref`] first, and the next send restores it. The caller
@@ -313,7 +316,16 @@ impl Worktrees {
             .locks
             .try_acquire(&Resource::Session(session), Scope::Turn)
             .map_err(|error| error.conflict())?;
-        let (chat, root, _) = self.context(session).await?;
+        let before = self.begin_park(session).await?;
+        self.finish_park(session, before, message, &CleanupProgress::silent())
+            .await
+    }
+
+    /// Everything that can refuse a removal, then mark the row `removing`.
+    /// Returns the state it was in. The caller holds the `Turn` lease.
+    pub async fn begin_park(&self, session: SessionId) -> Result<WorktreeState, ServiceError> {
+        let (chat, _, _) = self.context(session).await?;
+        chat.ensure_not_deleting()?;
         let Some(worktree) = chat.worktree.clone() else {
             return Err(ServiceError::NotFound(format!("{session} has no worktree")));
         };
@@ -332,38 +344,94 @@ impl Worktrees {
                 "a merge is in progress in this worktree. Finish or abort it first".into(),
             ));
         }
-        let path = PathBuf::from(&worktree.path);
-        let mut result = ParkResult::default();
-        if !worktree.path.is_empty() && path.is_dir() {
-            if git::in_progress(&path).await.is_some() {
-                return Err(ServiceError::Conflict(
-                    "git is in the middle of a merge or rebase in this worktree. Finish or abort it first".into(),
-                ));
-            }
-            let reference = paths::snapshot_ref(session);
-            match git::snapshot(&path, &reference).await {
-                Ok(Some(commit)) => {
-                    result.snapshot = Some(commit);
-                    result.uncommitted = git::dirty_files(&path)
-                        .await
-                        .map(|files| files.len())
-                        .unwrap_or(0);
-                }
-                Ok(None) => {}
-                Err(err) => {
-                    return Err(ServiceError::Conflict(format!(
-                        "the uncommitted work could not be saved, so the worktree was kept: {err}"
-                    )));
-                }
-            }
-            self.teardown(&path, &root).await;
-            git::remove(&root, &path, true)
-                .await
-                .map_err(|err| ServiceError::Conflict(format!("git worktree remove: {err}")))?;
+        // A row an interrupted removal left behind. Its tree may be half gone,
+        // so there is nothing to ask git about.
+        if worktree.state == WorktreeState::Removing {
+            return Ok(WorktreeState::Ready);
         }
+        let path = PathBuf::from(&worktree.path);
+        if !worktree.path.is_empty() && path.is_dir() && git::in_progress(&path).await.is_some() {
+            return Err(ServiceError::Conflict(
+                "git is in the middle of a merge or rebase in this worktree. Finish or abort it first".into(),
+            ));
+        }
+        self.sessions
+            .set_worktree_state(session, WorktreeState::Removing, None, None)
+            .await?;
+        Ok(worktree.state)
+    }
+
+    /// Take a `removing` tree off disk. If the work cannot be saved or the tree
+    /// cannot be removed, the row goes back to `before` with the reason.
+    ///
+    /// Safe to run again after an interruption. The row records when the
+    /// snapshot is saved, so a second run never snapshots a half-removed tree
+    /// over the good one.
+    pub async fn finish_park(
+        &self,
+        session: SessionId,
+        before: WorktreeState,
+        message: Option<String>,
+        progress: &CleanupProgress,
+    ) -> Result<ParkResult, ServiceError> {
+        let (chat, root, _) = self.context(session).await?;
+        let Some(worktree) = chat.worktree.clone() else {
+            return Err(ServiceError::NotFound(format!("{session} has no worktree")));
+        };
+        let path = PathBuf::from(&worktree.path);
+        let on_disk = !worktree.path.is_empty() && path.is_dir();
+        let saved = worktree.message.as_deref() == Some(SNAPSHOT_SAVED);
+        progress.expect(if on_disk {
+            // The teardown commands, the tree, and the sandbox, and the
+            // snapshot unless an earlier run took it.
+            self.teardown_steps(&path, &root).await + 2 + usize::from(!saved)
+        } else {
+            1
+        });
+        let mut result = ParkResult::default();
+        if on_disk {
+            if !saved {
+                progress.step(CleanupStep::Snapshot, None);
+                let reference = paths::snapshot_ref(session);
+                match git::snapshot(&path, &reference).await {
+                    Ok(Some(commit)) => {
+                        result.snapshot = Some(commit);
+                        result.uncommitted = git::dirty_files(&path)
+                            .await
+                            .map(|files| files.len())
+                            .unwrap_or(0);
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        return Err(self
+                            .keep_tree(
+                                session,
+                                before,
+                                format!("the uncommitted work could not be saved, so the worktree was kept: {err}"),
+                            )
+                            .await);
+                    }
+                }
+                self.sessions
+                    .set_worktree_state(
+                        session,
+                        WorktreeState::Removing,
+                        None,
+                        Some(SNAPSHOT_SAVED.to_owned()),
+                    )
+                    .await?;
+            }
+            self.teardown(&path, &root, progress).await;
+            progress.step(CleanupStep::RemoveTree, None);
+            if let Err(err) = git::force_remove_tree(&root, &path).await {
+                return Err(self
+                    .keep_tree(session, before, format!("git worktree remove: {err}"))
+                    .await);
+            }
+        }
+        progress.step(CleanupStep::Sandbox, None);
         self.drop_container(session).await;
-        let _ = std::fs::remove_file(paths::marker_path(&path));
-        let _ = std::fs::remove_file(paths::log_path(&path));
+        remove_sidecars(&path).await;
         if let Err(err) = git::prune(&root).await {
             tracing::warn!(%session, %err, "git worktree prune failed");
         }
@@ -374,19 +442,36 @@ impl Worktrees {
         Ok(result)
     }
 
+    /// Put a row whose removal failed back, and return the refusal.
+    async fn keep_tree(
+        &self,
+        session: SessionId,
+        before: WorktreeState,
+        reason: String,
+    ) -> ServiceError {
+        if let Err(err) = self
+            .sessions
+            .set_worktree_state(session, before, None, Some(reason.clone()))
+            .await
+        {
+            tracing::warn!(%session, %err, "the kept worktree's state was not stored");
+        }
+        ServiceError::Conflict(reason)
+    }
+
     /// Clean up after a session whose tree is already off disk, when the
     /// session itself is deleted: the snapshot ref, and the branch unless it
-    /// has commits.
+    /// has commits. Returns the branch it kept.
     pub async fn forget_parked(
         &self,
         worktree: &Worktree,
         session: SessionId,
         workspace_root: &Path,
-    ) {
+    ) -> Option<String> {
         git::delete_ref(workspace_root, &paths::snapshot_ref(session)).await;
         if worktree.branch.is_empty() || !git::branch_exists(workspace_root, &worktree.branch).await
         {
-            return;
+            return None;
         }
         let commits = if worktree.base.is_empty() {
             0
@@ -395,11 +480,13 @@ impl Worktrees {
                 .await
                 .unwrap_or(1)
         };
-        if commits == 0 {
-            if let Err(err) = git::delete_branch(workspace_root, &worktree.branch).await {
-                tracing::warn!(%session, %err, "worktree branch was not deleted");
-            }
+        if commits > 0 {
+            return Some(worktree.branch.clone());
         }
+        if let Err(err) = git::delete_branch(workspace_root, &worktree.branch).await {
+            tracing::warn!(%session, %err, "worktree branch was not deleted");
+        }
+        None
     }
 
     /// One pass of the idle job: remove every tree idle for longer than
@@ -436,6 +523,8 @@ impl Worktrees {
                 continue;
             };
             if !worktree.state.holds_a_worktree()
+                || chat.deleting_at.is_some()
+                || worktree.state == WorktreeState::Removing
                 || worktree.state == WorktreeState::Preparing
                 || worktree.merge.is_some()
                 || busy.contains(&chat.id)
@@ -509,6 +598,9 @@ impl Worktrees {
     }
 }
 
+/// The row's message once a removal has saved the uncommitted work.
+pub const SNAPSHOT_SAVED: &str = "The uncommitted work is saved. Removing the worktree";
+
 /// What [`Worktrees::park`] saved.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParkResult {
@@ -565,8 +657,11 @@ async fn entry(
     } else {
         chat.last_used_at
     };
-    let prune_at = (idle_days > 0 && worktree.state.holds_a_worktree() && worktree.merge.is_none())
-        .then(|| last_active_at + chrono::Duration::days(i64::from(idle_days)));
+    let prune_at = (idle_days > 0
+        && worktree.state.holds_a_worktree()
+        && worktree.state != WorktreeState::Removing
+        && worktree.merge.is_none())
+    .then(|| last_active_at + chrono::Duration::days(i64::from(idle_days)));
     WorktreeEntry {
         session: chat.id,
         title: chat.title.clone(),

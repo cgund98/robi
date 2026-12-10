@@ -5,7 +5,6 @@ import { ApiError, errorMessage, statusOf, type WorktreeDetail } from './session
 export type WorktreeList = components['schemas']['WorktreeListBody']
 export type WorktreeEntry = components['schemas']['WorktreeEntryBody']
 export type Orphan = components['schemas']['OrphanBody']
-export type RemovedWorktree = components['schemas']['RemovedWorktree']
 export type MergePreview = components['schemas']['MergePreviewBody']
 export type MergeStatus = components['schemas']['MergeStatusBody']
 export type MergeBranch = components['schemas']['MergeBranchBody']
@@ -51,15 +50,16 @@ export async function removeOrphan(workspaceId: string, name: string): Promise<v
 }
 
 /**
- * Take the session's tree off disk. The chat and the branch stay, and
- * uncommitted work is saved; the next send recreates the tree.
+ * Start taking the session's tree off disk. The chat and the branch stay, and
+ * uncommitted work is saved; the next send recreates the tree. Resolves once
+ * the server has accepted it, with the session's worktree reading `removing`.
  */
-export async function removeWorktree(sessionId: string): Promise<RemovedWorktree> {
+export async function removeWorktree(sessionId: string): Promise<void> {
   const result = await api.POST('/api/v1/chat_sessions/{id}/worktree/remove', {
     params: { path: { id: sessionId } }
   })
-  if (result.data) {
-    return result.data
+  if (result.response.ok) {
+    return
   }
   return fail(result.response, result.error, 'Failed to remove the worktree')
 }

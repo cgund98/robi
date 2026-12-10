@@ -68,7 +68,8 @@ function row(id: string, turnDisplay: string): ChatSession {
     last_used_at: '',
     has_pending_agent: false,
     turn_display: turnDisplay,
-    sandbox: { mechanism: null, source: 'default' }
+    sandbox: { mechanism: null, source: 'default' },
+    deleting: false
   }
 }
 
@@ -553,7 +554,7 @@ describe('a first send from the greeting', () => {
     await vi.waitFor(() => expect(submitInstruction).toHaveBeenCalled())
     expect(chat.draftSelected).toBe(true)
     expect(chat.activeSessionId).toBeNull()
-    expect(chat.busy).toBe(true)
+    expect(chat.busyBySession).toEqual({ draft: true })
 
     answer('accepted')
     expect(await sending).toBe(true)
@@ -577,5 +578,121 @@ describe('a first send from the greeting', () => {
 
     expect(chat.activeSessionId).toBe('s0')
     expect(chat.sessions.map((session) => session.id)).toContain('s-new')
+  })
+})
+
+describe('removeSession', () => {
+  beforeEach(() => {
+    patchChat({
+      sessions: [row('s1', 'idle'), row('s2', 'idle')],
+      activeSessionId: 's1',
+      draftSelected: false,
+      error: null,
+      busy: false,
+      busyBySession: {}
+    })
+  })
+
+  afterEach(() => {
+    patchChat({ sessions: [], activeSessionId: null, draftSelected: false, error: null })
+  })
+
+  it('keeps the row as deleting and moves the chat off it until the event arrives', async () => {
+    await chat.removeSession('s1')
+
+    expect(deleteSession).toHaveBeenCalledWith('s1')
+    expect(chat.sessions.map((session) => [session.id, session.deleting])).toEqual([
+      ['s1', true],
+      ['s2', false]
+    ])
+    expect(chat.activeSessionId).toBe('s2')
+    expect(chat.busy).toBe(false)
+
+    await chat.forgetSession('s1')
+
+    expect(chat.sessions.map((session) => session.id)).toEqual(['s2'])
+    expect(chat.activeSessionId).toBe('s2')
+  })
+
+  it('holds only the session being deleted while the request is out', async () => {
+    let answer: () => void = () => {}
+    vi.mocked(deleteSession).mockImplementationOnce(
+      () => new Promise<void>((resolve) => (answer = resolve))
+    )
+    vi.mocked(submitInstruction).mockClear()
+
+    const removing = chat.removeSession('s2')
+
+    expect(chat.busyBySession).toEqual({ s2: true })
+    expect(chat.busy).toBe(false)
+    expect(await chat.sendInstruction('still works')).toBe(true)
+    expect(submitInstruction).toHaveBeenCalledWith('s1', 'still works', undefined, undefined)
+
+    answer()
+    await removing
+
+    expect(chat.busyBySession).toEqual({})
+  })
+
+  it('goes to the new-chat page when every other session is being deleted', async () => {
+    patchChat({ sessions: [row('s1', 'idle'), { ...row('s2', 'idle'), deleting: true }] })
+
+    await chat.removeSession('s1')
+
+    expect(chat.draftSelected).toBe(true)
+    expect(chat.activeSessionId).toBeNull()
+  })
+
+  it('leaves the session alone when the server refuses', async () => {
+    vi.mocked(deleteSession).mockRejectedValueOnce(new Error('open in another process'))
+
+    await chat.removeSession('s1')
+
+    expect(chat.sessions[0]?.deleting).toBe(false)
+    expect(chat.activeSessionId).toBe('s1')
+    expect(chat.error).toBe('open in another process')
+  })
+})
+
+describe('a session list reload that is overtaken', () => {
+  beforeEach(() => {
+    patchWorkspaces({ activeWorkspaceId: 'w' })
+    patchChat({
+      sessions: [row('s1', 'idle'), row('s2', 'idle')],
+      activeSessionId: 's1',
+      draftSelected: false,
+      busy: false,
+      loading: false,
+      busyBySession: {}
+    })
+  })
+
+  afterEach(() => {
+    patchChat({ sessions: [], activeSessionId: null, draftSelected: false, error: null })
+  })
+
+  async function overtake(by: () => Promise<void> | void) {
+    let answer: (sessions: ChatSession[]) => void = () => {}
+    vi.mocked(listSessions).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve))
+    )
+    const loading = chat.loadSessions()
+    expect(chat.busy).toBe(true)
+    await by()
+    answer([row('s1', 'idle'), row('s2', 'idle')])
+    await loading
+  }
+
+  it('does not leave the composer locked when another session is forgotten', async () => {
+    await overtake(() => chat.forgetSession('s2'))
+
+    expect(chat.busy).toBe(false)
+    expect(chat.sessions.map((session) => session.id)).toEqual(['s1'])
+  })
+
+  it('does not leave the composer locked when another session is opened', async () => {
+    await overtake(() => chat.selectSession('s2'))
+
+    expect(chat.busy).toBe(false)
   })
 })

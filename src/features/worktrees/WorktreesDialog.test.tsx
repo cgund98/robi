@@ -196,7 +196,7 @@ describe('WorktreesDialog', () => {
   })
 
   it('confirms a removal by naming what is kept', async () => {
-    vi.mocked(removeWorktree).mockResolvedValue({ snapshot: 'abc', uncommitted: 4 })
+    vi.mocked(removeWorktree).mockResolvedValue(undefined)
     mount()
     button(rows()[0]!, 'Remove…')!.click()
     await settle()

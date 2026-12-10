@@ -142,7 +142,12 @@ fn list_lines(app: &App, width: u16, host_branch: Option<&str>) -> Vec<Line<'sta
                     ));
                 }
                 lines.push(rows::row(width, selected, spans));
-                let facts = worktrees::facts(entry, host_branch, now);
+                // A removal in flight says how far it is, in place of the
+                // counts of a tree that is going.
+                let facts = match app.cleanup_text(entry.session) {
+                    Some(step) if state == WorktreeState::Removing => step.to_owned(),
+                    _ => worktrees::facts(entry, host_branch, now),
+                };
                 lines.push(rows::row(
                     width,
                     selected,
@@ -178,7 +183,9 @@ fn state_style(state: WorktreeState) -> Style {
     match state {
         WorktreeState::Ready => Style::default().fg(theme::SUCCESS),
         WorktreeState::SetupFailed => Style::default().fg(theme::DANGER),
-        WorktreeState::Preparing | WorktreeState::AwaitingSetup => Style::default().fg(theme::WARN),
+        WorktreeState::Preparing | WorktreeState::AwaitingSetup | WorktreeState::Removing => {
+            Style::default().fg(theme::WARN)
+        }
         WorktreeState::Removed | WorktreeState::Merged | WorktreeState::Root => theme::faint(),
     }
 }

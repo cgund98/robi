@@ -102,7 +102,13 @@ export type ChatState = {
   loading: boolean
   /** True while the first fetch of the selected session's transcript is in flight. */
   transcriptLoading: boolean
+  /** The session list is being reloaded, which holds every composer. */
   busy: boolean
+  /**
+   * Requests out that change one session, by its id, or `DRAFT_BUSY` for the
+   * new chat being sent. Only that session's composer waits on them.
+   */
+  busyBySession: Record<string, true>
   /**
    * Session whose stop request is in flight. Stop is disabled until it returns,
    * or until a send's reply or a new turn shows work the stop did not cancel.
@@ -128,6 +134,10 @@ export type ChatState = {
   compactAgent: () => Promise<void>
   decideCall: (sessionId: string, callId: string, decision: 'approve' | 'reject') => Promise<void>
   renameSession: (id: string, title: string) => Promise<void>
+  /**
+   * Ask the server to delete a session. The row stays, marked `deleting`,
+   * until the `deleted` event; the chat on screen moves off it at once.
+   */
   removeSession: (id: string) => Promise<void>
   /** Drop a session another window deleted. Does not call the API. */
   forgetSession: (id: string) => Promise<void>
@@ -203,6 +213,17 @@ function bannersFromRows(
   }
   return next
 }
+
+/** `busyBySession`'s key for the chat that has no row yet. */
+export const DRAFT_BUSY = 'draft'
+
+/** The newest session the chat can land on: one that is not being deleted. */
+function openable(sessions: ChatSession[]): ChatSession | undefined {
+  return sessions.find((session) => !session.deleting)
+}
+
+/** Counts session list reloads, so only the latest one owns the loading flags. */
+let listLoad = 0
 
 function bumpHydrate(): number {
   hydrateEpoch += 1
@@ -631,6 +652,45 @@ export function createChatState(
     return message
   }
 
+  function hold(key: string): void {
+    set((state) => ({ busyBySession: { ...state.busyBySession, [key]: true } }))
+  }
+
+  function release(key: string): void {
+    set((state) => ({ busyBySession: omitRecordKey(state.busyBySession, key) }))
+  }
+
+  /** Move the chat off a session that is going, onto the newest one that is not. */
+  async function leaveSession(id: string): Promise<void> {
+    const epoch = bumpHydrate()
+    const fallback = openable(get().sessions.filter((session) => session.id !== id))
+    if (!fallback) {
+      set({ draftSelected: true, activeSessionId: null })
+      return
+    }
+    set({ activeSessionId: fallback.id, draftSelected: false })
+    try {
+      const transcript = await readTranscript(fallback.id)
+      if (epoch !== hydrateEpoch) {
+        return
+      }
+      if (transcript) {
+        applyTranscript(
+          set,
+          fallback.id,
+          transcript.messages,
+          transcript.session,
+          transcript.seenAt
+        )
+      }
+    } catch (err) {
+      if (epoch !== hydrateEpoch) {
+        return
+      }
+      set({ error: noteError(deps, errorText(err, 'Failed to load chat session'), fallback.id) })
+    }
+  }
+
   return {
     sessions: [],
     activeSessionId: null,
@@ -649,12 +709,23 @@ export function createChatState(
     loading: true,
     transcriptLoading: false,
     busy: false,
+    busyBySession: {},
     stoppingSessionId: null,
     compactingSessionId: null,
     reviewTickBySession: {},
 
     loadSessions: async (options) => {
       const epoch = bumpHydrate()
+      listLoad += 1
+      const load = listLoad
+      // This reload set `loading` and `busy`, so it clears them even when
+      // something else has since taken over the screen. A later reload owns
+      // them instead.
+      const settle = () => {
+        if (load === listLoad) {
+          set({ loading: false, busy: false })
+        }
+      }
       const workspaceId = deps.activeWorkspaceId()
       const firstPaint = get().sessions.length === 0
       set({ loading: firstPaint, busy: !firstPaint, error: null })
@@ -676,6 +747,7 @@ export function createChatState(
       try {
         const next = await listSessions(workspaceId)
         if (epoch !== hydrateEpoch) {
+          settle()
           return
         }
         if (!fetchStillCurrent(sessionsListKey(workspaceId), listGeneration)) {
@@ -716,7 +788,7 @@ export function createChatState(
           get().bumpReview(currentId)
           return
         }
-        const fallback = next[0]
+        const fallback = openable(next)
         if (!fallback) {
           set({ draftSelected: true, activeSessionId: null })
           return
@@ -736,6 +808,7 @@ export function createChatState(
         get().bumpReview(fallback.id)
       } catch (err) {
         if (epoch !== hydrateEpoch) {
+          settle()
           return
         }
         if (!fetchStillCurrent(sessionsListKey(workspaceId), listGeneration)) {
@@ -854,7 +927,10 @@ export function createChatState(
       const text = instruction.trim()
       const hasImages = (images?.length ?? 0) > 0
       const hasFiles = (files?.length ?? 0) > 0
-      if ((!text && !hasImages && !hasFiles) || get().busy) {
+      const { draftSelected, activeSessionId } = get()
+      const creating = draftSelected || activeSessionId === null
+      const key = creating ? DRAFT_BUSY : activeSessionId
+      if ((!text && !hasImages && !hasFiles) || get().busy || get().busyBySession[key]) {
         return false
       }
       const echoFiles = (files ?? []).map((file) => ({
@@ -864,24 +940,17 @@ export function createChatState(
         endLine: file.endLine
       }))
       const fileInputs = hasFiles ? toFileInputs(files!) : undefined
-      const { draftSelected, activeSessionId } = get()
 
       // Backstop for the composer's own block: a new chat cannot be created on a
       // sandbox the draft does not satisfy.
-      if (
-        (draftSelected || activeSessionId === null) &&
-        sandboxNeedsWorktree(get().draftSandbox) &&
-        !get().draftWorktree
-      ) {
+      if (creating && sandboxNeedsWorktree(get().draftSandbox) && !get().draftWorktree) {
         set({
-          busy: false,
           draftError:
             'MicroVM needs its own worktree. Turn on the worktree switch to send this chat.'
         })
         return false
       }
 
-      const creating = draftSelected || activeSessionId === null
       // A submit while the actor is running is the interrupt: the runtime
       // cancels the in-flight turn and queues this instruction.
 
@@ -892,12 +961,14 @@ export function createChatState(
         turnErrorClearedAt.set(activeSessionId, bumpRevision())
         get().clearTurnError(activeSessionId)
       }
-      set({ busy: true, error: null, draftError: null })
+      hold(key)
+      set({ error: null, draftError: null })
       try {
         if (creating) {
           const workspaceId = deps.activeWorkspaceId()
           if (!workspaceId) {
-            set({ busy: false, error: noteError(deps, 'Choose a workspace first') })
+            release(key)
+            set({ error: noteError(deps, 'Choose a workspace first') })
             return false
           }
           const created = await createSession(workspaceId, undefined, draftConfig(get()))
@@ -914,8 +985,8 @@ export function createChatState(
             // Nothing was stored, so the row is taken back: a chat with no
             // message would otherwise sit in the list.
             await deleteSession(created.id).catch(() => undefined)
+            release(key)
             set((state) => ({
-              busy: false,
               sessions: state.sessions.filter((session) => session.id !== created.id)
             }))
             if (isAbortMessage(message)) {
@@ -932,18 +1003,17 @@ export function createChatState(
             return false
           }
           dropSentComposerDraft('draft', instruction)
+          release(key)
           if (epoch !== hydrateEpoch || !get().draftSelected) {
             // The reader opened another chat while this one was sent. List it,
             // and leave them where they are.
             set((state) => ({
-              busy: false,
               sessions: [created, ...state.sessions.filter((session) => session.id !== created.id)]
             }))
             return true
           }
           bumpHydrate()
           set((state) => ({
-            busy: false,
             sessions: [created, ...state.sessions.filter((session) => session.id !== created.id)],
             activeSessionId: created.id,
             draftSelected: false,
@@ -977,13 +1047,13 @@ export function createChatState(
         if (sent === 'held') {
           // Stored, but no turn runs until the worktree is ready, so the phase
           // stays as it was. The echo goes once the stored copy is read.
-          set({ busy: false })
+          release(key)
           await loadStored(activeSessionId)
           return true
         }
         stampPending(activeSessionId)
+        release(key)
         set((state) => ({
-          busy: false,
           // Sent while a stop was out: the stop does not cancel this turn, so
           // Stop has to work again for it. A second stop cancels it.
           stoppingSessionId:
@@ -996,8 +1066,8 @@ export function createChatState(
         return true
       } catch (err) {
         const message = errorText(err, 'Failed to send message')
+        release(key)
         set((state) => ({
-          busy: false,
           pendingEcho: state.pendingEcho?.sessionId === activeSessionId ? null : state.pendingEcho,
           error: activeSessionId ? message : noteError(deps, message, activeSessionId),
           draftError: creating && !isAbortMessage(message) ? message : null
@@ -1081,8 +1151,8 @@ export function createChatState(
 
     decideCall: async (sessionId, callId, decision) => {
       stampPending(sessionId)
+      hold(sessionId)
       set((state) => ({
-        busy: true,
         error: null,
         phaseBySession: { ...state.phaseBySession, [sessionId]: 'thinking' },
         sessions: state.sessions.map((item) =>
@@ -1091,15 +1161,15 @@ export function createChatState(
       }))
       try {
         await decideToolCall(sessionId, callId, decision)
-        set({ busy: false })
+        release(sessionId)
       } catch (err) {
         const fresh = await refreshCallMessage(get, sessionId, callId)
         const stillOpen = callStillOpen(fresh, callId)
         if (stillOpen) {
           stampPending(sessionId)
         }
+        release(sessionId)
         set((state) => ({
-          busy: false,
           error: stillOpen
             ? noteError(deps, errorText(err, 'Failed to settle the tool call'), sessionId)
             : state.error,
@@ -1116,78 +1186,65 @@ export function createChatState(
     },
 
     renameSession: async (id, title) => {
-      set({ busy: true, error: null })
+      hold(id)
+      set({ error: null })
       try {
         const updated = await updateSession(id, title)
         stampTitle(id)
+        release(id)
         set((state) => ({
-          busy: false,
           sessions: state.sessions.map((session) => (session.id === id ? updated : session))
         }))
       } catch (err) {
+        release(id)
         set({
-          busy: false,
           error: noteError(deps, errorText(err, 'Failed to rename chat session'), id)
         })
       }
     },
 
     removeSession: async (id) => {
-      set({ busy: true, error: null })
+      hold(id)
+      set({ error: null })
       try {
         await deleteSession(id)
       } catch (err) {
+        release(id)
         set({
-          busy: false,
           error: noteError(deps, errorText(err, 'Failed to delete chat session'), id)
         })
         return
       }
 
-      set({ busy: false })
-      await get().forgetSession(id)
+      release(id)
+      set((state) => ({
+        sessions: state.sessions.map((session) =>
+          session.id === id ? { ...session, deleting: true } : session
+        ),
+        pendingEcho: state.pendingEcho?.sessionId === id ? null : state.pendingEcho
+      }))
+      if (get().activeSessionId === id && !get().draftSelected) {
+        await leaveSession(id)
+      }
     },
 
     forgetSession: async (id) => {
-      const epoch = bumpHydrate()
-      const next = get().sessions.filter((session) => session.id !== id)
       const wasActive = get().activeSessionId === id && !get().draftSelected
       set((state) => ({
-        sessions: next,
+        sessions: state.sessions.filter((session) => session.id !== id),
         messagesBySession: omitRecordKey(state.messagesBySession, id),
         phaseBySession: omitRecordKey(state.phaseBySession, id),
-        pendingEcho: state.pendingEcho?.sessionId === id ? null : state.pendingEcho,
-        activeSessionId: wasActive ? null : state.activeSessionId,
-        draftSelected: wasActive ? next.length === 0 : state.draftSelected
+        pendingEcho: state.pendingEcho?.sessionId === id ? null : state.pendingEcho
       }))
-      if (!wasActive) {
-        return
+      // A read that started before the delete must not bring the row back.
+      // Reads for the chat on screen are left to finish.
+      const workspaceId = deps.activeWorkspaceId()
+      if (workspaceId) {
+        startFetch(sessionsListKey(workspaceId))
       }
-      const fallback = next[0]
-      if (!fallback) {
-        set({ draftSelected: true, activeSessionId: null })
-        return
-      }
-      set({ activeSessionId: fallback.id, draftSelected: false })
-      try {
-        const transcript = await readTranscript(fallback.id)
-        if (epoch !== hydrateEpoch) {
-          return
-        }
-        if (transcript) {
-          applyTranscript(
-            set,
-            fallback.id,
-            transcript.messages,
-            transcript.session,
-            transcript.seenAt
-          )
-        }
-      } catch (err) {
-        if (epoch !== hydrateEpoch) {
-          return
-        }
-        set({ error: noteError(deps, errorText(err, 'Failed to load chat session'), fallback.id) })
+      startFetch(sessionKey(id))
+      if (wasActive) {
+        await leaveSession(id)
       }
     },
 
@@ -1454,7 +1511,7 @@ export function createChatState(
           return
         }
         if (!get().sessions.some((session) => session.id === activeSessionId)) {
-          const fallback = next[0]
+          const fallback = openable(next)
           if (!fallback) {
             set({ draftSelected: true, activeSessionId: null })
             return

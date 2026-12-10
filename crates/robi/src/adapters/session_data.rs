@@ -18,8 +18,13 @@ use async_trait::async_trait;
 use robi_core::ids::SessionId;
 
 use crate::{
-    adapters::session_blobs::SessionBlobs, agent::sandbox::container,
-    domain::chat_session::data::SessionDataCleaner,
+    adapters::session_blobs::SessionBlobs,
+    agent::sandbox::container,
+    domain::chat_session::{
+        cleanup::{CleanupProgress, CleanupStep},
+        data::{SessionDataCleaner, WorktreeCleanup},
+        model::Worktree,
+    },
 };
 
 /// How long the container remove may take before the delete carries on without it.
@@ -77,11 +82,13 @@ impl SessionDataCleaner for SessionCleanup {
             container::Registry::global().release(session),
         )
         .await;
+        let mut stuck = Vec::new();
         if released.is_err() {
             tracing::warn!(
                 %session,
                 "timed out removing the sandbox container; it stays until the daemon restarts"
             );
+            stuck.push("timed out removing the sandbox container".to_owned());
         }
         // The microVM, its disks, `run.pid`, and microsandbox's logs for it. A
         // no-op for a session that never ran one.
@@ -92,29 +99,41 @@ impl SessionDataCleaner for SessionCleanup {
         .await;
         if stopped.is_err() {
             tracing::warn!(%session, "timed out stopping the sandbox microvm");
+            stuck.push("timed out stopping the sandbox microvm".to_owned());
         }
-        self.data.remove_session_data(session).await
+        self.data.remove_session_data(session).await?;
+        if stuck.is_empty() {
+            Ok(())
+        } else {
+            Err(stuck.join("; "))
+        }
     }
 
     async fn remove_worktree(
         &self,
         session: SessionId,
-        worktree: &crate::domain::chat_session::model::Worktree,
+        worktree: &Worktree,
         workspace_root: &std::path::Path,
-    ) -> Result<(), String> {
+        progress: &CleanupProgress,
+    ) -> Result<WorktreeCleanup, String> {
         let Some(worktrees) = self.worktrees.as_ref().and_then(|slot| slot.get()) else {
-            return Ok(());
+            return Ok(WorktreeCleanup::default());
         };
         // A tree already off disk leaves only its branch and its snapshot.
         if worktree.state.is_parked() {
-            worktrees
-                .forget_parked(worktree, session, workspace_root)
-                .await;
-            return Ok(());
+            progress.step(CleanupStep::Branch, None);
+            return Ok(WorktreeCleanup {
+                kept_branch: worktrees
+                    .forget_parked(worktree, session, workspace_root)
+                    .await,
+                warnings: Vec::new(),
+            });
         }
         // Before the blobs: the teardown may read the setup log, and the delete
         // reports whether the branch was kept.
-        let removal = worktrees.remove(session, worktree, workspace_root).await?;
+        let removal = worktrees
+            .remove(session, worktree, workspace_root, progress)
+            .await?;
         tracing::info!(
             %session,
             uncommitted = removal.uncommitted,
@@ -122,7 +141,20 @@ impl SessionDataCleaner for SessionCleanup {
             kept_branch = removal.kept_branch,
             "removed the session worktree"
         );
-        Ok(())
+        Ok(WorktreeCleanup {
+            kept_branch: removal.kept_branch.then(|| worktree.branch.clone()),
+            warnings: removal.warnings,
+        })
+    }
+
+    async fn worktree_steps(&self, worktree: &Worktree, workspace_root: &std::path::Path) -> usize {
+        let Some(worktrees) = self.worktrees.as_ref().and_then(|slot| slot.get()) else {
+            return 0;
+        };
+        if worktree.state.is_parked() {
+            return 1;
+        }
+        worktrees.removal_steps(worktree, workspace_root).await
     }
 }
 

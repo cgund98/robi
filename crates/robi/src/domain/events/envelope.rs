@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::domain::chat_session::cleanup::CleanupFrame;
+
 pub const SPEC_VERSION: &str = "1.0";
 pub const SOURCE: &str = "robi/agent";
 
@@ -28,6 +30,8 @@ pub const SESSION_UPDATED: &str = "robi.session.v1.updated";
 pub const SESSION_DELETED: &str = "robi.session.v1.deleted";
 /// A worktree setup step started. Progress only: the row is not written.
 pub const SESSION_WORKTREE: &str = "robi.session.v1.worktree";
+/// A step of a session delete or a worktree removal started.
+pub const SESSION_CLEANUP: &str = "robi.session.v1.cleanup";
 pub const APP_SOURCE: &str = "robi/app";
 pub const APP_SUBJECT: &str = "app";
 pub const APP_ERROR: &str = "robi.app.v1.error";
@@ -42,6 +46,8 @@ pub const SESSION_FILTER_EXCEPTIONS: &[&str] = &[
     SESSION_CREATED,
     SESSION_UPDATED,
     SESSION_DELETED,
+    SESSION_WORKTREE,
+    SESSION_CLEANUP,
     APP_ERROR,
     TURN_STARTED,
     TURN_FINISHED,
@@ -65,6 +71,7 @@ pub const AGENT_EVENT_TYPES: &[&str] = &[
     SESSION_UPDATED,
     SESSION_DELETED,
     SESSION_WORKTREE,
+    SESSION_CLEANUP,
     APP_ERROR,
     MCP_STATUS,
 ];
@@ -203,6 +210,25 @@ impl EventEnvelope {
         .expect("worktree progress payload")
     }
 
+    /// A delete or a worktree removal started a step. Progress only.
+    pub fn session_cleanup(session: SessionId, frame: &CleanupFrame) -> Self {
+        EventEnvelope::from_payload(
+            SESSION_SOURCE,
+            SESSION_CLEANUP,
+            session.to_string(),
+            json!({
+                "session_id": session.to_string(),
+                "job": frame.job.as_str(),
+                "step": frame.step.as_str(),
+                "command": frame.command,
+                "index": frame.index,
+                "total": frame.total,
+                "started_at": frame.started_at.to_rfc3339_opts(SecondsFormat::Millis, true),
+            }),
+        )
+        .expect("cleanup progress payload")
+    }
+
     /// A chat session was titled or renamed. `title` is the new value, so the
     /// shell updates the list without a refetch.
     pub fn session_title_changed(session: SessionId, title: String) -> Self {
@@ -227,8 +253,26 @@ impl EventEnvelope {
     }
 
     /// A chat session row was removed.
-    pub fn session_deleted(session: SessionId) -> Self {
-        session_ref(SESSION_DELETED, session)
+    ///
+    /// `warnings` are the cleanup steps that failed without stopping the
+    /// delete, and `kept_branch` is the branch left behind because it has
+    /// commits.
+    pub fn session_deleted(
+        session: SessionId,
+        warnings: &[String],
+        kept_branch: Option<&str>,
+    ) -> Self {
+        EventEnvelope::from_payload(
+            SESSION_SOURCE,
+            SESSION_DELETED,
+            session.to_string(),
+            json!({
+                "session_id": session.to_string(),
+                "warnings": warnings,
+                "kept_branch": kept_branch,
+            }),
+        )
+        .expect("session deleted payload")
     }
 
     /// A compact rewrote the transcript. `subject` is the session; the shell

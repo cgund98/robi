@@ -128,6 +128,10 @@ export async function patchSession(
   )
 }
 
+/**
+ * Start deleting a session. Resolves once the server has accepted it;
+ * `robi.session.v1.deleted` says when the session is gone.
+ */
 export async function deleteSession(id: string): Promise<void> {
   const result = await api.DELETE('/api/v1/chat_sessions/{id}', {
     params: { path: { id } }

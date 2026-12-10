@@ -274,15 +274,25 @@ terminal reaches it with `/worktrees`. The cap refusal names both.
 ## Removing a tree
 
 `POST /chat_sessions/{id}/worktree/remove` takes the tree off disk and keeps the
-chat and the branch. Before removing, robi saves uncommitted work, untracked
-files included, as a commit under `refs/robi/snapshots/<session id>`. The commit
-is built with a temporary index, so neither the branch nor the tree's own index
-moves. Then the teardown runs as it does on delete, `git worktree remove --force`
-drops the directory, and the row becomes `removed`.
+chat and the branch. The request stores the state `removing` and answers `202`;
+the removal runs in the background and reports each step on
+`robi.session.v1.cleanup`. Before removing, robi saves uncommitted work,
+untracked files included, as a commit under `refs/robi/snapshots/<session id>`.
+The commit is built with a temporary index, so neither the branch nor the tree's
+own index moves. Then the teardown runs as it does on delete,
+`git worktree remove --force` drops the directory, and the row becomes
+`removed`. When git cannot remove a directory under `.robi/worktrees`, such as
+one an earlier removal left half done, robi deletes it itself and prunes git's
+record. A tree locked with `git worktree lock` is left alone.
 
 The route refuses while this process runs a turn on the session or builds its
 tree, while a merge is stored on the row, and while git is mid-merge in the tree.
-Another process's turn is caught by the `Turn` lease.
+Another process's turn is caught by the `Turn` lease, which the job holds until
+it ends. While the row reads `removing`, a send, a worktree decision, and every
+merge step are refused with `409`.
+
+A removal that fails puts the row back in its earlier state and publishes
+`robi.app.v1.error` saying why.
 
 ## Making a tree again
 
@@ -374,8 +384,8 @@ Whether git is mid-merge is read from the tree every time (`MERGE_HEAD`,
 or aborted in a terminal is seen as it is. The stored row only records what the
 user chose. Every merge route refuses while the session is running a turn.
 
-The routes that change a tree or a branch (remove, commit, removing a leftover,
-and every merge step) run the step in a spawned task and wait for it. Axum drops
+The routes that change a tree or a branch (commit, removing a leftover, and
+every merge step) run the step in a spawned task and wait for it. Axum drops
 a handler when its connection closes, so without the task a page reload could
 stop a merge after it landed and before the row said so: the branch moved and
 the tree gone, with the row still `ready` and the merge stored.
@@ -395,10 +405,33 @@ how many days it was idle.
 At startup each process also runs `git worktree prune` in every workspace with a
 `[worktrees]` table or a session that has a tree.
 
-Deleting the session removes the tree. The teardown runs first, and only when the
-current digest is approved and the host setup ran. A branch with commits beyond
-the base is kept and the delete result says so. Deleting a removed or merged
-session deletes its snapshot ref as well.
+## Deleting a session
+
+`DELETE /chat_sessions/{id}` stores `deleting_at` on the row and answers `202`.
+A background job then stops any running turn, waits for a worktree build in
+progress, runs the teardown (only when the current digest is approved and the
+host setup ran), removes the tree and the sandbox, deletes the session's data,
+and deletes the row. Each step is a `robi.session.v1.cleanup` frame, and
+`robi.session.v1.deleted` ends it. A branch with commits beyond the base is kept
+and that frame names it in `kept_branch`; steps that failed without stopping the
+delete are in `warnings`. Deleting a removed or merged session deletes its
+snapshot ref as well.
+
+While `deleting_at` is set, a send, a change to the session, and every worktree
+step are refused with `409`, the session holds no slot under the cap, and
+pruning skips it. Asking to delete it again is accepted. A delete that arrives
+during a removal waits for the removal to finish. A delete that fails clears
+`deleting_at` and publishes `robi.app.v1.error`.
+
+## Interrupted cleanups
+
+Either job can outlive its process. At startup each process looks for rows with
+`deleting_at` or the state `removing` and runs the job again. A session another
+process holds is left to it and tried again every five seconds for two minutes,
+which covers a restart where the old process is still shutting down. Every step tolerates having already happened, with one
+exception to know about: a teardown command that was running when the process
+died runs again. A removal that had already saved its snapshot does not save it
+a second time, so a half-removed tree cannot replace a good snapshot.
 
 ## Status
 

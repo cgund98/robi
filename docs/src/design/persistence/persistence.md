@@ -130,6 +130,7 @@ Index: `(created_at DESC, id DESC)`.
 | `turn_settled` | `INTEGER NOT NULL` | `1` when `turn_display` is known to match the transcript. Stored by the same write as `turn_display`, from whether that display is `pending`. Scopes the startup repair |
 | `sandbox_mechanism` | `TEXT` | `os`, `container`, or `microvm`. Null on a session created as Default that has not run a sandboxed command, and on every row written before `0009_session_sandbox.sql`. From the first sandboxed command it is fixed: the `sandbox_mechanism` setting and `sandbox.toml` `mechanism` no longer apply to that session. See [container-sandbox.md](../tools/container-sandbox.md) |
 | `sandbox_mechanism_source` | `TEXT` | `default` or `override`. Null reads as `default`. `override` means the user chose the sandbox when the session was created, so the workspace file was skipped |
+| `deleting_at` | `TEXT` | RFC 3339. Set when a delete is accepted, until the row goes. Null otherwise. A start that finds it runs the delete again. Added by `0010_session_deleting.sql` |
 
 Index: `(workspace_id, last_used_at DESC, id DESC)`.
 
@@ -206,7 +207,7 @@ Base path `/api/v1`. One error body, `{ "error": "..." }`.
 | `GET` | `/chat_sessions` | `200` list | `400` if `workspace_id` is present and not a UUID |
 | `GET` | `/chat_sessions/{id}` | `200` chat session | `404` if missing, `400` if `id` is not a UUID |
 | `PATCH` | `/chat_sessions/{id}` | `200` chat session | `404` if missing, `400` if `id` is not a UUID, `title` is invalid, a path pattern is not a regex, a host is empty or includes a scheme, port, or user info, `mode` is not `ask`, `plan`, or `agent`, `model` is unknown, or `reasoning_effort` is not `low`, `medium`, or `high` |
-| `DELETE` | `/chat_sessions/{id}` | `204` | `404` if missing, `400` if `id` is not a UUID. A running turn is stopped first, and the request returns after that session's actor has exited. The session's blobs are removed too |
+| `DELETE` | `/chat_sessions/{id}` | `202` | `404` if missing, `400` if `id` is not a UUID, `409` if another process holds the session. The delete runs in the background: see [worktrees.md](../workspace/worktrees.md#deleting-a-session) |
 
 `POST /workspaces` body is `{ "root" }`. The adapter canonicalizes the path,
 so a symlink and its target are one workspace. `name` is the last path
@@ -458,10 +459,11 @@ rules are in [events-sse.md](../shell/events-sse.md).
   named the chat session yet.
 - Delete removes the chat session and, because foreign keys are on, its chat
   messages.
-- Deleting a session stops its running actor first, so the `DELETE` request
-  blocks until that actor has exited. An idle session is a no-op. The session's
-  blobs are removed after the row. That removal is best effort: a failure is
-  logged and the request still returns `204`. Plan directories are **not**
+- Deleting a session is a background job. It stops the running actor, removes
+  the worktree, sandbox, and blobs, and deletes the row last, so a crash leaves
+  a row marked `deleting_at` that the next start finishes. Blob removal is best
+  effort: a failure is reported as a warning on `robi.session.v1.deleted` or
+  logged, and the row is still deleted. Plan directories are **not**
   session data: since S9 they live in the workspace at `.robi/plans/<name>/`
   and outlive the session that wrote them.
 - `last_used_at` does not move on rename. A title edit is not use.

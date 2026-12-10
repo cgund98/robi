@@ -2,6 +2,7 @@ import { createResource, createSignal, For, Match, Show, Switch } from 'solid-js
 
 import { decideWorktree, getWorktree, type Worktree, type WorktreeAction } from '../../api/sessions'
 import { worktrees } from '../../state/worktreeStore'
+import { cleanupText } from './cleanupSteps'
 import { MergeCard } from './MergeCard'
 import { phaseLabel } from './worktreeSteps'
 import styles from './WorktreeStatus.module.css'
@@ -159,6 +160,11 @@ export function WorktreeStatus(props: WorktreeStatusProps) {
               </button>
             </div>
           </section>
+        </Match>
+        <Match when={state() === 'removing'}>
+          <p class={styles.quiet} role="status" data-testid="worktree-removing">
+            {cleanupText(props.sessionId, 'remove')}
+          </p>
         </Match>
         {/* A root session's reason is the top bar's "No worktree" tooltip. */}
         <Match when={state() === 'ready' && props.worktree?.message}>

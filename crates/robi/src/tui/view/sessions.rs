@@ -93,6 +93,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         if let Some((branch, style)) = branch_mark(session) {
             spans.push(Span::styled(format!("  {BRANCH_GLYPH} {branch}"), style));
         }
+        if session.deleting_at.is_some() {
+            let step = app.cleanup_text(session.id).unwrap_or("\u{2026}");
+            spans.push(Span::styled(format!("  deleting: {step}"), theme::faint()));
+        }
         if *mark == Mark::Awaiting {
             spans.push(Span::styled(
                 "  waiting for approval",

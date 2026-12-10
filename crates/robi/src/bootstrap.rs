@@ -315,6 +315,24 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
     if let Some(worktrees) = &worktrees_for_sweep {
         worktrees.sweep_interrupted().await;
     }
+    let chat_message_service = Arc::new(ChatMessageService {
+        namer: Some(Arc::new(SessionTitler {
+            models,
+            sessions: Arc::clone(&chat_session_service),
+            worktrees: worktrees.clone(),
+        })),
+        sessions: Arc::clone(&chat_session_service),
+        runtime: Arc::clone(&runtime) as Arc<dyn crate::domain::chat_message::runtime::ChatRuntime>,
+        store,
+        locks: Arc::clone(&locks) as Arc<dyn Locks>,
+    });
+    // Deletes and worktree removals run in the background. One an earlier
+    // process did not finish is picked up here.
+    let jobs = crate::agent::worktree::jobs::Jobs::new(
+        Arc::clone(&chat_message_service),
+        worktrees.clone(),
+    );
+    jobs.resume_interrupted().await;
     // Removes a sandbox container that nothing has run in for a while. On the
     // runtime that serves the API, so it ends with the process.
     crate::agent::sandbox::container::reaper::spawn();
@@ -333,18 +351,9 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
             repository: workspaces,
             asset_cleaner: Some(index_assets as Arc<dyn WorkspaceAssetCleaner>),
         }),
-        chat_session_service: Arc::clone(&chat_session_service),
-        chat_message_service: Arc::new(ChatMessageService {
-            namer: Some(Arc::new(SessionTitler {
-                models,
-                sessions: Arc::clone(&chat_session_service),
-                worktrees: worktrees.clone(),
-            })),
-            sessions: chat_session_service,
-            runtime,
-            store,
-            locks: Arc::clone(&locks) as Arc<dyn Locks>,
-        }),
+        chat_session_service,
+        chat_message_service,
+        jobs,
         settings_service,
         event_bus,
         mcp: Some(mcp),

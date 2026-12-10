@@ -1,7 +1,7 @@
 import { useIsRouting, useLocation, useNavigate } from '@solidjs/router'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
 
 import { listModels, type CatalogModel } from '../../api/models'
 import {
@@ -16,12 +16,13 @@ import styles from './AppLayout.module.css'
 import { Sidebar } from './Sidebar'
 import { SidebarStrip } from './SidebarStrip'
 import { sessionMark } from './recents'
-import { sessionMode, type AgentPhase } from '../../state/chatStore'
+import { sessionMode, type AgentPhase, DRAFT_BUSY } from '../../state/chatStore'
 import { useAgentEvents } from '../../features/chat/useAgentEvents'
 import { chat } from '../../state/chatStore'
 import { sidebar } from '../../state/sidebarStore'
 import { workspaces } from '../../state/workspaceStore'
 import { ChatPanel } from '../../features/chat/ChatPanel'
+import { cleanupText, clearCleanupStep } from '../../features/chat/cleanupSteps'
 import { FilePreview } from '../../features/editor/FilePreview'
 import { Composer } from '../../features/chat/Composer'
 import { DeleteSessionDialog } from '../../features/chat/DeleteSessionDialog'
@@ -131,7 +132,9 @@ export function ChatChrome() {
     const switched =
       previousWorkspace !== undefined && previousWorkspace !== workspaces.activeWorkspaceId
     previousWorkspace = workspaces.activeWorkspaceId
-    void chat.loadSessions(switched ? { draft: true } : undefined)
+    // The load reads the session list. Tracked, that read would reload the list
+    // every time a session was added or removed.
+    untrack(() => void chat.loadSessions(switched ? { draft: true } : undefined))
   })
 
   createEffect(() => {
@@ -147,7 +150,9 @@ export function ChatChrome() {
     if (isRouting() || chat.loading || !id) {
       return
     }
-    if (!chat.sessions.some((session) => session.id === id)) {
+    // A session being deleted is not opened again: the route still names it
+    // for a moment after the chat has moved off it.
+    if (!chat.sessions.some((session) => session.id === id && !session.deleting)) {
       return
     }
     if (chat.activeSessionId !== id || chat.draftSelected) {
@@ -214,9 +219,15 @@ export function ChatChrome() {
       ? chat.draftEffort
       : sessionEffort(activeSession(), mode())
   const agentRunning = () => phase() !== 'idle'
-  const composerLocked = () => chat.loading || chat.busy || stopping()
+  const deleting = () => Boolean(activeSession()?.deleting)
+  const removingTree = () => activeSession()?.worktree?.state === 'removing'
   const composerDraftKey = () =>
-    chat.draftSelected || !chat.activeSessionId ? 'draft' : chat.activeSessionId!
+    chat.draftSelected || !chat.activeSessionId ? DRAFT_BUSY : chat.activeSessionId!
+  // Only a request for the chat on screen makes its composer wait.
+  const composerPending = () => chat.busy || Boolean(chat.busyBySession[composerDraftKey()])
+  const composerLocked = () =>
+    chat.loading || composerPending() || stopping() || deleting() || removingTree()
+  const sessionBusy = (id: string) => Boolean(chat.busyBySession[id])
   const stopping = () =>
     !chat.draftSelected &&
     chat.activeSessionId !== null &&
@@ -265,7 +276,7 @@ export function ChatChrome() {
     echoFiles: echoFiles(),
     phase: phase(),
     mode: mode(),
-    deciding: chat.busy,
+    deciding: composerPending(),
     onDecide: (callId: string, decision: 'approve' | 'reject') => {
       const id = chat.activeSessionId
       if (id) {
@@ -273,7 +284,7 @@ export function ChatChrome() {
       }
     },
     disabled: composerLocked(),
-    pending: chat.busy,
+    pending: composerPending(),
     running: agentRunning(),
     stopping: stopping(),
     onStop: () => void chat.stopAgent(),
@@ -352,6 +363,14 @@ export function ChatChrome() {
           }
         />
         <ErrorNotices />
+        <Show when={deleting() && activeSession()}>
+          {(session) => (
+            <div class={styles.loadingTranscript} role="status">
+              <span class={styles.spinner} aria-hidden="true" />
+              This chat is being deleted. {cleanupText(session().id, 'delete')}
+            </div>
+          )}
+        </Show>
         <Show when={chat.transcriptLoading && messages().length === 0 && echo() === null}>
           <div class={styles.loadingTranscript} role="status">
             <span class={styles.spinner} aria-hidden="true" />
@@ -393,7 +412,7 @@ export function ChatChrome() {
           <RenameSessionDialog
             open
             initialTitle={target().title ?? ''}
-            busy={chat.busy}
+            busy={sessionBusy(target().id)}
             error={renameError()}
             onCancel={() => {
               setRenameError(null)
@@ -420,13 +439,14 @@ export function ChatChrome() {
             sessionId={target().id}
             worktree={target().worktree}
             running={runningIds().includes(target().id)}
-            busy={chat.busy}
+            busy={sessionBusy(target().id)}
             error={deleteError()}
             onCancel={() => {
               setDeleteError(null)
               setDeleteId(null)
             }}
             onDelete={() => {
+              clearCleanupStep(target().id)
               void chat.removeSession(target().id).then(() => {
                 const message = chat.error
                 if (message) {

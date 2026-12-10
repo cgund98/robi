@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.1.14"
+    "version": "0.1.15"
   },
   "paths": {
     "/api/v1/chat_sessions": {
@@ -118,8 +118,21 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Chat session deleted"
+          "202": {
+            "description": "The delete has started. `robi.session.v1.deleted` says when it is done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Chat session not found"
+          },
+          "409": {
+            "description": "Another process holds the session"
           }
         }
       },
@@ -852,18 +865,18 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "The tree is off disk; the chat and branch are kept",
+          "202": {
+            "description": "The removal has started; the chat and branch are kept. The session's worktree reads `removing` until it is done",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RemovedWorktree"
+                  "$ref": "#/components/schemas/JobAccepted"
                 }
               }
             }
           },
           "409": {
-            "description": "A turn, a setup, or a merge is running"
+            "description": "A turn, a setup, a merge, or a delete is running"
           }
         }
       }
@@ -1868,7 +1881,8 @@
           "last_used_at",
           "has_pending_agent",
           "turn_display",
-          "sandbox"
+          "sandbox",
+          "deleting"
         ],
         "properties": {
           "allow_hosts": {
@@ -1880,6 +1894,10 @@
           },
           "created_at": {
             "type": "string"
+          },
+          "deleting": {
+            "type": "boolean",
+            "description": "A delete is running. The session takes no more changes, and goes when it\nfinishes."
           },
           "has_pending_agent": {
             "type": "boolean",
@@ -2332,6 +2350,23 @@
           }
         }
       },
+      "JobAccepted": {
+        "type": "object",
+        "description": "A cleanup that runs after the response.",
+        "required": [
+          "session_id",
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "type": "string",
+            "description": "`delete` or `remove`."
+          },
+          "session_id": {
+            "type": "string"
+          }
+        }
+      },
       "McpConfig": {
         "type": "object",
         "description": "The MCP JSON files for one workspace. Text is the file on disk. Secrets are not resolved.",
@@ -2759,26 +2794,6 @@
           "registered": {
             "type": "boolean",
             "description": "Git still lists it as a worktree."
-          }
-        }
-      },
-      "RemovedWorktree": {
-        "type": "object",
-        "description": "What a removal saved.",
-        "required": [
-          "uncommitted"
-        ],
-        "properties": {
-          "snapshot": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The commit under `refs/robi/snapshots/<session id>` holding the\nuncommitted work. Null when there was none."
-          },
-          "uncommitted": {
-            "type": "integer",
-            "minimum": 0
           }
         }
       },
@@ -3439,7 +3454,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removed`,\n`merged`, or `root`."
+            "description": "`preparing`, `awaiting_setup`, `ready`, `setup_failed`, `removing`,\n`removed`, `merged`, or `root`."
           },
           "uncommitted": {
             "type": "integer",

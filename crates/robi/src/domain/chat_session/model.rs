@@ -464,6 +464,9 @@ pub enum WorktreeState {
     Ready,
     /// A setup command failed. The turn waits for retry or a decision.
     SetupFailed,
+    /// A background job is taking the tree off disk and keeping the chat. It
+    /// ends in `Removed`, or back where it was if the work could not be saved.
+    Removing,
     /// The tree was removed from disk and the chat kept. The branch may still
     /// exist, with a snapshot of the uncommitted work beside it. The next send
     /// makes the tree again.
@@ -484,6 +487,7 @@ impl WorktreeState {
             Self::AwaitingSetup => "awaiting_setup",
             Self::Ready => "ready",
             Self::SetupFailed => "setup_failed",
+            Self::Removing => "removing",
             Self::Removed => "removed",
             Self::Merged => "merged",
             Self::Root => "root",
@@ -496,6 +500,7 @@ impl WorktreeState {
             "awaiting_setup" => Ok(Self::AwaitingSetup),
             "ready" => Ok(Self::Ready),
             "setup_failed" => Ok(Self::SetupFailed),
+            "removing" => Ok(Self::Removing),
             "removed" => Ok(Self::Removed),
             "merged" => Ok(Self::Merged),
             "root" => Ok(Self::Root),
@@ -631,9 +636,24 @@ pub struct ChatSession {
     /// The sandbox this session runs in. Fixed after create; see
     /// [`SessionSandbox`].
     pub sandbox: SessionSandbox,
+    /// Set once a delete is accepted. The row stays until the delete job has
+    /// cleaned up what the session keeps outside it.
+    pub deleting_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub last_used_at: DateTime<Utc>,
+}
+
+impl ChatSession {
+    /// Refuse a change to a session that is being deleted.
+    pub fn ensure_not_deleting(&self) -> Result<(), crate::domain::error::ServiceError> {
+        match self.deleting_at {
+            Some(_) => Err(crate::domain::error::ServiceError::Conflict(
+                "this session is being deleted".into(),
+            )),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Open a chat session. The adapter mints the id and the timestamps.

@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use robi_core::ids::{SessionId, WorkspaceId};
 
 use crate::domain::{
@@ -68,6 +69,20 @@ pub trait ChatSessionRepository: Send + Sync {
     async fn list_unsettled_chat_sessions(&self) -> Result<Vec<ChatSession>, ServiceError>;
 
     async fn delete_chat_session(&self, id: SessionId) -> Result<(), ServiceError>;
+
+    /// Mark the session as being deleted, or clear the mark. `updated_at` and
+    /// `last_used_at` stay put.
+    ///
+    /// The default does nothing: a fake whose delete finishes in one call has
+    /// no use for the mark.
+    async fn set_deleting(
+        &self,
+        id: SessionId,
+        deleting_at: Option<DateTime<Utc>>,
+    ) -> Result<(), ServiceError> {
+        let _ = (id, deleting_at);
+        Ok(())
+    }
 
     /// Store the worktree a session's first turn made.
     ///

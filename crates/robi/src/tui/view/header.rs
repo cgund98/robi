@@ -169,7 +169,7 @@ fn branch_span(app: &App) -> Option<(String, Style)> {
         WorktreeState::Ready => theme::canvas(),
         WorktreeState::Preparing | WorktreeState::AwaitingSetup => theme::muted(),
         WorktreeState::SetupFailed => Style::default().bg(theme::BG_CANVAS).fg(theme::DANGER),
-        WorktreeState::Removed | WorktreeState::Merged => theme::faint(),
+        WorktreeState::Removing | WorktreeState::Removed | WorktreeState::Merged => theme::faint(),
         WorktreeState::Root => return None,
     };
     Some((worktree.branch.clone(), style))

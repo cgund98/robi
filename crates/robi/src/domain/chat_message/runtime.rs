@@ -82,6 +82,14 @@ pub trait ChatRuntime: Send + Sync {
         false
     }
 
+    /// Mark a session as having a cleanup job, or clear the mark. A marked
+    /// session reads as busy.
+    async fn set_cleaning(&self, _session: SessionId, _cleaning: bool) {}
+
+    /// Wait until no worktree build is running for the session, so a delete
+    /// does not remove a tree that is still being made.
+    async fn wait_for_build(&self, _session: SessionId) {}
+
     /// The sessions [`Self::is_busy`] would name, for the idle worktree job.
     async fn busy_session_ids(&self) -> Vec<SessionId> {
         self.running_session_ids().await
