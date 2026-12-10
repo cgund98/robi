@@ -59,10 +59,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      # 1.94 is the floor the lock file needs: `microsandbox` pulls sea-orm 2
+      # and sqlx 0.9, which declare it.
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: '1.90'
+          toolchain: '1.94'
           components: rustfmt, clippy
 
       - name: Cache Rust
@@ -129,3 +131,47 @@ jobs:
 
       - name: Build docs
         run: mdbook build docs
+
+  # Keeps the microvm runtime pin in step with the `microsandbox` dependency: the
+  # pinned release must still exist, match its published checksums, and unpack to
+  # the two files the preflight looks for. The runtime itself is not needed to
+  # build or test the workspace (the `rust` job runs without it), and a hosted
+  # runner cannot boot a VM, so nothing here starts one.
+  microvm-runtime:
+    name: MicroVM runtime pin
+    runs-on: macos-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Fetch the pinned runtime
+        env:
+          MSB_RUNTIME_DIR: ${{ runner.temp }}/microvm-runtime
+        run: |
+          grep -q 'microsandbox = { version = "=0.8.4"' crates/robi/Cargo.toml
+          make microvm-runtime
+          cd "$MSB_RUNTIME_DIR"
+          shasum -a 256 -c runtime.sha256
+
+  # Builds the guest image for the microvm sandbox on top of the agent base, so a
+  # change to either Dockerfile is caught before a publish. Nothing is pushed.
+  agent-docker-image:
+    name: Agent Docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Build the agent base
+        run: docker build -t robi-agent-base:ci -f resources/docker/agent-base.Dockerfile resources/docker
+
+      # BASE names the image the step above built, under a local-only tag, so
+      # this build reuses it. The tag the Dockerfile defaults to is published,
+      # and its manifest has no entry for this runner's platform.
+      - name: Build the microvm guest image
+        run: docker build --build-arg BASE=robi-agent-base:ci -t cgundlach13/robi-agent-docker:0.1.0 -f resources/docker/agent-docker.Dockerfile resources/docker
+
+      - name: Docker and compose are present
+        run: |
+          docker run --rm --entrypoint docker cgundlach13/robi-agent-docker:0.1.0 --version
+          docker run --rm --entrypoint docker cgundlach13/robi-agent-docker:0.1.0 compose version

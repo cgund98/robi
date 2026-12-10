@@ -70,6 +70,12 @@ fn spans(app: &App) -> Vec<Span<'static>> {
         app.session_title().to_owned(),
         theme::strong(),
     ));
+    // The sandbox the open session runs in. Fixed once the chat has a row, so it
+    // belongs on the side that does not move, not beside the branch.
+    if let Some(sandbox) = app.sandbox_mark() {
+        spans.push(Span::styled(SEPARATOR, theme::faint()));
+        spans.push(Span::styled(sandbox.to_owned(), theme::muted()));
+    }
     spans
 }
 

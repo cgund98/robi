@@ -125,6 +125,22 @@ fn draw_pane(frame: &mut Frame, area: Rect, app: &App) {
     // its own lines under the row it belongs to, so the window has to be taken
     // over lines rather than over rows.
     let mut painted: Vec<(Option<usize>, Line<'static>)> = Vec::new();
+    // S15: the mechanism row decides new chats only, and a row has no space to
+    // say so. One faint line above the section's rows, wrapped like a body.
+    if app.settings().section() == Section::Sandbox {
+        let width = usize::from(area.width).saturating_sub(6).max(8);
+        for line in wrap(
+            "the mechanism applies to new chats, and to a chat that has not run a sandboxed \
+             command yet; a chat's own value is fixed",
+            width,
+        ) {
+            painted.push((
+                None,
+                Line::from(vec![Span::raw(" "), Span::styled(line, theme::faint())]),
+            ));
+        }
+        painted.push((None, Line::from("")));
+    }
     for (index, row) in rows_now.iter().enumerate() {
         let is_selected = index == selected;
         let label = format!("{:<label_width$}", clip(&row.label, label_width));

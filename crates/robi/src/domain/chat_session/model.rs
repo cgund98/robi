@@ -2,6 +2,8 @@ use chrono::{DateTime, Utc};
 use robi_core::error::TurnOutcome;
 use robi_core::ids::{SessionId, WorkspaceId};
 
+use crate::domain::settings::Mechanism;
+
 /// Display-only summary of the latest turn. The transcript is the source of truth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TurnDisplay {
@@ -550,6 +552,62 @@ impl SetupPhase {
     }
 }
 
+/// Why a session runs the mechanism it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SandboxSource {
+    /// Chosen by the global setting and the workspace file, not by the user.
+    #[default]
+    Default,
+    /// Picked when the session was created. The workspace file was skipped.
+    Override,
+}
+
+impl SandboxSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SandboxSource::Default => "default",
+            SandboxSource::Override => "override",
+        }
+    }
+
+    /// Parses a stored value. An unknown or missing one reads as
+    /// [`SandboxSource::Default`], which is what every row before the column
+    /// existed means.
+    pub fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("override") => SandboxSource::Override,
+            _ => SandboxSource::Default,
+        }
+    }
+}
+
+/// The sandbox a session runs in.
+///
+/// The value is decided once. A Default session leaves `mechanism` empty until
+/// its first sandboxed command, then stores what it ran under; an override
+/// stores the user's choice when the session is created. Either way it does not
+/// change afterwards, so editing the global setting or the workspace file never
+/// moves a running session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SessionSandbox {
+    /// `None` until a Default session runs its first sandboxed command.
+    pub mechanism: Option<Mechanism>,
+    pub source: SandboxSource,
+}
+
+impl SessionSandbox {
+    /// What a session created with this choice stores.
+    pub fn created(choice: Option<Mechanism>) -> Self {
+        match choice {
+            Some(mechanism) => SessionSandbox {
+                mechanism: Some(mechanism),
+                source: SandboxSource::Override,
+            },
+            None => SessionSandbox::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatSession {
     pub id: SessionId,
@@ -570,6 +628,9 @@ pub struct ChatSession {
     pub turn_display: TurnDisplay,
     /// The session's worktree, or `None` when it works in the workspace root.
     pub worktree: Option<Worktree>,
+    /// The sandbox this session runs in. Fixed after create; see
+    /// [`SessionSandbox`].
+    pub sandbox: SessionSandbox,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub last_used_at: DateTime<Utc>,
@@ -585,6 +646,9 @@ pub struct CreateChatSessionCommand {
     pub title: Option<String>,
     pub mode: AgentMode,
     pub model_config: ModelConfig,
+    /// `Some` picks the sandbox now and skips the global setting and the
+    /// workspace file. `None` leaves it to the first sandboxed command.
+    pub sandbox_mechanism: Option<Mechanism>,
 }
 
 /// Which half of a mode's override a write touches.

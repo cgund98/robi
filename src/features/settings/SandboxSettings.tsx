@@ -16,7 +16,8 @@ const MERGE_STRATEGIES = [
 
 const MECHANISMS = [
   { value: 'os', label: 'OS' },
-  { value: 'container', label: 'Container' }
+  { value: 'container', label: 'Container' },
+  { value: 'microvm', label: 'MicroVM' }
 ] as const
 
 export function SandboxSettings() {
@@ -24,6 +25,7 @@ export function SandboxSettings() {
   const [projectFiles, setProjectFiles] = createSignal(false)
   const [network, setNetwork] = createSignal('on')
   const [image, setImage] = createSignal('')
+  const [microvmImage, setMicrovmImage] = createSignal('')
   const [runtime, setRuntime] = createSignal('')
   const [memoryMb, setMemoryMb] = createSignal('')
   const [cpus, setCpus] = createSignal('')
@@ -39,6 +41,7 @@ export function SandboxSettings() {
     write: '',
     entries: '',
     image: '',
+    microvmImage: '',
     runtime: '',
     memoryMb: '',
     cpus: '',
@@ -55,6 +58,7 @@ export function SandboxSettings() {
           projectFilesSetting,
           networkSetting,
           imageSetting,
+          microvmImageSetting,
           runtimeSetting,
           memorySetting,
           cpusSetting,
@@ -69,6 +73,7 @@ export function SandboxSettings() {
           SETTING_KEYS.sandboxProjectFiles,
           SETTING_KEYS.sandboxNetwork,
           SETTING_KEYS.sandboxImage,
+          SETTING_KEYS.sandboxMicrovmImage,
           SETTING_KEYS.sandboxRuntime,
           SETTING_KEYS.sandboxMemoryMb,
           SETTING_KEYS.sandboxCpus,
@@ -83,6 +88,7 @@ export function SandboxSettings() {
           return
         }
         const nextImage = imageSetting.value ?? ''
+        const nextMicrovmImage = microvmImageSetting.value ?? ''
         const nextRuntime = runtimeSetting.value ?? ''
         const nextMemory = memorySetting.value ?? ''
         const nextCpus = cpusSetting.value ?? ''
@@ -91,6 +97,7 @@ export function SandboxSettings() {
         const nextWrite = writeSetting.value ?? ''
         const nextEntries = entriesSetting.value ?? ''
         saved.image = nextImage
+        saved.microvmImage = nextMicrovmImage
         saved.runtime = nextRuntime
         saved.memoryMb = nextMemory
         saved.cpus = nextCpus
@@ -103,10 +110,15 @@ export function SandboxSettings() {
         setIdleDays(nextIdle)
         const strategy = strategySetting.value
         setMergeStrategy(strategy === 'merge' || strategy === 'squash' ? strategy : 'rebase')
-        setMechanism(mechanismSetting.value === 'container' ? 'container' : 'os')
+        setMechanism(
+          mechanismSetting.value === 'container' || mechanismSetting.value === 'microvm'
+            ? mechanismSetting.value
+            : 'os'
+        )
         setProjectFiles(projectFilesSetting.value === 'on')
         setNetwork(networkSetting.value === 'off' ? 'off' : 'on')
         setImage(nextImage)
+        setMicrovmImage(nextMicrovmImage)
         setRuntime(nextRuntime)
         setMemoryMb(nextMemory)
         setCpus(nextCpus)
@@ -220,13 +232,16 @@ export function SandboxSettings() {
         <h2 class={styles.sectionTitle}>Mechanism</h2>
         <p class={styles.sectionHint}>
           `OS` uses Seatbelt on macOS and bubblewrap on Linux. `Container` runs the command in a
-          gVisor container over the Docker API and needs a running daemon. The next command uses
-          this.
+          gVisor container over the Docker API and needs a running daemon. `MicroVM` runs each
+          session in a virtual machine with its own Docker; it needs a worktree session, and a root
+          session is refused. This applies to new chats, and to a chat that has not run a sandboxed
+          command yet: once a chat runs one, its sandbox is stored on the chat and this setting no
+          longer moves it. Start a new chat to use a different one.
         </p>
         <div class={styles.card}>
           <SegmentRow
             label="Mechanism"
-            hint="Neither replaces the other. `OS` stays the default."
+            hint="Neither replaces the other. `OS` stays the default. Applies to new chats."
             ariaLabel="Sandbox mechanism"
             options={MECHANISMS}
             value={mechanism()}
@@ -286,7 +301,7 @@ export function SandboxSettings() {
             label="Image"
             hint="The image the container starts from, as `repo/name[:tag]`."
             ariaLabel="Sandbox image"
-            placeholder="robi/agent:0.1.0"
+            placeholder="cgundlach13/robi-agent:0.1.0"
             value={image()}
             onInput={setImage}
             onBlur={() => void saveText(SETTING_KEYS.sandboxImage, image(), 'image', setImage)}
@@ -331,6 +346,32 @@ export function SandboxSettings() {
             onInput={setPidsLimit}
             onBlur={() =>
               void saveText(SETTING_KEYS.sandboxPidsLimit, pidsLimit(), 'pidsLimit', setPidsLimit)
+            }
+          />
+        </div>
+      </section>
+      <section class={styles.section}>
+        <h2 class={styles.sectionTitle}>MicroVM</h2>
+        <p class={styles.sectionHint}>
+          Used only when the mechanism is `MicroVM`. Memory and CPUs come from the container
+          settings above. A project may boot its own image, or a local `docker save` archive, with a
+          `[microvm]` table in `.robi/sandbox.toml`.
+        </p>
+        <div class={styles.card}>
+          <TextRow
+            label="Image"
+            hint="The registry image the VM boots, as `repo/name[:tag]`. It must run Docker."
+            ariaLabel="MicroVM image"
+            placeholder="robi/agent-docker:1"
+            value={microvmImage()}
+            onInput={setMicrovmImage}
+            onBlur={() =>
+              void saveText(
+                SETTING_KEYS.sandboxMicrovmImage,
+                microvmImage(),
+                'microvmImage',
+                setMicrovmImage
+              )
             }
           />
         </div>

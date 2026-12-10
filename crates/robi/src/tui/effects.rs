@@ -404,6 +404,7 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
             mode,
             model_config,
             worktree,
+            sandbox,
         } => {
             // The landing page's one gesture: create the row, then send into it.
             // Creating first is what makes the row exist at all — the terminal has
@@ -417,6 +418,7 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
                 title: None,
                 mode,
                 model_config,
+                sandbox_mechanism: sandbox,
             };
             let session = match state
                 .chat_session_service

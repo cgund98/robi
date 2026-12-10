@@ -45,6 +45,12 @@ export async function listSessions(workspaceId: string): Promise<ChatSession[]> 
 
 export type AgentMode = 'ask' | 'plan' | 'agent'
 
+/** The sandbox a session runs in. */
+export type SandboxMechanism = 'os' | 'container' | 'microvm'
+
+/** What a new chat asks for. `default` lets the first sandboxed command decide. */
+export type SandboxChoice = 'default' | SandboxMechanism
+
 export type ModeOverrideBody = {
   model?: string | null
   reasoning_effort?: string | null
@@ -59,7 +65,13 @@ export type ModelConfigBody = {
 export async function createSession(
   workspaceId: string,
   title?: string | null,
-  options?: { mode?: AgentMode; modelConfig?: ModelConfigBody; worktree?: boolean }
+  options?: {
+    mode?: AgentMode
+    modelConfig?: ModelConfigBody
+    worktree?: boolean
+    /** Omitted or `default` leaves the sandbox to the workspace and settings. */
+    sandboxMechanism?: SandboxChoice
+  }
 ): Promise<ChatSession> {
   const result = await api.POST('/api/v1/chat_sessions', {
     body: {
@@ -67,7 +79,10 @@ export async function createSession(
       ...(title === undefined ? {} : { title }),
       ...(options?.mode === undefined ? {} : { mode: options.mode }),
       ...(options?.modelConfig === undefined ? {} : { model_config: options.modelConfig }),
-      ...(options?.worktree === undefined ? {} : { worktree: options.worktree })
+      ...(options?.worktree === undefined ? {} : { worktree: options.worktree }),
+      ...(options?.sandboxMechanism === undefined
+        ? {}
+        : { sandbox_mechanism: options.sandboxMechanism })
     }
   })
   if (result.data) {

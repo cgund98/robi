@@ -120,6 +120,7 @@ pub fn session(workspace: WorkspaceId, title: Option<&str>) -> ChatSession {
         created_at: Utc::now(),
         updated_at: Utc::now(),
         last_used_at: Utc::now(),
+        sandbox: Default::default(),
     }
 }
 
@@ -442,7 +443,7 @@ fn a_retrieve_keeps_its_page_for_the_detail_view() {
 
     let frame = screen(&app, 80, 24);
     assert!(
-        frame.contains("0193a1b2 stdout"),
+        frame.contains("2e3f4a5b stdout"),
         "the window is still named: {frame}"
     );
     assert!(!frame.contains("the paged line"), "{frame}");
@@ -4487,7 +4488,7 @@ fn the_sandbox_section_shows_the_defaults_the_first_read_wrote() {
         screen.contains("OS"),
         "the mechanism is a word, not `os`: {screen}"
     );
-    assert!(screen.contains("robi/agent:0.1.0"), "{screen}");
+    assert!(screen.contains("cgundlach13/robi-agent:0.1.0"), "{screen}");
     assert!(screen.contains("Memory (MiB)"), "{screen}");
     assert!(screen.contains("4096"), "{screen}");
     assert!(
@@ -4709,6 +4710,85 @@ fn esc_closes_the_band_before_it_leaves_the_surface() {
 
     app.update(typing(KeyCode::Esc));
     assert_eq!(app.mode(), Surface::Chat);
+}
+
+#[test]
+fn slash_sandbox_cycles_the_next_chats_sandbox_and_refuses_after_the_first_send() {
+    use crate::domain::settings::Mechanism;
+
+    let mut app = with_messages(80, 24, vec![]);
+    // Back to the landing page: the draft's sandbox is only meaningful there.
+    app.update(typing_ctrl('n'));
+    let cycle = |app: &mut App, argument: Option<&str>| {
+        let text = match argument {
+            Some(argument) => format!("/sandbox {argument}"),
+            None => "/sandbox".to_owned(),
+        };
+        // `command` sends the second `Enter` only when the `/` menu took the
+        // first one, which is what happens for the bare command.
+        command(app, &text);
+    };
+
+    // Default, OS, Container, MicroVM, and back to Default.
+    for expected in [
+        Some(Mechanism::Os),
+        Some(Mechanism::Container),
+        Some(Mechanism::MicroVm),
+        None,
+    ] {
+        cycle(&mut app, None);
+        assert_eq!(app.draft_sandbox(), expected);
+    }
+    cycle(&mut app, Some("microvm"));
+    assert_eq!(app.draft_sandbox(), Some(Mechanism::MicroVm));
+    // MicroVM cannot run in the workspace root, so the command turns the tree on
+    // and `/worktree` refuses to take it back.
+    assert!(app.draft_worktree(), "the microVM forces a worktree");
+    command(&mut app, "/worktree");
+    assert!(
+        app.draft_worktree(),
+        "/worktree cannot undo the requirement"
+    );
+    assert!(
+        app.notice()
+            .is_some_and(|notice| notice.text.contains("MicroVM needs its own worktree")),
+        "notice: {:?}",
+        app.notice().map(|notice| notice.text.clone())
+    );
+    cycle(&mut app, Some("default"));
+    assert_eq!(app.draft_sandbox(), None);
+    cycle(&mut app, Some("firecracker"));
+    assert_eq!(app.draft_sandbox(), None, "an unknown name changes nothing");
+    assert!(
+        app.notice()
+            .is_some_and(|notice| notice.text.contains("firecracker")),
+        "notice: {:?}",
+        app.notice().map(|notice| notice.text.clone())
+    );
+
+    // The first send carries it into the create.
+    cycle(&mut app, Some("container"));
+    type_text(&mut app, "hello");
+    app.update(typing(KeyCode::Enter));
+    let created = actions_matching(&mut app, |action| {
+        matches!(action, Action::StartSession { .. })
+    });
+    match &created[0] {
+        Action::StartSession { sandbox, .. } => {
+            assert_eq!(*sandbox, Some(Mechanism::Container))
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // With a session open the command says it cannot change anything.
+    let mut app = with_messages(80, 24, vec![Message::user("hi")]);
+    cycle(&mut app, Some("microvm"));
+    assert_eq!(app.draft_sandbox(), None);
+    assert!(
+        app.notice()
+            .is_some_and(|notice| notice.text.contains("does not change")),
+        "the frame says why nothing moved"
+    );
 }
 
 #[test]
@@ -5529,6 +5609,7 @@ fn deleting_a_session_with_a_worktree_warns_about_uncommitted_files() {
             sandbox_commands: Vec::new(),
             sandbox_network: None,
             approved: true,
+            mechanism_reason: None,
             log_path: None,
             uncommitted: 3,
             commits: 0,

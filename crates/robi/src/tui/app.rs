@@ -253,6 +253,11 @@ pub struct App {
     /// Whether the next chat gets a worktree. Off until `/worktree` turns it
     /// on, which is the same default as the webview's toggle.
     draft_worktree: bool,
+    /// The sandbox the next chat runs in. `None` is Default: the first sandboxed
+    /// command decides from the setting and `sandbox.toml`. Reset on every new
+    /// chat, like the webview's menu: an override skips the workspace's own
+    /// declaration, so it is a decision about one chat.
+    draft_sandbox: Option<crate::domain::settings::Mechanism>,
     /// The models a turn can drive, as the provider filter allows.
     models: Vec<ModelInfo>,
     /// Each mode's inheritable choice, read with the list.
@@ -344,6 +349,7 @@ impl App {
             draft_model: None,
             draft_effort: None,
             draft_worktree: false,
+            draft_sandbox: None,
             models: Vec::new(),
             defaults: None,
             models_generation: 0,
@@ -629,6 +635,20 @@ impl App {
     }
 
     /// The open session's worktree, while it has one worth showing.
+    /// The header's sandbox mark: the value the open session stored, `default`
+    /// while nothing is stored, or `None` on the landing page (the draft's
+    /// choice is a draft, not a fact about a session).
+    pub fn sandbox_mark(&self) -> Option<&'static str> {
+        let session = self.open_session()?;
+        Some(
+            session
+                .sandbox
+                .mechanism
+                .map(|mechanism| mechanism.as_str())
+                .unwrap_or("default"),
+        )
+    }
+
     pub fn open_worktree(&self) -> Option<&crate::domain::chat_session::model::Worktree> {
         self.open_session()?.worktree.as_ref()
     }
@@ -762,6 +782,18 @@ impl App {
 
     pub fn active_workspace_id(&self) -> Option<WorkspaceId> {
         self.view.active_workspace_id
+    }
+
+    /// The sandbox the next chat will be created with. Tests read it to check
+    /// `/sandbox`; the UI shows it in the notice the command leaves.
+    pub fn draft_sandbox(&self) -> Option<crate::domain::settings::Mechanism> {
+        self.draft_sandbox
+    }
+
+    /// Whether the next chat gets its own worktree. Forced on while the draft's
+    /// sandbox is the microVM, which cannot run in the workspace root.
+    pub fn draft_worktree(&self) -> bool {
+        self.draft_worktree
     }
 
     pub fn open_session_id(&self) -> Option<SessionId> {
@@ -1299,6 +1331,17 @@ impl App {
                 self.notice = Some(Notice::error("no workspace is open"));
                 return;
             };
+            // MicroVM's first command refuses a root session, so a chat that
+            // asked for one without a worktree is stopped here rather than
+            // created and refused a turn later.
+            if crate::agent::sandbox::session_mechanism::needs_worktree(self.draft_sandbox)
+                && !self.draft_worktree
+            {
+                self.notice = Some(Notice::error(
+                    "MicroVM needs its own worktree: run /worktree first",
+                ));
+                return;
+            }
             let text = self.composer.text();
             self.composer.set_sending(true);
             self.notice = None;
@@ -1311,6 +1354,7 @@ impl App {
                 mode: self.draft_mode,
                 model_config: self.draft_config(),
                 worktree: self.draft_worktree,
+                sandbox: self.draft_sandbox,
             });
             return;
         }
@@ -1376,6 +1420,7 @@ impl App {
             BuiltIn::Detach => self.detach(run.argument),
             BuiltIn::Open => self.open_file(run.argument),
             BuiltIn::Worktree => self.toggle_worktree(),
+            BuiltIn::Sandbox => self.sandbox(run.argument),
             BuiltIn::Worktrees => self.open_worktrees(),
             BuiltIn::Merge => self.merge_open_session(run.argument),
         }
@@ -1571,11 +1616,80 @@ impl App {
     /// Only the next chat: a session's root is decided before its first send and
     /// does not move after that. Persisted for the process, like the draft mode.
     fn toggle_worktree(&mut self) {
+        // MicroVM runs in a worktree and nowhere else, so the switch is on and
+        // stays on while it is the next chat's sandbox.
+        if crate::agent::sandbox::session_mechanism::needs_worktree(self.draft_sandbox) {
+            self.draft_worktree = true;
+            self.notice = Some(Notice::info(
+                "MicroVM needs its own worktree, so the next chat keeps one",
+            ));
+            return;
+        }
         self.draft_worktree = !self.draft_worktree;
         self.notice = Some(Notice::info(if self.draft_worktree {
             "the next chat gets its own worktree"
         } else {
             "the next chat works in the workspace root"
+        }));
+    }
+
+    /// `/sandbox [default|os|container|microvm]`: the sandbox the next chat runs
+    /// in.
+    ///
+    /// Only the next chat. Once a session has a row its sandbox is stored and
+    /// does not move, so with a session open this says so instead of pretending
+    /// to change anything.
+    fn sandbox(&mut self, argument: Option<String>) {
+        use crate::domain::settings::Mechanism;
+        if let Some(session) = self.open_session().map(|session| session.id) {
+            let stored = self
+                .sessions
+                .iter()
+                .find(|held| held.id == session)
+                .and_then(|held| held.sandbox.mechanism);
+            let current = stored
+                .map(|mechanism| mechanism.as_str())
+                .unwrap_or("default");
+            self.notice = Some(Notice::info(format!(
+                "this chat's sandbox is {current} and does not change; press Ctrl-N for a chat with \
+                 another one"
+            )));
+            return;
+        }
+        let next = match argument.as_deref().map(str::trim) {
+            None => match self.draft_sandbox {
+                None => Some(Mechanism::Os),
+                Some(Mechanism::Os) => Some(Mechanism::Container),
+                Some(Mechanism::Container) => Some(Mechanism::MicroVm),
+                Some(Mechanism::MicroVm) => None,
+            },
+            Some("default") => None,
+            Some(name) => match Mechanism::parse_strict(name) {
+                Some(mechanism) => Some(mechanism),
+                None => {
+                    self.notice = Some(Notice::error(format!(
+                        "unknown sandbox \"{name}\": use default, os, container, or microvm"
+                    )));
+                    return;
+                }
+            },
+        };
+        self.draft_sandbox = next;
+        // MicroVM cannot run in the workspace root, so choosing it turns the
+        // worktree on. Turning it back off would only produce a session the
+        // first command refuses.
+        let needs_worktree =
+            crate::agent::sandbox::session_mechanism::needs_worktree(self.draft_sandbox);
+        if needs_worktree {
+            self.draft_worktree = true;
+        }
+        self.notice = Some(Notice::info(match next {
+            Some(mechanism) if needs_worktree => format!(
+                "the next chat runs in the {} sandbox, with its own worktree",
+                mechanism.as_str()
+            ),
+            Some(mechanism) => format!("the next chat runs in the {} sandbox", mechanism.as_str()),
+            None => "the next chat's sandbox follows the setting and sandbox.toml".to_owned(),
         }));
     }
 

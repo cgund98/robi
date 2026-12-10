@@ -186,7 +186,12 @@ describe('Composer on the greeting', () => {
 })
 
 describe('the worktree switch', () => {
-  function mountWelcome(toggle?: { on: boolean; onToggle: (on: boolean) => void }) {
+  function mountWelcome(toggle?: {
+    on: boolean
+    onToggle: (on: boolean) => void
+    locked?: boolean
+    lockedReason?: string
+  }) {
     const container = document.createElement('div')
     document.body.appendChild(container)
     dispose = render(
@@ -228,5 +233,82 @@ describe('the worktree switch', () => {
   it('is not shown when the workspace has no worktrees', () => {
     const container = mountWelcome(undefined)
     expect(container.querySelector('[data-testid="worktree-toggle"]')).toBeNull()
+  })
+
+  it('is locked on while the chosen sandbox needs it', () => {
+    const flips: boolean[] = []
+    const container = mountWelcome({
+      on: true,
+      onToggle: (on) => flips.push(on),
+      locked: true,
+      lockedReason: 'MicroVM needs its own worktree, so this chat keeps one'
+    })
+    const toggle = container.querySelector<HTMLButtonElement>('[data-testid="worktree-toggle"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(toggle.getAttribute('aria-disabled')).toBe('true')
+    expect(toggle.getAttribute('data-locked')).toBe('true')
+    expect(toggle.disabled).toBe(true)
+    expect(toggle.getAttribute('title')).toBe(
+      'MicroVM needs its own worktree, so this chat keeps one'
+    )
+    toggle.click()
+    expect(flips).toEqual([])
+  })
+})
+
+describe('a draft the sandbox cannot run', () => {
+  function mountBlocked(blocked: string) {
+    const submitted: string[] = []
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    dispose = render(
+      () => (
+        <Composer
+          disabled={false}
+          placement="welcome"
+          blocked={blocked}
+          onSubmit={async (text) => {
+            submitted.push(text)
+            return true
+          }}
+          models={[]}
+          mode="agent"
+          modelId={null}
+          effort={null}
+          defaultModelId="stub-model"
+          defaultEffort={null}
+          onModeChange={() => {}}
+          onModelChange={() => {}}
+          onEffortChange={() => {}}
+          messages={[]}
+          draftKey="blocked-draft"
+        />
+      ),
+      container
+    )
+    const field = container.querySelector('textarea')!
+    field.value = 'run the tests'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    return { container, submitted }
+  }
+
+  it('says why, and keeps Send disabled', () => {
+    const { container, submitted } = mountBlocked(
+      'MicroVM needs its own worktree. Turn on the worktree switch to send this chat.'
+    )
+    expect(container.textContent).toContain('MicroVM needs its own worktree')
+    const send = container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!
+    expect(send.disabled).toBe(true)
+    send.click()
+    expect(submitted).toEqual([])
+  })
+
+  it('does not send on Enter either', () => {
+    const { container, submitted } = mountBlocked('MicroVM needs its own worktree.')
+    const field = container.querySelector('textarea')!
+    field.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    )
+    expect(submitted).toEqual([])
   })
 })

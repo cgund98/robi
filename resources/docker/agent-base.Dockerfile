@@ -6,7 +6,7 @@
 # because the image copies nothing in, and a repo-root context would send
 # `target/` and `node_modules/` to the daemon:
 #
-#   docker build -t robi/agent:1 \
+#   docker build -t cgundlach13/robi-agent:0.1.0 \
 #     -f resources/docker/agent-base.Dockerfile resources/docker
 #
 # The image is the PATH contract from docs/src/design/tools/container-sandbox.md.

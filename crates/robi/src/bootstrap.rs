@@ -318,6 +318,8 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
     // Removes a sandbox container that nothing has run in for a while. On the
     // runtime that serves the API, so it ends with the process.
     crate::agent::sandbox::container::reaper::spawn();
+    // The same for microVMs, which also sweeps any a dead Robi process left.
+    crate::agent::sandbox::microvm::reaper::spawn();
     // Removes worktrees left idle past `worktree_idle_days`, keeping their chats.
     // Whichever process runs takes the pass; the job ends with the process.
     if let Some(worktrees) = &worktrees_for_sweep {
@@ -394,7 +396,7 @@ impl ApiServer {
     }
 }
 
-/// Removes every sandbox container this process owns.
+/// Removes every sandbox container, and stops every microVM, this process owns.
 ///
 /// The containers are labels in a daemon, not files a process holds, so they
 /// outlive an exit unless something removes them. Every surface calls this once,
@@ -406,6 +408,12 @@ pub async fn shutdown_sandboxes() {
         .await;
     if removed > 0 {
         tracing::info!(removed, "removed sandbox containers on exit");
+    }
+    let stopped = crate::agent::sandbox::microvm::Registry::global()
+        .shutdown_all()
+        .await;
+    if stopped > 0 {
+        tracing::info!(stopped, "stopped sandbox microvms on exit");
     }
 }
 

@@ -1547,6 +1547,37 @@
         }
       }
     },
+    "/api/v1/workspaces/{id}/sandbox": {
+      "get": {
+        "tags": [
+          "workspace"
+        ],
+        "operationId": "get_workspace_sandbox",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The sandbox a new session would use",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSandboxBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{id}/skills": {
       "get": {
         "tags": [
@@ -1836,7 +1867,8 @@
           "updated_at",
           "last_used_at",
           "has_pending_agent",
-          "turn_display"
+          "turn_display",
+          "sandbox"
         ],
         "properties": {
           "allow_hosts": {
@@ -1889,6 +1921,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "sandbox": {
+            "$ref": "#/components/schemas/SessionSandboxBody",
+            "description": "The sandbox this session runs in. Fixed after create."
           },
           "title": {
             "type": [
@@ -2142,6 +2178,13 @@
                 "description": "Per-mode session overrides. Omitted keys inherit that mode's setting."
               }
             ]
+          },
+          "sandbox_mechanism": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`default`, `os`, `container`, or `microvm`. Omitted or `default` lets the\nfirst sandboxed command decide, from the global setting and then the\nworkspace file. Any other value is the user's choice for this session and\nis fixed at create. An unknown value is rejected rather than read as\n`os`, and the field cannot be changed later. `microvm` needs\n`worktree: true`, and is rejected without it: a microVM session runs only\nin its own worktree."
           },
           "title": {
             "type": [
@@ -2809,6 +2852,26 @@
           }
         }
       },
+      "SessionSandboxBody": {
+        "type": "object",
+        "description": "The sandbox a session runs in.",
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "mechanism": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`os`, `container`, or `microvm`. Null on a Default session that has not\nrun a sandboxed command yet."
+          },
+          "source": {
+            "type": "string",
+            "description": "`default` or `override`."
+          }
+        }
+      },
       "SetSetting": {
         "type": "object",
         "required": [
@@ -3142,6 +3205,38 @@
           }
         }
       },
+      "WorkspaceSandboxBody": {
+        "type": "object",
+        "description": "What the new-chat sandbox menu shows.\n\n`global` is the machine setting, `declared` what the workspace file asks for,\n`granted` whether that declaration was approved, `intended` what a Default\nsession would run under, and `error` why the file could not be read. The list\nroute stays free of file reads, which is why this is its own question.",
+        "required": [
+          "global",
+          "granted",
+          "intended"
+        ],
+        "properties": {
+          "declared": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "global": {
+            "type": "string"
+          },
+          "granted": {
+            "type": "boolean"
+          },
+          "intended": {
+            "type": "string"
+          }
+        }
+      },
       "WorktreeBody": {
         "type": "object",
         "description": "Where a session's work lives, when the chat's worktree toggle is on.",
@@ -3287,6 +3382,13 @@
               "null"
             ],
             "description": "The setup log beside the worktree. It may not exist yet."
+          },
+          "mechanism_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the workspace's `mechanism` is still waiting for approval. Approving\nsetup approves it too, so the card shows it beside the commands."
           },
           "message": {
             "type": [

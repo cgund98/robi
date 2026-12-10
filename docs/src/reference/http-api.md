@@ -37,6 +37,7 @@ handler that takes 2 seconds or longer is logged at warning with its duration.
 | `GET` | `/api/v1/workspaces/{id}` | One workspace. |
 | `DELETE` | `/api/v1/workspaces/{id}` | `204`. |
 | `GET` | `/api/v1/workspaces/{id}/skills` | The user-invocable skills for the workspace. |
+| `GET` | `/api/v1/workspaces/{id}/sandbox` | `{"global", "declared", "granted", "intended", "error"}`: the `sandbox_mechanism` setting, the workspace file's `mechanism` when `sandbox_project_files` is on, whether that declaration is approved, the mechanism a new chat would run under, and why the file could not be read. The new-chat sandbox menu labels **Default** with `intended`. |
 | `GET` | `/api/v1/workspaces/{id}/worktrees` | Every session worktree in the workspace with its counts and idle date, `used` and `max`, `idle_days`, the main checkout's branch, and leftover directories under `.robi/worktrees`. |
 | `DELETE` | `/api/v1/workspaces/{id}/worktrees/orphans/{name}` | `204`. Removes one leftover directory and git's record of it. |
 | `GET` | `/api/v1/workspaces/{id}/mcp` | Configured MCP servers and their status. |
@@ -59,9 +60,9 @@ handler that takes 2 seconds or longer is logged at warning with its duration.
 
 | Method | Path | Returns |
 |---|---|---|
-| `POST` | `/api/v1/chat_sessions` | `201` and the new session. `{"worktree": true}` gives it its own tree; omitted or `false` keeps to the workspace root. |
+| `POST` | `/api/v1/chat_sessions` | `201` and the new session. `{"worktree": true}` gives it its own tree; omitted or `false` keeps to the workspace root. `{"sandbox_mechanism": "os" \| "container" \| "microvm"}` fixes the session's sandbox and skips the workspace file's `mechanism`; omitted or `"default"` lets the first sandboxed command decide. Any other value is `400`, never a fallback. `"microvm"` without `"worktree": true` is `400`: a microVM session runs only in its own worktree. |
 | `GET` | `/api/v1/chat_sessions` | Sessions, optionally filtered by `workspace_id`. |
-| `GET` | `/api/v1/chat_sessions/{id}` | One session. Includes `has_pending_agent` and `turn_display`. |
+| `GET` | `/api/v1/chat_sessions/{id}` | One session. Includes `has_pending_agent`, `turn_display`, and `sandbox: {"mechanism", "source"}`. `mechanism` is null until a Default session runs a sandboxed command; `source` is `default` or `override`. The sandbox cannot be changed after create, and `PATCH` ignores the field. |
 | `PATCH` | `/api/v1/chat_sessions/{id}` | Update title, mode, model config, or grants. |
 | `DELETE` | `/api/v1/chat_sessions/{id}` | `204`. Cascades to the session's messages, and removes the session's worktree. |
 | `GET` | `/api/v1/chat_sessions/{id}/worktree` | The worktree record, whether its setup is approved, its change counts, the setup commands, the stored `message`, and `log_path`. `404` when the session has none. |

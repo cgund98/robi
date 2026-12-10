@@ -471,7 +471,7 @@ function streamField(value: unknown): 'stdout' | 'stderr' | 'both' {
 function shortId(id: string): string {
   const hex = id.replace(/-/g, '')
   if (hex.length >= 8) {
-    return hex.slice(0, 8)
+    return hex.slice(-8)
   }
   return id
 }

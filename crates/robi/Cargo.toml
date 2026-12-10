@@ -72,6 +72,13 @@ rmcp = { version = "0.12", features = [
 # The container sandbox in `agent/sandbox/container/`. Selected at run time by
 # `sandbox_mechanism`, not by a Cargo feature: one switch, not two.
 bollard = { version = "0.21.1", default-features = false, features = ["http", "pipe"] }
+# The microVM sandbox in `agent/sandbox/microvm/`. A normal dependency, not a Cargo
+# feature. `default-features = false` stops `build.rs` downloading a runtime and
+# keeps the cloud client out; the SDK spawns a separate `msb` process, so nothing
+# here links libkrun.
+microsandbox = { version = "=0.8.4", default-features = false, features = ["local", "net"] }
+# The ext4 formatter the SDK itself uses, to make the blank docker disk on a host with no `mkfs`.
+microsandbox-image = { version = "=0.8.4", default-features = false }
 
 [[bin]]
 name = "robi-api"

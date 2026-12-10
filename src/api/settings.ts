@@ -32,6 +32,7 @@ export const SETTING_KEYS = {
   providerDeepseek: 'provider_deepseek',
   sandboxMechanism: 'sandbox_mechanism',
   sandboxImage: 'sandbox_image',
+  sandboxMicrovmImage: 'sandbox_microvm_image',
   sandboxRuntime: 'sandbox_runtime',
   sandboxMemoryMb: 'sandbox_memory_mb',
   sandboxCpus: 'sandbox_cpus',

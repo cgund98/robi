@@ -1,0 +1,65 @@
+# Publishes robi/agent-docker, the image the microvm sandbox boots, for arm64 and
+# amd64. microsandbox cannot build images, so the guest image has to exist in a
+# registry before the first `microvm` session.
+#
+# Manual, or on a tag named `agent-docker-<n>`: the tag's number is the image tag
+# `Config` defaults to (`robi/agent-docker:1`). Needs the repository secrets
+# DOCKERHUB_USERNAME and DOCKERHUB_TOKEN.
+name: Publish agent-docker image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag to publish
+        default: '1'
+  push:
+    tags:
+      - 'agent-docker-*'
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Work out the tag
+        id: tag
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "value=${GITHUB_REF_NAME#agent-docker-}" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Publish the agent base
+        uses: docker/build-push-action@v6
+        with:
+          context: resources/docker
+          file: resources/docker/agent-base.Dockerfile
+          platforms: linux/arm64,linux/amd64
+          push: true
+          tags: robi/agent:${{ steps.tag.outputs.value }}
+
+      - name: Publish the microvm guest image
+        uses: docker/build-push-action@v6
+        with:
+          context: resources/docker
+          file: resources/docker/agent-docker.Dockerfile
+          build-args: BASE=robi/agent:${{ steps.tag.outputs.value }}
+          platforms: linux/arm64,linux/amd64
+          push: true
+          tags: robi/agent-docker:${{ steps.tag.outputs.value }}

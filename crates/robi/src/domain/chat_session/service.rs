@@ -17,6 +17,7 @@ use crate::domain::{
     },
     error::ServiceError,
     events::{EventBus, EventEnvelope},
+    settings::Mechanism,
     workspace::repo::WorkspaceRepository,
 };
 
@@ -88,6 +89,7 @@ impl ChatSessionService {
                 title,
                 mode: command.mode,
                 model_config,
+                sandbox_mechanism: command.sandbox_mechanism,
             })
             .await?;
         self.publish(EventEnvelope::session_created(session.id));
@@ -231,6 +233,29 @@ impl ChatSessionService {
         let session = self.get_chat_session(id).await?;
         self.publish(EventEnvelope::session_updated(id));
         Ok(session)
+    }
+
+    /// Store the sandbox a Default session ran under, and return what the row
+    /// holds.
+    ///
+    /// A compare-and-set: the value lands only while the column is empty, so two
+    /// calls making their first sandboxed command at once agree on one
+    /// mechanism. Publishes `session.updated` only when this call wrote; the
+    /// second caller's write is a no-op and it already had the row.
+    pub async fn store_sandbox_mechanism(
+        &self,
+        id: SessionId,
+        mechanism: Mechanism,
+    ) -> Result<Mechanism, ServiceError> {
+        let before = self.get_chat_session(id).await?.sandbox.mechanism;
+        let stored = self
+            .repository
+            .store_sandbox_mechanism(id, mechanism)
+            .await?;
+        if before.is_none() {
+            self.publish(EventEnvelope::session_updated(id));
+        }
+        Ok(stored)
     }
 
     /// Store the display summary and publish it on `robi.session.v1.updated`.
@@ -555,6 +580,7 @@ mod tests {
                 created_at: now,
                 updated_at: now,
                 last_used_at: now,
+                sandbox: Default::default(),
             };
             self.lock().insert(session.id, session.clone());
             Ok(session)
@@ -779,6 +805,7 @@ mod tests {
                 title: Some("Notes".into()),
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap_err();
@@ -797,6 +824,7 @@ mod tests {
                 title: Some("Notes".into()),
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -824,6 +852,7 @@ mod tests {
                     title,
                     mode: AgentMode::Agent,
                     model_config: ModelConfig::default(),
+                    sandbox_mechanism: None,
                 })
                 .await
                 .unwrap();
@@ -841,6 +870,7 @@ mod tests {
                 title: Some(title),
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap_err();
@@ -873,6 +903,7 @@ mod tests {
                 title: Some("keep".into()),
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -882,6 +913,7 @@ mod tests {
                 title: Some("drop".into()),
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -901,6 +933,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -939,6 +972,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -981,6 +1015,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -998,6 +1033,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -1042,6 +1078,7 @@ mod tests {
                     },
                     ..ModelConfig::default()
                 },
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -1124,6 +1161,7 @@ mod tests {
             created_at: last_used_at,
             updated_at: last_used_at,
             last_used_at,
+            sandbox: Default::default(),
         }
     }
 
@@ -1315,6 +1353,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -1449,6 +1488,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -1490,6 +1530,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -1529,6 +1570,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -1568,6 +1610,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -1601,6 +1644,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -1629,6 +1673,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();

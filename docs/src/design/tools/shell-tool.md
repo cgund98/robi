@@ -54,7 +54,7 @@ private temp directory stays writable in both modes: it belongs to the call and
 is deleted when it returns, and a read-only `/tmp` breaks innocuous tools.
 
 `PlanReadOnly` adds exactly one writable root through `Profile::extra_writes`:
-`<workspace>/.robi/plans`. Seatbelt emits `(allow file-write* (subpath …))` for
+`<session root>/.robi/plans`. Seatbelt emits `(allow file-write* (subpath …))` for
 it, and bubblewrap a recursive `--bind`. Its position in the policy is the
 design: **after** the credential denies, so a workspace that *is* `$HOME` still
 opens `~/.robi/plans` while the rest of `~/.robi` stays closed, and **before**
@@ -63,6 +63,13 @@ those still wins inside the directory. The allow is a directory rather than a
 file, so the model may `mkdir -p .robi/plans/<name>` and name both files
 inside it. The tool creates the top-level `.robi/plans` before building the
 profile, because bubblewrap cannot bind a path that does not exist.
+
+The session root, not the main checkout. The tool description promises
+`.robi/plans` relative to `cwd`, and the `microvm` guest sees only the session
+root, at `/workspace`. A directory in the main checkout was unreachable there, so
+plan mode could not write at all in a worktree session. A plan made in a worktree
+therefore lives with that tree, and `include = [".robi/plans"]` in `[worktrees]`
+seeds the next tree from the main checkout's copy.
 
 Agent mode needs no exception: `WriteAccess::ReadWrite` already covers
 `.robi/plans`, so plan files stay editable after the mode switch.
@@ -106,7 +113,11 @@ flowchart TD
 This table describes the default `os` mechanism, which ships and stays the
 default. A second mechanism runs the command in a gVisor container over the
 Docker API, on macOS as well as Linux; `sandbox_mechanism` selects it. See
-[container-sandbox.md](container-sandbox.md).
+[container-sandbox.md](container-sandbox.md). A third runs it in a libkrun virtual
+machine with its own Docker daemon, for worktree sessions on Apple silicon and on
+Linux with KVM; see [microvm-sandbox.md](microvm-sandbox.md). Under `microvm` an
+approved `network: "unrestricted"` call opens the network for the rest of the
+session, and the tool result carries a `notice` saying so.
 
 ### Filesystem
 
@@ -183,6 +194,17 @@ in `.robi/sandbox.toml`, under every mechanism. Opening needs
 [Opening protected files](container-sandbox.md#opening-protected-files).
 When a denial names a floor file, the tool result's `hint` points at that
 table.
+
+The same file can set the workspace's own `mechanism`. It replaces
+`sandbox_mechanism` once the user approves it on a card, and one card can approve
+it together with a `[files]` list; see
+[Choosing the mechanism per workspace](container-sandbox.md#choosing-the-mechanism-per-workspace).
+
+The card is shown only before the session has a mechanism. The first sandboxed
+call that runs stores the value on the session row, and from then on the setting
+and the file's `mechanism` no longer apply to that session: no `mechanism` reason
+appears on a later card, and a refusal that would name the setting says instead
+that a new session is needed.
 
 ### Network
 

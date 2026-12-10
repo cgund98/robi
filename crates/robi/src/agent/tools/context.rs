@@ -151,6 +151,69 @@ impl ToolContext {
         }
     }
 
+    /// The workspace's `mechanism` declaration and whether it is approved.
+    ///
+    /// Read from the workspace root, not the session's worktree, like the rest
+    /// of the sandbox settings. Only the global value unless
+    /// `sandbox_project_files` is on.
+    pub async fn workspace_mechanism(
+        &self,
+    ) -> crate::agent::sandbox::project_mechanism::WorkspaceMechanism {
+        use crate::domain::settings::keys;
+        let project_files_on =
+            self.setting_value(keys::SANDBOX_PROJECT_FILES).await == keys::PROJECT_FILES_ON;
+        crate::agent::sandbox::project_mechanism::resolve(
+            self.settings.as_deref(),
+            &self.workspace_root,
+            project_files_on,
+        )
+        .await
+    }
+
+    /// The mechanism this session runs. Stored if it has one, otherwise the
+    /// workspace's view, which is what the card and the first call use.
+    ///
+    /// A missing row falls back to the workspace view: it is the behaviour a
+    /// session had before the value was stored, and it cannot widen anything a
+    /// `Pending` session would not already run under.
+    pub async fn session_mechanism(
+        &self,
+    ) -> crate::agent::sandbox::session_mechanism::SessionMechanism {
+        use crate::agent::sandbox::session_mechanism::SessionMechanism;
+        let stored = match self.sessions.get_chat_session(self.session_id).await {
+            Ok(chat) => chat.sandbox.mechanism,
+            Err(_) => None,
+        };
+        match stored {
+            Some(mechanism) => SessionMechanism::Stored(mechanism),
+            None => SessionMechanism::Pending(self.workspace_mechanism().await),
+        }
+    }
+
+    /// Store `mechanism` for this session, and return what the row holds.
+    ///
+    /// A compare-and-set, so the answer is the session's value even when a
+    /// second call stored one first.
+    pub async fn store_session_mechanism(
+        &self,
+        mechanism: crate::domain::settings::Mechanism,
+    ) -> Result<crate::domain::settings::Mechanism, ToolError> {
+        self.sessions
+            .store_sandbox_mechanism(self.session_id, mechanism)
+            .await
+            .map_err(|err| ToolError::Failed(format!("could not store the sandbox: {err}")))
+    }
+
+    /// Records the user's approval of one workspace `mechanism`.
+    pub async fn grant_workspace_mechanism(&self, digest: &str) -> Result<(), ToolError> {
+        let Some(settings) = &self.settings else {
+            return Ok(());
+        };
+        crate::agent::sandbox::project_mechanism::grant(settings.as_ref(), digest)
+            .await
+            .map_err(ToolError::Failed)
+    }
+
     /// Records the user's approval of one `[files]` allow list.
     pub async fn grant_workspace_files(&self, digest: &str) -> Result<(), ToolError> {
         use crate::domain::settings::keys;

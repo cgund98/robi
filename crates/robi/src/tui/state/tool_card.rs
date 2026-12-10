@@ -858,7 +858,7 @@ fn positive_int(args: Option<&serde_json::Map<String, Value>>, key: &str) -> Opt
 fn short_id(id: &str) -> String {
     let hex: String = id.chars().filter(|c| *c != '-').collect();
     if hex.len() >= 8 {
-        hex[..8].to_owned()
+        hex[hex.len() - 8..].to_owned()
     } else {
         id.to_owned()
     }
@@ -1249,11 +1249,11 @@ mod tests {
         );
         let summary = summary(&call);
         assert_eq!(summary.verb, "Retrieved");
-        assert_eq!(summary.target, "0193a1b2 stdout");
+        assert_eq!(summary.target, "2e3f4a5b stdout");
         assert_eq!(summary.range.as_deref(), Some("L10-20"));
         assert_eq!(
             card(&call, Phase::Idle, false, None).subject.as_deref(),
-            Some("0193a1b2 stdout")
+            Some("2e3f4a5b stdout")
         );
 
         // The page itself is not the transcript's: a card says where it is, and

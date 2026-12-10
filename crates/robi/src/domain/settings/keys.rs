@@ -150,6 +150,37 @@ pub const SANDBOX_MECHANISM: &str = "sandbox_mechanism";
 /// Docker image for the container sandbox. Not a secret.
 pub const SANDBOX_IMAGE: &str = "sandbox_image";
 
+/// Registry image the microVM boots, `robi/agent-docker:1` by default. Not a
+/// secret. A reference only: a local archive is named per workspace, in the
+/// `[microvm]` table of `.robi/sandbox.toml`. Unset means the default.
+pub const SANDBOX_MICROVM_IMAGE: &str = "sandbox_microvm_image";
+
+/// The image the microVM boots when nothing names another: Docker Engine,
+/// compose, and the agent toolchain.
+pub const DEFAULT_SANDBOX_MICROVM_IMAGE: &str = "robi/agent-docker:1";
+
+/// Whether an image string would be read by microsandbox as a host path.
+///
+/// microsandbox's `SandboxBuilder::image` binds such a string as the guest's
+/// root filesystem, or boots it as a disk. Either is a host export outside the
+/// share table. This mirrors `microsandbox_utils::looks_like_local_path_text`
+/// (0.8.4), widened to `~` and every drive-letter form: none of these is a valid
+/// registry reference, so wider is safe.
+pub fn looks_like_host_path(image: &str) -> bool {
+    let image = image.trim();
+    image.is_empty()
+        || image == "."
+        || image == ".."
+        || image.starts_with('/')
+        || image.starts_with('\\')
+        || image.starts_with('~')
+        || image.starts_with("./")
+        || image.starts_with("../")
+        || image.starts_with(".\\")
+        || image.starts_with("..\\")
+        || matches!(image.as_bytes(), [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic())
+}
+
 /// Container runtime name, `runsc` by default. Not a secret.
 pub const SANDBOX_RUNTIME: &str = "sandbox_runtime";
 
@@ -193,6 +224,12 @@ pub const PROJECT_FILES_ON: &str = "on";
 /// approved call runs, never through the HTTP API: it is not a known setting, so
 /// the API refuses it, and a sandboxed command cannot approve its own list.
 pub const SANDBOX_FILE_GRANTS: &str = "sandbox_file_grants";
+
+/// The workspace `mechanism` declarations the user approved, as space-separated
+/// SHA-256 digests of the workspace and the value. Written by the shell tool when
+/// an approved call runs, never through the HTTP API, like
+/// [`SANDBOX_FILE_GRANTS`].
+pub const SANDBOX_MECHANISM_GRANTS: &str = "sandbox_mechanism_grants";
 
 /// Written on the first read of [`SANDBOX_PROJECT_FILES`]. Off by default: a
 /// cloned repository should not name the image it runs in.
@@ -289,7 +326,7 @@ pub fn worktree_prefix(table: Option<&str>, setting: Option<&str>) -> String {
 pub const DEFAULT_SANDBOX_MECHANISM: &str = "os";
 
 /// Written on the first read of [`SANDBOX_IMAGE`].
-pub const DEFAULT_SANDBOX_IMAGE: &str = "robi/agent:0.1.0";
+pub const DEFAULT_SANDBOX_IMAGE: &str = "cgundlach13/robi-agent:0.1.0";
 
 /// Written on the first read of [`SANDBOX_RUNTIME`].
 pub const DEFAULT_SANDBOX_RUNTIME: &str = "runc";
@@ -305,6 +342,10 @@ pub const DEFAULT_SANDBOX_PIDS_LIMIT: &str = "512";
 
 /// The sandbox runs in a gVisor container. Set by `sandbox_mechanism`.
 pub const MECHANISM_CONTAINER: &str = "container";
+
+/// The sandbox runs in a libkrun microVM with its own Docker daemon. Set by
+/// `sandbox_mechanism`.
+pub const MECHANISM_MICROVM: &str = "microvm";
 
 /// The sandbox runs under Seatbelt or bubblewrap. Set by `sandbox_mechanism`.
 pub const MECHANISM_OS: &str = "os";
@@ -422,6 +463,10 @@ pub fn known_setting(key: &str) -> Option<KnownSetting> {
         SANDBOX_IMAGE => Some(KnownSetting {
             secret: false,
             default_value: Some(DEFAULT_SANDBOX_IMAGE),
+        }),
+        SANDBOX_MICROVM_IMAGE => Some(KnownSetting {
+            secret: false,
+            default_value: Some(DEFAULT_SANDBOX_MICROVM_IMAGE),
         }),
         SANDBOX_RUNTIME => Some(KnownSetting {
             secret: false,

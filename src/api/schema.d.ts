@@ -500,6 +500,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{id}/sandbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_workspace_sandbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{id}/skills": {
         parameters: {
             query?: never;
@@ -626,6 +642,8 @@ export interface components {
             path_allow_write: string[];
             path_deny_read: string[];
             path_deny_write: string[];
+            /** @description The sandbox this session runs in. Fixed after create. */
+            sandbox: components["schemas"]["SessionSandboxBody"];
             /**
              * @description Absent until the model names the chat session after the first turn, or a
              *     create/rename supplies one.
@@ -703,6 +721,16 @@ export interface components {
             /** @description `ask`, `plan`, or `agent`. Omitted starts in agent mode. */
             mode?: string | null;
             model_config?: null | components["schemas"]["ModelConfigBody"];
+            /**
+             * @description `default`, `os`, `container`, or `microvm`. Omitted or `default` lets the
+             *     first sandboxed command decide, from the global setting and then the
+             *     workspace file. Any other value is the user's choice for this session and
+             *     is fixed at create. An unknown value is rejected rather than read as
+             *     `os`, and the field cannot be changed later. `microvm` needs
+             *     `worktree: true`, and is rejected without it: a microVM session runs only
+             *     in its own worktree.
+             */
+            sandbox_mechanism?: string | null;
             /**
              * @description Omitted, null, or empty leaves the chat session unnamed. The model writes a
              *     title after the first turn. Longer than
@@ -940,6 +968,16 @@ export interface components {
             path?: string | null;
             session_id?: string | null;
         };
+        /** @description The sandbox a session runs in. */
+        SessionSandboxBody: {
+            /**
+             * @description `os`, `container`, or `microvm`. Null on a Default session that has not
+             *     run a sandboxed command yet.
+             */
+            mechanism?: string | null;
+            /** @description `default` or `override`. */
+            source: string;
+        };
         SetSetting: {
             /**
              * @description When true, the value is written to the secrets file and later reads
@@ -1041,6 +1079,21 @@ export interface components {
             content: string;
             path: string;
         };
+        /**
+         * @description What the new-chat sandbox menu shows.
+         *
+         *     `global` is the machine setting, `declared` what the workspace file asks for,
+         *     `granted` whether that declaration was approved, `intended` what a Default
+         *     session would run under, and `error` why the file could not be read. The list
+         *     route stays free of file reads, which is why this is its own question.
+         */
+        WorkspaceSandboxBody: {
+            declared?: string | null;
+            error?: string | null;
+            global: string;
+            granted: boolean;
+            intended: string;
+        };
         /** @description Where a session's work lives, when the chat's worktree toggle is on. */
         WorktreeBody: {
             /** @description The commit the branch started from, as a full SHA. */
@@ -1095,6 +1148,11 @@ export interface components {
             include: string[];
             /** @description The setup log beside the worktree. It may not exist yet. */
             log_path?: string | null;
+            /**
+             * @description Why the workspace's `mechanism` is still waiting for approval. Approving
+             *     setup approves it too, so the card shows it beside the commands.
+             */
+            mechanism_reason?: string | null;
             /**
              * @description The failure for `setup_failed`, the reason for `root`, or a skipped-step
              *     note for `ready`.
@@ -2398,6 +2456,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_workspace_sandbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sandbox a new session would use */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceSandboxBody"];
+                };
             };
         };
     };

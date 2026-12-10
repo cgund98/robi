@@ -4,7 +4,13 @@ import { listen } from '@tauri-apps/api/event'
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 
 import { listModels, type CatalogModel } from '../../api/models'
-import { sessionDisplayTitle, type AgentMode, type ChatSession } from '../../api/sessions'
+import {
+  sessionDisplayTitle,
+  type AgentMode,
+  type ChatSession,
+  type SandboxChoice
+} from '../../api/sessions'
+import { draftBlockedReason, sandboxNeedsWorktree } from '../../features/sandbox/requirements'
 import { getSettings, SETTING_KEYS } from '../../api/settings'
 import styles from './AppLayout.module.css'
 import { Sidebar } from './Sidebar'
@@ -216,6 +222,21 @@ export function ChatChrome() {
     chat.activeSessionId !== null &&
     chat.stoppingSessionId === chat.activeSessionId
   const fresh = () => messages().length === 0 && echo() === null
+  // A chat has no row yet, so the greeting's draft choices are still in play.
+  const drafting = () => chat.draftSelected || !activeSession()
+  const sandboxLocked = () => drafting() && sandboxNeedsWorktree(chat.draftSandbox)
+  // Why Send is off for this draft. MicroVM cannot run anywhere but its own
+  // tree, so a draft that asks for one without the other cannot be sent.
+  const blockedReason = () => {
+    if (!drafting()) {
+      return null
+    }
+    return draftBlockedReason({
+      choice: chat.draftSandbox,
+      worktree: chat.draftWorktree,
+      worktreesEnabled: Boolean(worktrees.list?.enabled)
+    })
+  }
   const renameTarget = () => chat.sessions.find((session) => session.id === renameId()) ?? null
   const deleteTarget = () => chat.sessions.find((session) => session.id === deleteId()) ?? null
 
@@ -264,8 +285,23 @@ export function ChatChrome() {
     defaultEffort: defaultEffort(),
     onModeChange: (next: AgentMode) => void chat.setModeChoice(next),
     worktreeToggle: worktrees.list?.enabled
-      ? { on: chat.draftWorktree, onToggle: (on: boolean) => chat.setDraftWorktree(on) }
+      ? {
+          on: chat.draftWorktree,
+          onToggle: (on: boolean) => chat.setDraftWorktree(on),
+          // MicroVM needs the tree, so the switch is on and stays on while it is
+          // the chosen sandbox.
+          locked: sandboxLocked(),
+          lockedReason: 'MicroVM needs its own worktree, so this chat keeps one'
+        }
       : undefined,
+    blocked: blockedReason(),
+    // Only while the chat has no row: the value is stored at create or on the
+    // first sandboxed command, and cannot change afterwards.
+    sandbox: {
+      workspaceId: workspaces.activeWorkspaceId,
+      value: chat.draftSandbox,
+      onSelect: (choice: SandboxChoice) => chat.setDraftSandbox(choice)
+    },
     onModelChange: (model: string | null) => void chat.setModelChoice(model),
     onEffortChange: (next: string | null) => void chat.setEffortChoice(next),
     draftKey: composerDraftKey(),
@@ -306,6 +342,14 @@ export function ChatChrome() {
           collapsed={sidebar.collapsed}
           worktree={activeSession()?.worktree ?? null}
           sessionId={activeSession()?.id ?? null}
+          sandbox={
+            activeSession()?.sandbox
+              ? {
+                  mechanism: activeSession()?.sandbox?.mechanism ?? null,
+                  source: activeSession()!.sandbox!.source
+                }
+              : null
+          }
         />
         <ErrorNotices />
         <Show when={chat.transcriptLoading && messages().length === 0 && echo() === null}>

@@ -128,6 +128,8 @@ Index: `(created_at DESC, id DESC)`.
 | `last_used_at` | `TEXT NOT NULL` | RFC 3339. Set at create. Moves when a chat message is appended. A title edit and an in-place transcript update leave it alone |
 | `turn_display` | `TEXT NOT NULL` | `idle`, `pending`, `awaiting_approval`, or `failed`. A display summary, not a source of truth. `0` on create and written by the runtime; see below |
 | `turn_settled` | `INTEGER NOT NULL` | `1` when `turn_display` is known to match the transcript. Stored by the same write as `turn_display`, from whether that display is `pending`. Scopes the startup repair |
+| `sandbox_mechanism` | `TEXT` | `os`, `container`, or `microvm`. Null on a session created as Default that has not run a sandboxed command, and on every row written before `0009_session_sandbox.sql`. From the first sandboxed command it is fixed: the `sandbox_mechanism` setting and `sandbox.toml` `mechanism` no longer apply to that session. See [container-sandbox.md](../tools/container-sandbox.md) |
+| `sandbox_mechanism_source` | `TEXT` | `default` or `override`. Null reads as `default`. `override` means the user chose the sandbox when the session was created, so the workspace file was skipped |
 
 Index: `(workspace_id, last_used_at DESC, id DESC)`.
 
@@ -200,7 +202,7 @@ Base path `/api/v1`. One error body, `{ "error": "..." }`.
 | `GET` | `/workspaces/{id}` | `200` workspace | `404` if missing, `400` if `id` is not a UUID |
 | `DELETE` | `/workspaces/{id}` | `204` | `404` if missing, `400` if `id` is not a UUID. Sessions and their messages go with it |
 | `GET` | `/models` | `200` catalog | The tool-capable models, each `{ "id", "display_name", "context_window" }` |
-| `POST` | `/chat_sessions` | `201` chat session | `400` if `workspace_id` is not a UUID, `title` is longer than 200 characters, `mode` is not `ask`, `plan`, or `agent`, `model` is unknown, or `reasoning_effort` is not `low`, `medium`, or `high`. `404` if that workspace does not exist |
+| `POST` | `/chat_sessions` | `201` chat session | `400` if `workspace_id` is not a UUID, `title` is longer than 200 characters, `mode` is not `ask`, `plan`, or `agent`, `model` is unknown, `reasoning_effort` is not `low`, `medium`, or `high`, or `sandbox_mechanism` is not `default`, `os`, `container`, or `microvm`, or is `microvm` without `worktree: true`. `404` if that workspace does not exist |
 | `GET` | `/chat_sessions` | `200` list | `400` if `workspace_id` is present and not a UUID |
 | `GET` | `/chat_sessions/{id}` | `200` chat session | `404` if missing, `400` if `id` is not a UUID |
 | `PATCH` | `/chat_sessions/{id}` | `200` chat session | `404` if missing, `400` if `id` is not a UUID, `title` is invalid, a path pattern is not a regex, a host is empty or includes a scheme, port, or user info, `mode` is not `ask`, `plan`, or `agent`, `model` is unknown, or `reasoning_effort` is not `low`, `medium`, or `high` |

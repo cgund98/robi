@@ -83,6 +83,16 @@ impl SessionDataCleaner for SessionCleanup {
                 "timed out removing the sandbox container; it stays until the daemon restarts"
             );
         }
+        // The microVM, its disks, `run.pid`, and microsandbox's logs for it. A
+        // no-op for a session that never ran one.
+        let stopped = tokio::time::timeout(
+            RELEASE_TIMEOUT,
+            crate::agent::sandbox::microvm::Registry::global().release(session),
+        )
+        .await;
+        if stopped.is_err() {
+            tracing::warn!(%session, "timed out stopping the sandbox microvm");
+        }
         self.data.remove_session_data(session).await
     }
 

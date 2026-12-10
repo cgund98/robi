@@ -19,8 +19,10 @@ export function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`
 }
 
+/** The last eight hex characters, the same slice the server names trees by. */
 export function shortId(id: string): string {
-  return id.slice(0, 8)
+  const hex = id.replace(/-/g, '')
+  return hex.length >= 8 ? hex.slice(-8) : id
 }
 
 export function entryTitle(entry: Pick<WorktreeEntry, 'title' | 'session_id'>): string {

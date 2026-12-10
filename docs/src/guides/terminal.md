@@ -40,7 +40,22 @@ sudo apt install bubblewrap
 
 The `container` sandbox is separate and optional. It needs a Docker daemon and
 the `sandbox_mechanism = "container"` setting; without either, the default
-mechanism runs and the container setting is not used.
+mechanism runs and the container setting is not used. The `microvm` sandbox is a
+third value of the same setting: the **MECHANISM** field in the settings screen
+cycles `os`, `container`, `microvm`. It needs the runtime from
+`make microvm-runtime` and refuses a session that is not in its own worktree.
+
+The setting decides new chats, and chats that have not run a sandboxed command
+yet. A chat keeps the sandbox it starts with, so switching one mid-conversation
+is not possible: start a new chat instead. On the landing page, `/sandbox` names
+the next chat's sandbox (`default`, `os`, `container`, or `microvm`) or cycles the
+four with no argument, and the header shows the value the open chat stored.
+
+`microvm` cannot run in the workspace root, so choosing it turns the worktree on
+and `/worktree` then refuses to turn it back off. A send with the VM chosen and no
+tree is refused rather than created.
+Choosing `microvm` turns `/worktree` on for the next chat, and `/worktree` cannot
+turn it off while `microvm` is chosen.
 
 ## Run it
 

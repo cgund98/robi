@@ -162,6 +162,19 @@ process holds is left alone.
 `<worktree>.log` and the marker at `<worktree>.json`, both outside the tree so
 they never show in its `git status`.
 
+The short id is the **last** eight hex characters of the session id. Session ids
+are UUIDv7, whose first eight characters are the top of a millisecond timestamp
+and change only every 65 seconds; naming trees by them gave two sessions made in
+the same minute one directory. The tail is random. Every short id a person reads
+(branch names, tool cards, `Untitled · <short id>`) is the same slice.
+
+A build never makes or reuses a tree at a path another session's row holds,
+while that row holds a tree (a removed or merged row frees its path). It fails at
+`create` with `<path> is already the worktree of session "<title>"`, leaves the
+other tree, branch, and log alone, and the user starts a new session. Rows written
+before the change keep their stored paths, so this is what catches a pair that
+already collided.
+
 Inside the workspace, so the trees are found with the project and removed with
 it. Two things keep them out of the way:
 

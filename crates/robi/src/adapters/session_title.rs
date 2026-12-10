@@ -390,6 +390,7 @@ mod tests {
                 title: None,
                 mode: crate::domain::chat_session::model::AgentMode::Agent,
                 model_config: Default::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();

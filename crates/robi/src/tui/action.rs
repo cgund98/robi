@@ -34,6 +34,7 @@ use crate::agent::worktree::merge::{
 use crate::agent::worktree::WorktreeList;
 use crate::domain::chat_message::runtime::SubmitOutcome;
 use crate::domain::chat_session::model::{AgentMode, ChatSession, ModelConfig};
+use crate::domain::settings::Mechanism;
 use crate::domain::workspace::model::Workspace;
 use crate::tui::persist::ViewState;
 use crate::tui::state::approval::Decision;
@@ -120,6 +121,9 @@ pub enum Action {
         /// Whether the chat gets its own worktree. Off unless `/worktree` was
         /// run on the landing page.
         worktree: bool,
+        /// The sandbox this chat runs in. `None` is Default: the first
+        /// sandboxed command decides from the settings and `sandbox.toml`.
+        sandbox: Option<Mechanism>,
     },
     /// Rename a session.
     RenameSession { session: SessionId, title: String },

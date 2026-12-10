@@ -247,6 +247,7 @@ mod tests {
                     created_at: now,
                     updated_at: now,
                     last_used_at: now,
+                    sandbox: Default::default(),
                 },
             );
         }

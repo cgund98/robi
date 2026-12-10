@@ -18,6 +18,7 @@ use crate::{
             ModeOverrideUpdate, ModelConfig, ModelConfigUpdate, UpdateChatSessionCommand,
         },
         error::ServiceError,
+        settings::Mechanism,
     },
     web_api::state::AppState,
 };
@@ -59,6 +60,18 @@ pub async fn create_chat_session(
     Json(payload): Json<CreateChatSession>,
 ) -> Result<(StatusCode, Json<ChatSession>), ServiceError> {
     let workspace_id = parse_workspace_id(&payload.workspace_id)?;
+    let sandbox_mechanism = parse_sandbox_choice(payload.sandbox_mechanism.as_deref())?;
+    // MicroVM refuses a session in the main checkout on its first command. The
+    // front ends lock the worktree switch on for it; this stops a client that
+    // does not, before a row exists that could never run a command.
+    if crate::agent::sandbox::session_mechanism::needs_worktree(sandbox_mechanism)
+        && payload.worktree != Some(true)
+    {
+        return Err(ServiceError::BadRequest(
+            "sandbox_mechanism microvm needs worktree: true: a microVM session runs only in its own worktree"
+                .to_owned(),
+        ));
+    }
     let session = state
         .chat_session_service
         .create_chat_session(CreateChatSessionCommand {
@@ -69,6 +82,7 @@ pub async fn create_chat_session(
                 .model_config
                 .map(ModelConfig::from)
                 .unwrap_or_default(),
+            sandbox_mechanism,
         })
         .await?;
     // The toggle starts off, so a session keeps to the workspace root unless it
@@ -318,6 +332,9 @@ pub struct WorktreeDetail {
     pub sandbox_network: Option<String>,
     /// Whether the current setup digest is approved.
     pub approved: bool,
+    /// Why the workspace's `mechanism` is still waiting for approval. Approving
+    /// setup approves it too, so the card shows it beside the commands.
+    pub mechanism_reason: Option<String>,
     pub uncommitted: usize,
     pub commits: usize,
 }
@@ -350,6 +367,7 @@ impl From<crate::agent::worktree::Detail> for WorktreeDetail {
             sandbox_commands: detail.sandbox_commands,
             sandbox_network: detail.sandbox_network,
             approved: detail.approved,
+            mechanism_reason: detail.mechanism_reason,
             uncommitted: detail.uncommitted,
             commits: detail.commits,
         }
@@ -382,6 +400,7 @@ fn to_response(session: DomainChatSession, running: &HashSet<SessionId>) -> Chat
         // A `root` session is sent too, with the reason it has no worktree, so
         // a user who turned worktrees on learns why this session did not get one.
         worktree: session.worktree.map(WorktreeBody::from),
+        sandbox: SessionSandboxBody::from(session.sandbox),
     }
 }
 
@@ -395,6 +414,21 @@ fn parse_workspace_id(value: &str) -> Result<WorkspaceId, ServiceError> {
 
 fn parse_mode(value: Option<&str>) -> Result<AgentMode, ServiceError> {
     AgentMode::parse(value.unwrap_or("agent")).map_err(ServiceError::BadRequest)
+}
+
+/// The session's sandbox choice. `None` and `default` both mean Default.
+///
+/// Strict on purpose: `Mechanism::parse` reads anything unknown as `os`, which
+/// would accept `sandbox_mechanism: "container "` as the OS sandbox.
+fn parse_sandbox_choice(value: Option<&str>) -> Result<Option<Mechanism>, ServiceError> {
+    match value {
+        None | Some("") | Some("default") => Ok(None),
+        Some(value) => Mechanism::parse_strict(value).map(Some).ok_or_else(|| {
+            ServiceError::BadRequest(format!(
+                "sandbox_mechanism must be default, os, container, or microvm, not {value}"
+            ))
+        }),
+    }
 }
 
 fn parse_uuid(value: &str, name: &str) -> Result<Uuid, ServiceError> {
@@ -422,6 +456,15 @@ pub struct CreateChatSession {
     /// made and none counts against the cap.
     #[serde(default)]
     pub worktree: Option<bool>,
+    /// `default`, `os`, `container`, or `microvm`. Omitted or `default` lets the
+    /// first sandboxed command decide, from the global setting and then the
+    /// workspace file. Any other value is the user's choice for this session and
+    /// is fixed at create. An unknown value is rejected rather than read as
+    /// `os`, and the field cannot be changed later. `microvm` needs
+    /// `worktree: true`, and is rejected without it: a microVM session runs only
+    /// in its own worktree.
+    #[serde(default)]
+    pub sandbox_mechanism: Option<String>,
 }
 
 /// Model and effort for one mode. Absent keys inherit the setting.
@@ -599,6 +642,29 @@ pub struct ChatSession {
     pub turn_display: String,
     /// The session's own git worktree, or null when it works in the workspace root.
     pub worktree: Option<WorktreeBody>,
+    /// The sandbox this session runs in. Fixed after create.
+    pub sandbox: SessionSandboxBody,
+}
+
+/// The sandbox a session runs in.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct SessionSandboxBody {
+    /// `os`, `container`, or `microvm`. Null on a Default session that has not
+    /// run a sandboxed command yet.
+    pub mechanism: Option<String>,
+    /// `default` or `override`.
+    pub source: String,
+}
+
+impl From<crate::domain::chat_session::model::SessionSandbox> for SessionSandboxBody {
+    fn from(sandbox: crate::domain::chat_session::model::SessionSandbox) -> Self {
+        Self {
+            mechanism: sandbox
+                .mechanism
+                .map(|mechanism| mechanism.as_str().to_owned()),
+            source: sandbox.source.as_str().to_owned(),
+        }
+    }
 }
 
 /// Where a session's work lives, when the chat's worktree toggle is on.
@@ -817,6 +883,7 @@ pub(crate) mod tests {
             mode: None,
             model_config: None,
             worktree,
+            sandbox_mechanism: None,
         };
 
         for off in [None, Some(false)] {
@@ -837,6 +904,94 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn the_sandbox_choice_is_stored_and_an_unknown_one_is_a_400() {
+        use super::{create_chat_session, CreateChatSession};
+        use axum::Json;
+
+        let state = state_with(Arc::new(RecordingRuntime::new())).await;
+        let root = std::env::temp_dir().join(format!("robi-sandbox-{}", Uuid::now_v7().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let workspace = state
+            .workspace_service
+            .open_workspace(root.to_str().unwrap())
+            .await
+            .unwrap();
+        let create = |sandbox_mechanism: Option<&str>| CreateChatSession {
+            workspace_id: workspace.workspace.id.to_string(),
+            title: None,
+            mode: None,
+            model_config: None,
+            worktree: None,
+            sandbox_mechanism: sandbox_mechanism.map(str::to_owned),
+        };
+
+        // Absent and `default` are the same thing: nothing stored yet.
+        for choice in [None, Some("default")] {
+            let (_, Json(session)) =
+                create_chat_session(State(state.clone()), Json(create(choice)))
+                    .await
+                    .unwrap();
+            assert_eq!(session.sandbox.mechanism, None);
+            assert_eq!(session.sandbox.source, "default");
+        }
+
+        let (_, Json(session)) =
+            create_chat_session(State(state.clone()), Json(create(Some("container"))))
+                .await
+                .unwrap();
+        assert_eq!(session.sandbox.mechanism.as_deref(), Some("container"));
+        assert_eq!(session.sandbox.source, "override");
+
+        // MicroVM runs only in its own worktree, so it comes with the switch on.
+        let microvm = |worktree: Option<bool>| CreateChatSession {
+            worktree,
+            ..create(Some("microvm"))
+        };
+        let (_, Json(session)) =
+            create_chat_session(State(state.clone()), Json(microvm(Some(true))))
+                .await
+                .unwrap();
+        assert_eq!(session.sandbox.mechanism.as_deref(), Some("microvm"));
+        assert_eq!(session.sandbox.source, "override");
+        for off in [None, Some(false)] {
+            let err = match create_chat_session(State(state.clone()), Json(microvm(off))).await {
+                Ok(_) => panic!("microvm without a worktree ({off:?}) must be refused"),
+                Err(err) => err,
+            };
+            assert!(
+                matches!(err, ServiceError::BadRequest(ref message) if message.contains("worktree")),
+                "{off:?}: {err:?}"
+            );
+        }
+
+        // Anything else is refused, including a value `Mechanism::parse` would
+        // silently read as `os`.
+        for bad in ["firecracker", "container ", "OS"] {
+            let err = match create_chat_session(State(state.clone()), Json(create(Some(bad)))).await
+            {
+                Ok(_) => panic!("{bad} must be refused"),
+                Err(err) => err,
+            };
+            assert!(
+                matches!(err, ServiceError::BadRequest(ref message) if message.contains("sandbox_mechanism")),
+                "{bad}: {err:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_patch_never_changes_the_sandbox() {
+        // The request type has no such field, and serde drops what it does not
+        // know, so a client cannot smuggle one through `PATCH`.
+        let patch: super::UpdateChatSession = serde_json::from_str(
+            r#"{"sandbox_mechanism":"microvm","sandbox":{"mechanism":"microvm","source":"override"}}"#,
+        )
+        .unwrap();
+        assert_eq!(patch.mode, None);
+        assert!(patch.model_config.is_none());
+    }
+
+    #[tokio::test]
     async fn delete_stops_the_running_actor_before_removing_the_row() {
         let runtime = Arc::new(RecordingRuntime::new());
         let state = state_with(runtime.clone()).await;
@@ -854,6 +1009,7 @@ pub(crate) mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: Default::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();

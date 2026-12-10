@@ -35,6 +35,16 @@ use crate::{
     },
 };
 
+/// What one actor holds: its tools, the directory the model is told about, the
+/// session's sandbox, its mode, and its model choice.
+type SessionRegistry = (
+    Arc<ToolRegistry>,
+    Option<std::path::PathBuf>,
+    Option<crate::domain::settings::Mechanism>,
+    AgentMode,
+    ModeOverride,
+);
+
 /// Process-wide pieces a session actor needs. The agent is not one of them.
 ///
 /// `models` is read when an actor starts. A turn that is already running keeps
@@ -135,27 +145,18 @@ impl AgentFactory {
     ///
     /// A factory without chat session rows keeps the registry it was given.
     /// Otherwise the actor gets the read tools closed over this session.
-    async fn session_registry(
-        &self,
-        session: SessionId,
-    ) -> Result<
-        (
-            Arc<ToolRegistry>,
-            Option<std::path::PathBuf>,
-            AgentMode,
-            ModeOverride,
-        ),
-        ServiceError,
-    > {
+    async fn session_registry(&self, session: SessionId) -> Result<SessionRegistry, ServiceError> {
         let Some(sessions) = &self.sessions else {
             return Ok((
                 Arc::clone(&self.tools),
+                None,
                 None,
                 AgentMode::Agent,
                 ModeOverride::default(),
             ));
         };
         let chat = sessions.get_chat_session(session).await?;
+        let mechanism = self.mechanism_for(&chat).await;
         let mode = chat.mode;
         let choice = chat.model_config.for_mode(mode).clone();
         let workspace = sessions
@@ -223,7 +224,48 @@ impl AgentFactory {
             }
         }
         tracing::info!(%session, mode = mode.as_str(), "prepared the session actor");
-        Ok((Arc::new(registry), Some(root), mode, choice))
+        Ok((Arc::new(registry), Some(root), mechanism, mode, choice))
+    }
+
+    /// The sandbox this session runs in, for the prompt and the model.
+    ///
+    /// A stored value wins and nothing else is read. Before it is stored, the
+    /// workspace's `intended()`: a sandboxed command cannot run until its card
+    /// is answered, and the approving call then runs under that mechanism.
+    async fn mechanism_for(
+        &self,
+        chat: &crate::domain::chat_session::model::ChatSession,
+    ) -> Option<crate::domain::settings::Mechanism> {
+        use crate::domain::settings::keys;
+        if let Some(mechanism) = chat.sandbox.mechanism {
+            return Some(mechanism);
+        }
+        let sessions = self.sessions.as_ref()?;
+        let workspace = sessions
+            .workspaces
+            .get_workspace(chat.workspace_id)
+            .await
+            .ok()
+            .flatten()?;
+        let root = std::path::PathBuf::from(&workspace.root);
+        let root = root.canonicalize().unwrap_or(root);
+        let project_files_on = match self.settings.as_deref() {
+            Some(settings) => settings
+                .get(keys::SANDBOX_PROJECT_FILES)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|setting| setting.value == keys::PROJECT_FILES_ON),
+            None => false,
+        };
+        let mechanism = crate::agent::sandbox::project_mechanism::resolve(
+            self.settings.as_deref(),
+            &root,
+            project_files_on,
+        )
+        .await
+        .intended();
+        Some(mechanism)
     }
 
     async fn approval_required(&self, key: &str) -> Result<bool, ServiceError> {
@@ -705,11 +747,12 @@ impl SerializedChatRuntime {
 
     /// Start the turn for a user message stored while the worktree was made.
     async fn start_stored(&self, session: SessionId) -> Result<(), ServiceError> {
-        let (tools, workspace, mode, choice) = self.factory.session_registry(session).await?;
+        let (tools, workspace, mechanism, mode, choice) =
+            self.factory.session_registry(session).await?;
         let model = self
             .factory
             .models
-            .model(Arc::clone(&tools), workspace, mode, choice)
+            .model(Arc::clone(&tools), workspace, mechanism, mode, choice)
             .await
             .inspect_err(|error| {
                 tracing::error!(%session, %error, "failed to build the session model");
@@ -773,7 +816,13 @@ impl SerializedChatRuntime {
         let model = self
             .factory
             .models
-            .model(Arc::new(ToolRegistry::new()), None, chat.mode, choice)
+            .model(
+                Arc::new(ToolRegistry::new()),
+                None,
+                self.factory.mechanism_for(&chat).await,
+                chat.mode,
+                choice,
+            )
             .await?;
         Ok(model.context_window())
     }
@@ -854,7 +903,8 @@ impl ChatRuntime for SerializedChatRuntime {
         // Resolve before the slot is marked running, so a missing key does not
         // leave an actor that will never start. A paused turn is settled inside
         // `user_input`, which rejects the calls still waiting.
-        let (tools, workspace, mode, choice) = self.factory.session_registry(session).await?;
+        let (tools, workspace, mechanism, mode, choice) =
+            self.factory.session_registry(session).await?;
 
         if self.actor_running(session).await {
             let mut slots = self.slots.map.lock().await;
@@ -870,7 +920,7 @@ impl ChatRuntime for SerializedChatRuntime {
         let model = match self
             .factory
             .models
-            .model(Arc::clone(&tools), workspace, mode, choice)
+            .model(Arc::clone(&tools), workspace, mechanism, mode, choice)
             .await
         {
             Ok(model) => model,
@@ -904,11 +954,12 @@ impl ChatRuntime for SerializedChatRuntime {
             tracing::warn!(%session, "decision refused because the session is running");
             return Err(ServiceError::Conflict("chat session is running".into()));
         }
-        let (tools, workspace, mode, choice) = self.factory.session_registry(session).await?;
+        let (tools, workspace, mechanism, mode, choice) =
+            self.factory.session_registry(session).await?;
         let model = match self
             .factory
             .models
-            .model(Arc::clone(&tools), workspace, mode, choice)
+            .model(Arc::clone(&tools), workspace, mechanism, mode, choice)
             .await
         {
             Ok(model) => model,
@@ -1060,11 +1111,12 @@ impl ChatRuntime for SerializedChatRuntime {
 
         // The actor's model only needs to expose the window; the compactor
         // builds its own no-tools model. A tools-less build is enough.
-        let (tools, workspace, mode, choice) = self.factory.session_registry(session).await?;
+        let (tools, workspace, mechanism, mode, choice) =
+            self.factory.session_registry(session).await?;
         let model = self
             .factory
             .models
-            .model(Arc::clone(&tools), workspace, mode, choice)
+            .model(Arc::clone(&tools), workspace, mechanism, mode, choice)
             .await?;
         self.start_compact(session, Actor { model, tools, mode })
             .await
@@ -1894,6 +1946,7 @@ mod tests {
             &self,
             _tools: Arc<ToolRegistry>,
             _workspace: Option<std::path::PathBuf>,
+            _mechanism: Option<crate::domain::settings::Mechanism>,
             _mode: AgentMode,
             _choice: ModeOverride,
         ) -> Result<Arc<dyn Model>, ServiceError> {
@@ -2164,6 +2217,7 @@ mod tests {
             &self,
             _tools: Arc<ToolRegistry>,
             _workspace: Option<std::path::PathBuf>,
+            _mechanism: Option<crate::domain::settings::Mechanism>,
             mode: AgentMode,
             choice: ModeOverride,
         ) -> Result<Arc<dyn Model>, ServiceError> {
@@ -2284,6 +2338,7 @@ mod tests {
                 title: Some("held".into()),
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -3027,6 +3082,7 @@ mod tests {
                 created_at: now,
                 updated_at: now,
                 last_used_at: now,
+                sandbox: Default::default(),
             };
             let mut sessions = std::collections::HashMap::new();
             sessions.insert(id, session);
