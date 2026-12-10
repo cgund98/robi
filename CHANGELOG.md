@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.15](https://github.com/cgund98/robi/compare/v0.1.14...v0.1.15) (2026-12-10)
+
+
+### Features
+
+* add override for sandbox per session ([64109d7](https://github.com/cgund98/robi/commit/64109d798867c6e1e8b0183d3b4f6326f2809d6f))
+* add support for microvm sandbox ([8972ae1](https://github.com/cgund98/robi/commit/8972ae18c27c3f6ddcbf52773b281a45714a4cc1))
+* fold tool calls to optimize transcript ([47c16e3](https://github.com/cgund98/robi/commit/47c16e34603dfb2c0cfd8003a6bc9629b2cef8d4))
+* support preview with editors in worktree ([f96b233](https://github.com/cgund98/robi/commit/f96b233bfb3d54fa7d833ba7fbe777520e8f0f08))
+
+
+### Bug Fixes
+
+* close container sandbox mount leaks ([cd941a8](https://github.com/cgund98/robi/commit/cd941a89923197590b6ba370aaa607975efa9e85))
+* close container sandbox mount leaks ([bf14c68](https://github.com/cgund98/robi/commit/bf14c6812a8ab30a5ae76422fb15e06ca325d7db))
+* do not mask files in worktree ([bc3fada](https://github.com/cgund98/robi/commit/bc3fadaf8d23695e2c79da555f4140e7357b1f50))
+
 ## [0.1.14](https://github.com/cgund98/robi/compare/v0.1.13...v0.1.14) (2026-12-09)
 
 
