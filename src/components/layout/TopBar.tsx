@@ -5,6 +5,7 @@ import { CodeBracket } from '../ui/icons'
 import { onMount, Show } from 'solid-js'
 import { OverflowMenu } from './OverflowMenu'
 import styles from './TopBar.module.css'
+import { SandboxChip } from './SandboxChip'
 import { WorktreeChip } from './WorktreeChip'
 
 export type TopBarProps = {
@@ -16,6 +17,8 @@ export type TopBarProps = {
   worktree?: Worktree | null
   /** The open session, for the environment menu's detail read. */
   sessionId?: string | null
+  /** The sandbox the open session runs in, or null while it has no value yet. */
+  sandbox?: { mechanism: string | null; source: string } | null
 }
 
 /**
@@ -42,6 +45,11 @@ export function TopBar(props: TopBarProps) {
       </div>
       <div class={styles.actions}>
         <WorktreeChip sessionId={props.sessionId ?? null} worktree={props.worktree} />
+        <Show when={props.sandbox ? props.sandbox : null}>
+          {(sandbox) => (
+            <SandboxChip mechanism={sandbox().mechanism ?? null} source={sandbox().source} />
+          )}
+        </Show>
         <Show when={props.sessionId && inRoot() ? props.sessionId : null}>
           {(id) => (
             <button

@@ -72,7 +72,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: '1.90'
+          toolchain: '1.94'
 
       - name: Cache Rust
         uses: swatinem/rust-cache@v2
@@ -145,7 +145,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: '1.90'
+          toolchain: '1.94'
           targets: ${{ matrix.target }}
 
       - name: Cache Rust

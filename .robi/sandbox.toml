@@ -9,8 +9,12 @@
 #                                    making a worktree widens nothing. Its setup
 #                                    commands need their own approval instead.
 #
-# Every key is optional and a typo is an error, not a silent no-op. Nothing here
-# can choose `sandbox_mechanism`: that stays a machine-wide decision.
+# Every key is optional and a typo is an error, not a silent no-op. `mechanism`
+# is this file's one sandbox choice: a session keeps the sandbox it starts with,
+# so the key decides new chats only, never one that has already run a command.
+# The machine-wide `sandbox_mechanism` is what it replaces, once approved.
+
+mechanism = "container"   # os, container, or microvm
 
 # --- Sandbox values -----------------------------------------------------------
 #
@@ -21,7 +25,7 @@
 # pids_limit = 1024
 
 # Container image and runtime. Defaults are `cgundlach13/robi-agent:0.1.0` and `runsc`.
-# image = "cgundlach13/robi-agent:0.1.0"
+image = "cgundlach13/robi-agent:0.1.0"
 # runtime = "runc"
 
 # --- Services ----------------------------------------------------------------

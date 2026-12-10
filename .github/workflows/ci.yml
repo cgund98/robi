@@ -59,10 +59,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      # 1.94 is the floor the lock file needs: `microsandbox` pulls sea-orm 2
+      # and sqlx 0.9, which declare it.
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: '1.90'
+          toolchain: '1.94'
           components: rustfmt, clippy
 
       - name: Cache Rust
@@ -161,10 +163,13 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Build the agent base
-        run: docker build -t cgundlach13/robi-agent:0.1.0 -f resources/docker/agent-base.Dockerfile resources/docker
+        run: docker build -t robi-agent-base:ci -f resources/docker/agent-base.Dockerfile resources/docker
 
+      # BASE names the image the step above built, under a local-only tag, so
+      # this build reuses it. The tag the Dockerfile defaults to is published,
+      # and its manifest has no entry for this runner's platform.
       - name: Build the microvm guest image
-        run: docker build -t cgundlach13/robi-agent-docker:0.1.0 -f resources/docker/agent-docker.Dockerfile resources/docker
+        run: docker build --build-arg BASE=robi-agent-base:ci -t cgundlach13/robi-agent-docker:0.1.0 -f resources/docker/agent-docker.Dockerfile resources/docker
 
       - name: Docker and compose are present
         run: |

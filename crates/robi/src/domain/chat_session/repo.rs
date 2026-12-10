@@ -7,6 +7,7 @@ use crate::domain::{
         UpdateChatSessionCommand, Worktree, WorktreeState,
     },
     error::ServiceError,
+    settings::Mechanism,
 };
 
 /// Persistence for chat session metadata.
@@ -106,6 +107,24 @@ pub trait ChatSessionRepository: Send + Sync {
     async fn set_worktree_branch(&self, id: SessionId, branch: String) -> Result<(), ServiceError> {
         let _ = (id, branch);
         Err(unsupported_worktree())
+    }
+
+    /// Store the sandbox a Default session just ran under, and return the value
+    /// the row holds afterwards.
+    ///
+    /// A compare-and-set: the write lands only while the column is still null,
+    /// so two subagents making their first call at once cannot split a session
+    /// across two mechanisms. Both callers get the same answer, and the second
+    /// write is a no-op.
+    async fn store_sandbox_mechanism(
+        &self,
+        id: SessionId,
+        mechanism: Mechanism,
+    ) -> Result<Mechanism, ServiceError> {
+        let _ = (id, mechanism);
+        Err(ServiceError::BadRequest(
+            "this repository stores no sandbox mechanism".into(),
+        ))
     }
 }
 

@@ -1,0 +1,11 @@
+/* Beside the worktree chip: the same shape, quieter, because it only reports. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  color: var(--ink-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}

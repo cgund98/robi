@@ -12,6 +12,12 @@ It is a third value of `sandbox_mechanism`, beside `os` (the default) and
 either never loads the VM code. The code is in
 `crates/robi/src/agent/sandbox/microvm/`.
 
+A session keeps the mechanism it started with: the first sandboxed command stores
+it on the session row, and a chat's row cannot change afterwards. So the card
+that offers the workspace's own `mechanism` is shown only before that first
+command, and switching a chat from `container` to `microvm` means a new chat. The
+VM's disks and network grant belong to one mechanism, which is why.
+
 The tool contract is in [shell-tool.md](shell-tool.md). The container mechanism
 this page is compared against is [container-sandbox.md](container-sandbox.md).
 
@@ -74,7 +80,7 @@ config, so callers run it on the blocking pool.
 | Share | Host source | Guest path | Mode |
 |---|---|---|---|
 | The worktree | the tree, canonical | `/workspace` | `rw` in Agent, `ro` in Ask and Plan |
-| Plan's `.robi/plans` | the directory | `/workspace/.robi/plans` | `rw`, nested over the `ro` tree |
+| Plan's `.robi/plans` | the session root's `.robi/plans` | `/workspace/.robi/plans` | `rw`, nested over the `ro` tree |
 | Common git directory | the directory `.git` names | the same host path | `ro` |
 | Grants outside the tree | the canonical path | the same host path | per grant |
 

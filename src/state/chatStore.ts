@@ -1,4 +1,5 @@
 import { readNewChatWorktree, writeNewChatWorktree } from '../features/worktrees/worktreeChoice'
+import { sandboxNeedsWorktree } from '../features/sandbox/requirements'
 import {
   compactSession,
   decideToolCall,
@@ -24,7 +25,8 @@ import {
   updateSession,
   type AgentMode,
   type ChatSession,
-  type ModelConfigBody
+  type ModelConfigBody,
+  type SandboxChoice
 } from '../api/sessions'
 import { fetchStillCurrent, startFetch } from '../app/latestFetch'
 import { dropSentComposerDraft } from './composerDrafts'
@@ -75,6 +77,14 @@ export type ChatState = {
    * localStorage, so it holds across new chats and reloads.
    */
   draftWorktree: boolean
+  /**
+   * The sandbox a chat that has no row yet asks for. `default` lets the first
+   * sandboxed command decide from the settings and the workspace file. Not kept
+   * in localStorage: an override skips the workspace's own declaration and its
+   * approval card, so a choice that stuck would do that to chats the user did
+   * not mean it for.
+   */
+  draftSandbox: SandboxChoice
   messagesBySession: Record<string, ChatMessage[]>
   phaseBySession: Record<string, AgentPhase>
   /**
@@ -105,6 +115,7 @@ export type ChatState = {
   selectDraft: () => void
   setModeChoice: (mode: AgentMode) => Promise<void>
   setDraftWorktree: (on: boolean) => void
+  setDraftSandbox: (choice: SandboxChoice) => void
   setModelChoice: (model: string | null) => Promise<void>
   setEffortChoice: (effort: string | null) => Promise<void>
   sendInstruction: (
@@ -363,10 +374,11 @@ function draftConfig(state: ChatState): {
   mode: AgentMode
   modelConfig?: ModelConfigBody
   worktree?: boolean
+  sandboxMechanism?: SandboxChoice
 } {
   // Sent every time: the toggle is the only thing that decides whether a
   // session gets a tree, and the server defaults to the workspace root.
-  const worktree = { worktree: state.draftWorktree }
+  const worktree = { worktree: state.draftWorktree, sandboxMechanism: state.draftSandbox }
   const mode = state.draftMode
   const override: { model?: string; reasoning_effort?: string } = {}
   if (state.draftModel) {
@@ -627,6 +639,7 @@ export function createChatState(
     draftModel: null,
     draftEffort: null,
     draftWorktree: readNewChatWorktree(),
+    draftSandbox: 'default',
     messagesBySession: {},
     phaseBySession: {},
     turnErrorBySession: {},
@@ -786,13 +799,27 @@ export function createChatState(
         transcriptLoading: false,
         draftMode: 'agent',
         draftModel: null,
-        draftEffort: null
+        draftEffort: null,
+        // Every new chat starts on Default: an override is a decision about
+        // one chat, not a setting.
+        draftSandbox: 'default'
       })
     },
 
     setDraftWorktree: (on) => {
       writeNewChatWorktree(on)
       set({ draftWorktree: on })
+    },
+
+    setDraftSandbox: (choice) => {
+      if (!sandboxNeedsWorktree(choice)) {
+        set({ draftSandbox: choice })
+        return
+      }
+      // MicroVM runs in a worktree and nowhere else, so choosing it turns the
+      // switch on. The composer locks the switch while this choice stands.
+      writeNewChatWorktree(true)
+      set({ draftSandbox: choice, draftWorktree: true })
     },
 
     setModeChoice: async (mode) => {
@@ -838,6 +865,22 @@ export function createChatState(
       }))
       const fileInputs = hasFiles ? toFileInputs(files!) : undefined
       const { draftSelected, activeSessionId } = get()
+
+      // Backstop for the composer's own block: a new chat cannot be created on a
+      // sandbox the draft does not satisfy.
+      if (
+        (draftSelected || activeSessionId === null) &&
+        sandboxNeedsWorktree(get().draftSandbox) &&
+        !get().draftWorktree
+      ) {
+        set({
+          busy: false,
+          draftError:
+            'MicroVM needs its own worktree. Turn on the worktree switch to send this chat.'
+        })
+        return false
+      }
+
       const creating = draftSelected || activeSessionId === null
       // A submit while the actor is running is the interrupt: the runtime
       // cancels the in-flight turn and queues this instruction.

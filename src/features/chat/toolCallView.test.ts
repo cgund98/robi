@@ -210,7 +210,7 @@ describe('toolDetail', () => {
     })
     expect(toolSummary(retrieve)).toEqual({
       verb: 'Retrieved',
-      target: '018f3b2c stderr',
+      target: 'c4e8b0d1 stderr',
       range: 'L40-41'
     })
     expect(toolDetail(retrieve)).toMatchObject({

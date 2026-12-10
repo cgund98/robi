@@ -35,6 +35,7 @@ pub enum BuiltIn {
     Open,
     Worktree,
     Worktrees,
+    Sandbox,
     Merge,
 }
 
@@ -166,6 +167,13 @@ pub const BUILT_INS: &[CommandSpec] = &[
         key: "",
         about: "give the next chat its own worktree, or take that back",
         built_in: BuiltIn::Worktree,
+    },
+    CommandSpec {
+        name: "sandbox",
+        arg: Arg::Optional,
+        key: "",
+        about: "the sandbox the next chat runs in: default, os, container, or microvm",
+        built_in: BuiltIn::Sandbox,
     },
     CommandSpec {
         name: "worktrees",
@@ -365,8 +373,9 @@ mod tests {
     #[test]
     fn a_command_with_no_keybinding_prints_no_separator() {
         // `/attach`, `/detach` and `/open` exist only as commands: they need a
-        // path, and a keystroke has nowhere to put one. `/worktree` has no key
-        // because no key was free and it is not a per-turn gesture.
+        // path, and a keystroke has nowhere to put one. `/worktree`, `/sandbox`,
+        // and their siblings have no key because no key was free and none is a
+        // per-turn gesture.
         for spec in BUILT_INS {
             if matches!(
                 spec.built_in,
@@ -375,6 +384,7 @@ mod tests {
                     | BuiltIn::Open
                     | BuiltIn::Worktree
                     | BuiltIn::Worktrees
+                    | BuiltIn::Sandbox
                     | BuiltIn::Merge
             ) {
                 assert_eq!(spec.key, "", "/{} is not a keybinding's twin", spec.name);

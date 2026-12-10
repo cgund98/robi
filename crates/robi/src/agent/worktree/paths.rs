@@ -24,14 +24,18 @@ pub const WORKTREES_DIR: &str = ".robi/worktrees";
 /// The line the harness adds to `.git/info/exclude`.
 pub const EXCLUDE_LINE: &str = "/.robi/worktrees/";
 
-/// The first eight hex characters of an id.
+/// The last eight hex characters of an id.
 ///
-/// The same slice the terminal's tool cards use, so a short id looks the same
-/// everywhere a person reads one.
+/// Ids are UUIDv7, whose leading characters are a millisecond timestamp: the
+/// first eight change only every 65 seconds, so two sessions made in the same
+/// minute shared a worktree directory. The tail is random.
+///
+/// The same slice the terminal's tool cards and the web UI use, so a short id
+/// looks the same everywhere a person reads one.
 pub fn short_id(id: impl std::fmt::Display) -> String {
     let hex: String = id.to_string().chars().filter(|ch| *ch != '-').collect();
     if hex.len() >= 8 {
-        hex[..8].to_owned()
+        hex[hex.len() - 8..].to_owned()
     } else {
         hex
     }
@@ -102,10 +106,20 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
-    fn a_short_id_is_eight_hex_characters() {
+    fn a_short_id_is_the_last_eight_hex_characters() {
         let id =
             SessionId::from_uuid(Uuid::parse_str("0193ab12-3456-7890-abcd-ef0123456789").unwrap());
-        assert_eq!(short_id(id), "0193ab12");
+        assert_eq!(short_id(id), "23456789");
+    }
+
+    #[test]
+    fn sessions_made_in_the_same_minute_get_separate_trees() {
+        let first =
+            SessionId::from_uuid(Uuid::parse_str("01a25ced-07d3-7752-95b0-77f2c825b0ed").unwrap());
+        let second =
+            SessionId::from_uuid(Uuid::parse_str("01a25ced-9a44-7097-ba25-95a62fcd0a75").unwrap());
+        let root = Path::new("/work/app");
+        assert_ne!(worktree_path(root, first), worktree_path(root, second));
     }
 
     #[test]
@@ -114,7 +128,7 @@ mod tests {
             SessionId::from_uuid(Uuid::parse_str("0193ab12-3456-7890-abcd-ef0123456789").unwrap());
         assert_eq!(
             worktree_path(Path::new("/work/app"), session),
-            PathBuf::from("/work/app/.robi/worktrees/0193ab12")
+            PathBuf::from("/work/app/.robi/worktrees/23456789")
         );
     }
 

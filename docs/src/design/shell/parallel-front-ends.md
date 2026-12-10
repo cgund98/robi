@@ -83,7 +83,7 @@ that a session's `redb` file may only be open while this process holds it.**
 ### The lease
 
 One OS lock file per resource under `~/.robi/locks/`, through
-`std::fs::File::try_lock` (stable since Rust 1.89; the workspace floor is 1.90).
+`std::fs::File::try_lock` (stable since Rust 1.89; the workspace floor is 1.94).
 Acquiring truncates the file and writes the holder: pid, scope, database url, and
 the time. A refusal reads that back and reports it.
 

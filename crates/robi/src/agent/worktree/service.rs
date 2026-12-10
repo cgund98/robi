@@ -74,6 +74,9 @@ pub struct Detail {
     pub sandbox_network: Option<String>,
     /// Whether the current digest is approved.
     pub approved: bool,
+    /// Why the workspace's `mechanism` is still waiting, when it is. The card
+    /// shows it beside the setup commands: approving setup approves this too.
+    pub mechanism_reason: Option<String>,
     /// Where the setup log is, once the tree has a path.
     pub log_path: Option<String>,
     pub uncommitted: usize,
@@ -185,9 +188,20 @@ impl Worktrees {
                 tracing::warn!(%session, phase = phase.as_str(), %message, "worktree setup failed");
                 if let Ok(chat) = self.sessions.get_chat_session(session).await {
                     if let Some(worktree) = chat.worktree.as_ref().filter(|w| !w.path.is_empty()) {
-                        let log = Log::for_worktree(Path::new(&worktree.path));
-                        log.line(&format!("!! {} failed: {message}", phase.as_str()))
-                            .await;
+                        let path = Path::new(&worktree.path);
+                        // The log beside a tree another session holds is that
+                        // session's log, not this one's.
+                        let shared = self
+                            .path_holder(chat.workspace_id, session, path)
+                            .await
+                            .ok()
+                            .flatten()
+                            .is_some();
+                        if !shared {
+                            let log = Log::for_worktree(path);
+                            log.line(&format!("!! {} failed: {message}", phase.as_str()))
+                                .await;
+                        }
                     }
                 }
                 self.sessions
@@ -229,11 +243,33 @@ impl Worktrees {
     }
 
     /// Approve the setup digest, then build as a retry does.
+    ///
+    /// The setup card is the session's first question, so a workspace
+    /// `mechanism` waiting for approval is approved here as well, and the value
+    /// is stored before setup runs. Otherwise setup would run under the global
+    /// mechanism and the first turn under the declared one.
     pub async fn approve(&self, session: SessionId) -> Result<Gate, ServiceError> {
-        let (_, _, table) = self.context(session).await?;
+        let (chat, _, table) = self.context(session).await?;
         if let Some(table) = table {
             let digest = self.digest(&table).await?;
             self.store_grant(&digest).await?;
+        }
+        if chat.sandbox.mechanism.is_none() {
+            let workspace = self.workspace_mechanism(&chat).await;
+            if let Some(reason) = workspace.pending_reason() {
+                if let Some(settings) = self.settings.as_ref() {
+                    crate::agent::sandbox::project_mechanism::grant(
+                        settings.as_ref(),
+                        &workspace.digest,
+                    )
+                    .await
+                    .map_err(ServiceError::BadRequest)?;
+                }
+                tracing::info!(%session, reason = %reason, "worktree setup approved the workspace mechanism");
+            }
+            self.sessions
+                .store_sandbox_mechanism(session, workspace.intended())
+                .await?;
         }
         self.retry(session).await
     }
@@ -431,6 +467,7 @@ impl Worktrees {
             sandbox_commands: Vec::new(),
             sandbox_network: None,
             approved: false,
+            mechanism_reason: None,
             log_path: (!worktree.path.is_empty()).then(|| {
                 paths::log_path(Path::new(&worktree.path))
                     .display()
@@ -459,6 +496,7 @@ impl Worktrees {
             }
             detail.approved = self.approved(&digest).await;
         }
+        detail.mechanism_reason = self.session_mechanism(&chat).await.pending_reason();
         if worktree.state.is_ready() {
             if let Ok(counts) = git::counts(Path::new(&worktree.path), &worktree.base).await {
                 detail.uncommitted = counts.uncommitted;
@@ -670,6 +708,18 @@ impl Worktrees {
             Err(err) => return Err(BuildError::Failed(SetupPhase::Create, err.user_message())),
         };
         let path = PathBuf::from(&worktree.path);
+        // Never build in, or reuse, a directory another session's row holds:
+        // the two would share one checkout, one branch, and one index.
+        if let Some(holder) = self.path_holder(chat.workspace_id, session, &path).await? {
+            return Err(BuildError::Failed(
+                SetupPhase::Create,
+                format!(
+                    "{} is already the worktree of {}. Start a new session for this work",
+                    path.display(),
+                    describe(&holder)
+                ),
+            ));
+        }
         if let Err(err) = git::exclude_worktrees(&root).await {
             tracing::warn!(%session, %err, "the worktree directory was not added to .git/info/exclude");
         }
@@ -1052,15 +1102,34 @@ impl Worktrees {
             .setting(keys::SANDBOX_PROJECT_FILES)
             .await
             .is_some_and(|value| value == keys::PROJECT_FILES_ON);
-        // The workspace's own `mechanism` once the user approved it on a `shell`
-        // card; setup shows no card, so until then the global one applies.
-        let mechanism = crate::agent::sandbox::project_mechanism::resolve(
-            self.settings.as_deref(),
-            workspace_root,
-            project_files_on,
-        )
-        .await
-        .effective();
+        // The session's own mechanism, so setup and the turn that follows run in
+        // one sandbox. A Default session stores the value here: setup is the
+        // first command that runs, and `approve` already granted the declaration
+        // when the card showed one. A declaration still waiting for approval is
+        // not stored, because the global value is what actually runs.
+        let mechanism = match self.sessions.get_chat_session(session).await {
+            Ok(chat) => {
+                let mechanism = self.session_mechanism(&chat).await;
+                if mechanism.is_stored() || mechanism.pending_reason().is_some() {
+                    mechanism.effective()
+                } else {
+                    self.sessions
+                        .store_sandbox_mechanism(session, mechanism.effective())
+                        .await
+                        .map_err(|err| format!("the sandbox could not be stored: {err}"))?
+                }
+            }
+            Err(err) => {
+                tracing::warn!(%session, %err, "the session could not be read for setup");
+                crate::agent::sandbox::project_mechanism::resolve(
+                    self.settings.as_deref(),
+                    workspace_root,
+                    project_files_on,
+                )
+                .await
+                .effective()
+            }
+        };
         let registry = crate::agent::sandbox::container::Registry::global();
         let commands = sandbox.setup.commands();
         let total = commands.len();
@@ -1241,6 +1310,32 @@ impl Worktrees {
         )))
     }
 
+    /// Another session in the workspace whose tree is, or will be, at `path`.
+    ///
+    /// Only rows that hold a tree count: a removed or merged row frees its
+    /// directory, and its own build is checked the same way if it comes back.
+    pub(super) async fn path_holder(
+        &self,
+        workspace: WorkspaceId,
+        session: SessionId,
+        path: &Path,
+    ) -> Result<Option<ChatSession>, ServiceError> {
+        let wanted = normalise(path);
+        let sessions = self
+            .sessions
+            .repository
+            .list_chat_sessions(Some(workspace))
+            .await?;
+        Ok(sessions.into_iter().find(|chat| {
+            chat.id != session
+                && chat.worktree.as_ref().is_some_and(|worktree| {
+                    worktree.state.holds_a_worktree()
+                        && !worktree.path.is_empty()
+                        && normalise(Path::new(&worktree.path)) == wanted
+                })
+        }))
+    }
+
     pub(super) async fn context(
         &self,
         session: SessionId,
@@ -1295,6 +1390,46 @@ impl Worktrees {
             .await
     }
 
+    /// The workspace's `mechanism` view for this session's workspace.
+    ///
+    /// Read from the main checkout, not the worktree, like the shell tool does.
+    pub(super) async fn workspace_mechanism(
+        &self,
+        chat: &ChatSession,
+    ) -> crate::agent::sandbox::project_mechanism::WorkspaceMechanism {
+        let root = match self.workspace(chat.workspace_id).await {
+            Ok(workspace) => canonical(&workspace.root),
+            Err(err) => {
+                tracing::warn!(session = %chat.id, %err, "workspace read failed");
+                return crate::agent::sandbox::project_mechanism::WorkspaceMechanism::global(
+                    crate::domain::settings::Mechanism::Os,
+                );
+            }
+        };
+        let project_files_on = self
+            .setting(keys::SANDBOX_PROJECT_FILES)
+            .await
+            .is_some_and(|value| value == keys::PROJECT_FILES_ON);
+        crate::agent::sandbox::project_mechanism::resolve(
+            self.settings.as_deref(),
+            &root,
+            project_files_on,
+        )
+        .await
+    }
+
+    /// What this session's sandbox is: stored, or the workspace view.
+    pub(super) async fn session_mechanism(
+        &self,
+        chat: &ChatSession,
+    ) -> crate::agent::sandbox::session_mechanism::SessionMechanism {
+        use crate::agent::sandbox::session_mechanism::SessionMechanism;
+        match chat.sandbox.mechanism {
+            Some(mechanism) => SessionMechanism::Stored(mechanism),
+            None => SessionMechanism::Pending(self.workspace_mechanism(chat).await),
+        }
+    }
+
     pub(super) async fn setting(&self, key: &str) -> Option<String> {
         let settings = self.settings.as_ref()?;
         match settings.get(key).await {
@@ -1304,6 +1439,19 @@ impl Worktrees {
                 None
             }
         }
+    }
+}
+
+/// A path compared as git and the row write it: canonical when it exists.
+fn normalise(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// A session as the user knows it: its title, or `session <short id>`.
+fn describe(chat: &ChatSession) -> String {
+    match chat.title.as_deref().filter(|title| !title.is_empty()) {
+        Some(title) => format!("session \"{title}\""),
+        None => format!("session {}", paths::short_id(chat.id)),
     }
 }
 
@@ -1502,6 +1650,7 @@ pub(crate) mod tests {
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
             last_used_at: chrono::Utc::now(),
+            sandbox: Default::default(),
         };
         assert!(Worktrees::has_worktree(&chat).is_none());
         chat.worktree.as_mut().unwrap().state = WorktreeState::Ready;
@@ -1524,6 +1673,7 @@ pub(crate) mod tests {
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
             last_used_at: chrono::Utc::now(),
+            sandbox: Default::default(),
         };
         let message = cap_message(8, Some(&chat));
         assert!(
@@ -1620,6 +1770,7 @@ pub(crate) mod tests {
                     title: None,
                     mode: AgentMode::Agent,
                     model_config: Default::default(),
+                    sandbox_mechanism: None,
                 })
                 .await
                 .unwrap();
@@ -1630,6 +1781,106 @@ pub(crate) mod tests {
                 notes: Default::default(),
             };
             (worktrees, chat.id)
+        }
+
+        /// The setup card names a pending `mechanism`, and approving the card
+        /// stores it before setup runs, so setup and the first turn agree.
+        #[tokio::test]
+        async fn the_setup_card_names_a_pending_mechanism_and_approval_stores_it() {
+            use crate::domain::settings::{keys, Mechanism};
+            let root = repo(
+                "mechanism",
+                "[worktrees]\n[worktrees.sandbox]\nsetup = [\"true\"]\n",
+            );
+            write_table(&root, "mechanism = \"container\"\n");
+            let (worktrees, session) = harness(&root).await;
+            let store = worktrees.settings.as_ref().unwrap();
+            store
+                .set(keys::SANDBOX_MECHANISM, "os".to_owned(), false)
+                .await
+                .unwrap();
+            store
+                .set(
+                    keys::SANDBOX_PROJECT_FILES,
+                    keys::PROJECT_FILES_ON.to_owned(),
+                    false,
+                )
+                .await
+                .unwrap();
+
+            worktrees.request(session).await.unwrap();
+            worktrees.build(session).await.unwrap();
+            let detail = worktrees.detail(session).await.unwrap();
+            let reason = detail.mechanism_reason.expect("the mechanism reason");
+            assert!(reason.contains("container"), "{reason}");
+            assert_eq!(
+                worktrees
+                    .sessions
+                    .get_chat_session(session)
+                    .await
+                    .unwrap()
+                    .sandbox
+                    .mechanism,
+                None,
+                "nothing is stored until the card is answered"
+            );
+
+            worktrees.approve(session).await.unwrap();
+            let stored = worktrees
+                .sessions
+                .get_chat_session(session)
+                .await
+                .unwrap()
+                .sandbox;
+            assert_eq!(stored.mechanism, Some(Mechanism::Container));
+            assert_eq!(
+                stored.source,
+                crate::domain::chat_session::model::SandboxSource::Default
+            );
+            assert_eq!(
+                worktrees.detail(session).await.unwrap().mechanism_reason,
+                None,
+                "the question is gone once answered"
+            );
+        }
+
+        /// A declaration nobody has to approve is stored without a card, which
+        /// is what keeps setup and the turn in one sandbox.
+        #[tokio::test]
+        async fn a_setup_with_no_pending_declaration_stores_the_global_value() {
+            use crate::domain::settings::{keys, Mechanism};
+            let root = repo(
+                "no-declaration",
+                "[worktrees]\n[worktrees.sandbox]\nsetup = [\"true\"]\n",
+            );
+            let (worktrees, session) = harness(&root).await;
+            worktrees
+                .settings
+                .as_ref()
+                .unwrap()
+                .set(keys::SANDBOX_MECHANISM, "container".to_owned(), false)
+                .await
+                .unwrap();
+
+            worktrees.request(session).await.unwrap();
+            // The setup's own digest needs approval either way; with no
+            // declaration there is nothing extra on the card.
+            assert_eq!(
+                worktrees.build(session).await.unwrap(),
+                Preparation::Waiting
+            );
+            let detail = worktrees.detail(session).await.unwrap();
+            assert_eq!(detail.mechanism_reason, None);
+            assert!(detail.sandbox_setup, "the tree has a sandbox step");
+            worktrees.approve(session).await.unwrap();
+            let stored = worktrees
+                .sessions
+                .get_chat_session(session)
+                .await
+                .unwrap()
+                .sandbox
+                .mechanism;
+            assert_eq!(stored, Some(Mechanism::Container));
         }
 
         pub(crate) async fn row(worktrees: &Worktrees, session: SessionId) -> Worktree {
@@ -1710,6 +1961,78 @@ pub(crate) mod tests {
             assert_eq!(ready.state, WorktreeState::Ready);
             assert_eq!(ready.message, None);
             assert!(tree.join("ready").exists());
+        }
+
+        /// A session whose row names a directory another session's tree is
+        /// in fails its build, and leaves that tree and its branch alone.
+        #[tokio::test]
+        async fn a_session_never_builds_in_another_sessions_tree() {
+            let root = repo("shared-path", "[worktrees]\n");
+            let (worktrees, first) = harness(&root).await;
+            assert_eq!(worktrees.begin(first).await.unwrap(), Gate::Build);
+            assert_eq!(worktrees.build(first).await.unwrap(), Preparation::Ready);
+            let held = row(&worktrees, first).await;
+            worktrees
+                .sessions
+                .set_title_if_unset(first, "Implement ENG-337".into())
+                .await
+                .unwrap();
+
+            let workspace = worktrees
+                .sessions
+                .get_chat_session(first)
+                .await
+                .unwrap()
+                .workspace_id;
+            let second = worktrees
+                .sessions
+                .create_chat_session(CreateChatSessionCommand {
+                    workspace_id: workspace,
+                    title: None,
+                    mode: AgentMode::Agent,
+                    model_config: Default::default(),
+                    sandbox_mechanism: None,
+                })
+                .await
+                .unwrap()
+                .id;
+            // The row the old first-eight-characters naming wrote for a session
+            // made in the same minute.
+            worktrees
+                .sessions
+                .set_worktree(
+                    second,
+                    Worktree {
+                        branch: "robi/other".into(),
+                        state: WorktreeState::Preparing,
+                        setup_phase: Some(SetupPhase::Create),
+                        ..held.clone()
+                    },
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(worktrees.build(second).await.unwrap(), Preparation::Waiting);
+            let refused = row(&worktrees, second).await;
+            assert_eq!(refused.state, WorktreeState::SetupFailed);
+            assert_eq!(refused.setup_phase, Some(SetupPhase::Create));
+            let message = refused.message.unwrap();
+            assert!(
+                message.contains("already the worktree of session \"Implement ENG-337\""),
+                "{message}"
+            );
+
+            let tree = PathBuf::from(&held.path);
+            let head = std::process::Command::new("git")
+                .args(["branch", "--show-current"])
+                .current_dir(&tree)
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), held.branch);
+            assert!(!git::branch_exists(&root, "robi/other").await);
+            assert_eq!(row(&worktrees, first).await.state, WorktreeState::Ready);
+            let log = std::fs::read_to_string(paths::log_path(&tree)).unwrap_or_default();
+            assert!(!log.contains("already the worktree"), "{log}");
         }
 
         async fn root_reason(root: &Path) -> String {

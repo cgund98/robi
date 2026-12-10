@@ -21,6 +21,7 @@ use crate::domain::{
         keys::{self, provider_enabled, DEFAULT_MODEL},
         service::{ReadSetting, SettingsService},
         store::SettingsStore,
+        Mechanism,
     },
 };
 
@@ -31,10 +32,13 @@ pub trait ModelSource: Send + Sync {
     ///
     /// `tools` is the registry that actor will execute, so the provider is
     /// offered the same tools.
+    /// `mechanism` is the sandbox this session runs in, stored or intended.
+    /// `None` means the caller has no session and the global setting decides.
     async fn model(
         &self,
         tools: Arc<ToolRegistry>,
         workspace: Option<std::path::PathBuf>,
+        mechanism: Option<Mechanism>,
         mode: AgentMode,
         choice: ModeOverride,
     ) -> Result<Arc<dyn Model>, ServiceError>;
@@ -47,6 +51,7 @@ pub trait ModelSource: Send + Sync {
     async fn default_model(&self) -> Result<Arc<dyn Model>, ServiceError> {
         self.model(
             Arc::new(ToolRegistry::new()),
+            None,
             None,
             AgentMode::Agent,
             ModeOverride::default(),
@@ -66,8 +71,18 @@ pub trait ModelSource: Send + Sync {
         system_prompt: String,
     ) -> Result<Arc<dyn Model>, ServiceError> {
         let _ = system_prompt;
-        self.model(tools, None, mode, choice).await
+        self.model(tools, None, None, mode, choice).await
     }
+}
+
+/// Whether the prompt describes the guest paths.
+///
+/// The session's own value wins. `None` means the caller has no session, and the
+/// global setting decides. The workspace file is not read here: its `mechanism`
+/// reaches the prompt through the caller, which resolved the session's value
+/// already, so the card and the prompt cannot disagree.
+fn sandbox_isolated(mechanism: Option<Mechanism>, global: Mechanism) -> bool {
+    mechanism.unwrap_or(global).is_isolated()
 }
 
 /// Returns one model. Runtime tests use this so they do not need settings files.
@@ -87,6 +102,7 @@ impl ModelSource for FixedModelSource {
         &self,
         _tools: Arc<ToolRegistry>,
         _workspace: Option<std::path::PathBuf>,
+        _mechanism: Option<Mechanism>,
         _mode: AgentMode,
         _choice: ModeOverride,
     ) -> Result<Arc<dyn Model>, ServiceError> {
@@ -204,6 +220,7 @@ impl ModelSource for SettingsModelSource {
         &self,
         tools: Arc<ToolRegistry>,
         workspace: Option<std::path::PathBuf>,
+        mechanism: Option<Mechanism>,
         mode: AgentMode,
         choice: ModeOverride,
     ) -> Result<Arc<dyn Model>, ServiceError> {
@@ -214,32 +231,14 @@ impl ModelSource for SettingsModelSource {
         };
         // Resolved before the blocking call: the prompt needs to know whether the
         // workspace will be mounted at `/workspace` or stay at its host path.
-        // A workspace's own `mechanism` counts even before it is approved: a
-        // sandboxed command cannot run until its card is answered, and it then
-        // runs under that mechanism.
-        let container_sandbox = match &workspace {
-            Some(root) => {
-                let project_files_on = self
-                    .settings
-                    .get(keys::SANDBOX_PROJECT_FILES)
-                    .await
-                    .ok()
-                    .flatten()
-                    .is_some_and(|setting| setting.value == keys::PROJECT_FILES_ON);
-                crate::agent::sandbox::project_mechanism::resolve(
-                    Some(self.settings.as_ref()),
-                    &crate::agent::worktree::paths::workspace_root_of(root),
-                    project_files_on,
-                )
-                .await
-                .intended()
-            }
-            None => {
-                crate::agent::sandbox::container::config::mechanism(Some(self.settings.as_ref()))
-                    .await
-            }
-        }
-        .is_isolated();
+        //
+        // The caller passes the session's own mechanism, so the prompt, the
+        // sandbox card, and the command agree. Only a call with no session (the
+        // model that names chats) falls back to the global setting, and this
+        // function no longer reads `.robi/sandbox.toml` itself.
+        let global =
+            crate::agent::sandbox::container::config::mechanism(Some(self.settings.as_ref())).await;
+        let container_sandbox = sandbox_isolated(mechanism, global);
         let tools_for_prompt = Arc::clone(&tools);
         settings.system_prompt = crate::agent::blocking::call(move || {
             crate::agent::prompt::assemble_session(crate::agent::prompt::SessionPrompt {
@@ -507,6 +506,18 @@ mod tests {
         assert_eq!(overridden.model, "dsk_deepseek-flash");
     }
 
+    #[test]
+    fn the_sessions_mechanism_beats_the_global_one_for_the_prompt() {
+        assert!(sandbox_isolated(Some(Mechanism::Container), Mechanism::Os));
+        assert!(sandbox_isolated(Some(Mechanism::MicroVm), Mechanism::Os));
+        assert!(
+            !sandbox_isolated(Some(Mechanism::Os), Mechanism::MicroVm),
+            "a session on the OS sandbox keeps its host paths, whatever the setting says"
+        );
+        assert!(sandbox_isolated(None, Mechanism::MicroVm));
+        assert!(!sandbox_isolated(None, Mechanism::Os));
+    }
+
     #[tokio::test]
     async fn the_default_model_is_built_with_no_tools_and_no_system_prompt() {
         let store = Arc::new(MemorySettingsStore::new());
@@ -540,6 +551,7 @@ mod tests {
             .model(
                 Arc::clone(&tools),
                 None,
+                None,
                 AgentMode::Agent,
                 ModeOverride::default(),
             )
@@ -567,7 +579,7 @@ mod tests {
             .unwrap();
 
         let second = source
-            .model(tools, None, AgentMode::Agent, ModeOverride::default())
+            .model(tools, None, None, AgentMode::Agent, ModeOverride::default())
             .await
             .unwrap();
         let second_settings = source
@@ -589,6 +601,7 @@ mod tests {
         let error = match source
             .model(
                 Arc::new(ToolRegistry::new()),
+                None,
                 None,
                 AgentMode::Agent,
                 ModeOverride::default(),
@@ -651,6 +664,7 @@ mod tests {
         source
             .model(
                 tools,
+                None,
                 None,
                 AgentMode::Agent,
                 ModeOverride {
@@ -817,6 +831,7 @@ mod tests {
             .model(
                 Arc::new(ToolRegistry::new()),
                 None,
+                None,
                 AgentMode::Agent,
                 ModeOverride::default(),
             )
@@ -835,6 +850,7 @@ mod tests {
         let error = match source
             .model(
                 Arc::new(ToolRegistry::new()),
+                None,
                 None,
                 AgentMode::Agent,
                 ModeOverride {

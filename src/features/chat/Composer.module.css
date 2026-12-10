@@ -357,6 +357,13 @@
   cursor: not-allowed;
 }
 
+/* Locked on rather than unavailable: the chosen sandbox cannot run without it,
+   so it keeps full strength and the tooltip says why it will not move. */
+.worktreeToggle[data-locked='true']:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+}
+
 .worktreeToggle + .attach {
   margin-left: 0;
 }
@@ -440,5 +447,14 @@
 .attachError {
   margin: 0;
   color: var(--danger);
+  font-size: 12px;
+}
+
+/* Why Send is off, under the welcome card's controls. `--warn`, not `--danger`:
+   nothing failed, the draft just asks for a sandbox it cannot have yet. */
+.blocked {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  color: var(--warn);
   font-size: 12px;
 }

@@ -20,59 +20,9 @@ use crate::domain::settings::{keys, store::SettingsStore};
 /// The file a workspace may add. Read only when the workspace recorded its hash.
 pub const PROJECT_FILE: &str = ".robi/sandbox.toml";
 
-/// Which sandbox runs a `shell` command.
-///
-/// `Os` is the default and the only mechanism that needs no daemon. It is
-/// Seatbelt on macOS and bubblewrap on Linux. `Container` is the gVisor
-/// container, available on both platforms. `MicroVm` is a libkrun virtual
-/// machine that runs its own Docker daemon. None replaces the others.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Mechanism {
-    #[default]
-    Os,
-    Container,
-    MicroVm,
-}
-
-impl Mechanism {
-    /// Parses the stored string. Anything but `container` or `microvm` is
-    /// [`Mechanism::Os`], so an unreadable value cannot silently escape to a
-    /// wider sandbox.
-    pub fn parse(value: Option<&str>) -> Self {
-        match value {
-            Some("container") => Mechanism::Container,
-            Some("microvm") => Mechanism::MicroVm,
-            _ => Mechanism::Os,
-        }
-    }
-
-    /// Parses a value someone wrote by hand, such as a workspace file's
-    /// `mechanism`: an unknown value is `None`, not [`Mechanism::Os`], so the
-    /// caller can refuse it instead of guessing.
-    pub fn parse_strict(value: &str) -> Option<Self> {
-        match value {
-            "os" => Some(Mechanism::Os),
-            "container" => Some(Mechanism::Container),
-            "microvm" => Some(Mechanism::MicroVm),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Mechanism::Os => "os",
-            Mechanism::Container => "container",
-            Mechanism::MicroVm => "microvm",
-        }
-    }
-
-    /// Whether commands run in their own guest, where the workspace is mounted
-    /// at `/workspace` and the host path does not exist. True for `Container`
-    /// and `MicroVm`; the prompt and the model source switch their wording on it.
-    pub fn is_isolated(self) -> bool {
-        matches!(self, Mechanism::Container | Mechanism::MicroVm)
-    }
-}
+/// Which sandbox runs a `shell` command. Defined in `domain`, because a session
+/// row stores it and `domain` may not depend on `agent`.
+pub use crate::domain::settings::mechanism::Mechanism;
 
 /// What the microVM boots. Separate from [`Config::image`], which is the
 /// container's: a container image has no `dockerd`, so booting one as the VM

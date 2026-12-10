@@ -55,6 +55,7 @@ pub(crate) async fn harness() -> Harness {
             title: None,
             mode: AgentMode::Agent,
             model_config: crate::domain::chat_session::model::ModelConfig::default(),
+            sandbox_mechanism: None,
         })
         .await
         .unwrap();

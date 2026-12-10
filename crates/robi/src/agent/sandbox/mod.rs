@@ -19,6 +19,7 @@ mod profile;
 pub mod project_files;
 pub mod project_mechanism;
 mod seatbelt;
+pub mod session_mechanism;
 
 pub use env::{command_env, install_path_wrappers, EnvInput};
 pub use launch::{run_command, Request};

@@ -177,11 +177,26 @@ run in a container, a VM, or on the host, so a declaration that differs from the
 user's `sandbox_mechanism` also waits for an approval card, like the `[files]` allow
 lists. See [Choosing the mechanism per workspace](#choosing-the-mechanism-per-workspace).
 
-Resolution happens once per call, in this order:
+Resolution happens once per session, in this order:
 
 ```text
-default  <  global settings  <  workspace sandbox.toml (when sandbox_project_files is on)
+the session's stored mechanism
+  else global settings  <  workspace sandbox.toml (when sandbox_project_files is on)
 ```
+
+The stored value is the `sandbox_mechanism` column on the session row. A session
+created with an override has it from the start; a Default session stores it at its
+first sandboxed command, before that command's sandbox starts. The write is a
+compare-and-set, so two subagents making their first call at once agree on one
+value instead of splitting a session across two mechanisms. Either way it is fixed
+after that, so editing `sandbox_mechanism` or the workspace file never moves a
+running session to another sandbox and loses the running container or VM with it.
+
+One consequence of storing before the start: a first command that fails its
+preflight still pins the session to that mechanism, and a retry fails the same way
+rather than falling back to the setting. The refusal says so and points at a new
+session, which is the way out. See
+[Choosing the mechanism per workspace](#choosing-the-mechanism-per-workspace).
 
 `Sandbox` stores the resolved `Config` it was created with. `exec`
 re-resolves and compares; a changed `Config` marks the container for recreation,
@@ -331,6 +346,10 @@ setting and is written only by the shell. The approving call already runs under
 the new mechanism. A different value asks again. A grant is for the value, not
 the pair: changing `sandbox_mechanism` later does not ask again.
 
+A session created with an override skips this whole section: it stores the user's
+choice at create and never reads the file's `mechanism`, and no card is shown for
+it. The other `sandbox.toml` keys still apply as they do for any session.
+
 Until the card is approved, every sandboxed call asks, and any that run use the
 user's `sandbox_mechanism`. An unknown value (`mechanism = "vm"`) refuses every
 sandboxed call with the reason, as an invalid `[files]` table does; it never
@@ -339,13 +358,31 @@ the order of the mechanisms is not a strict ranking (only `microvm` runs
 Docker, only `os` works without a daemon or a VM), so the user decides each
 change.
 
-Three readers use it:
+Two readers use it, through one resolver, `agent::sandbox::session_mechanism`:
 
 | Reader | Mechanism used |
 |---|---|
-| `shell` dispatch | the approved declaration, else the global one |
-| Worktree `[worktrees.sandbox]` setup | the same; setup shows no card, so an unapproved declaration does not apply |
-| The system prompt's `/workspace` wording (`model_source.rs`) | the declaration, approved or not: a sandboxed call cannot run until its card is answered |
+| `shell` dispatch | the stored value; otherwise the approved declaration, else the global one, and the call stores what it ran under |
+| Worktree `[worktrees.sandbox]` setup | the same. An unapproved declaration goes on the setup card, and approving it records the grant and stores the declared value before setup runs, so setup and the first turn share one sandbox |
+| The system prompt's `/workspace` wording (`model_source.rs`) | the stored value; otherwise `intended()`, the declaration whether approved or not, because a sandboxed call cannot run until its card is answered |
+
+`model_source.rs` no longer reads `sandbox.toml` itself. `chat_runtime` passes the
+session's mechanism with the tools and the workspace, so the prompt and the
+dispatch cannot disagree.
+
+The card is shown only before a value is stored. Once it is, `shell` never asks
+about `mechanism` again, and a refusal that would tell the user to change
+`sandbox_mechanism` instead says that the setting no longer applies and a new
+session is needed. `PATCH /chat_sessions/{id}` does not accept the field: the
+sandbox's disk, caches, and egress grant belong to one mechanism, so a different
+one means a new session.
+
+`microvm` also needs the session's own worktree, because it refuses a session in
+the main checkout. The front ends tie the two together: choosing MicroVM turns the
+new-chat worktree switch on and locks it, and a draft with the VM and no tree
+cannot be sent. `POST /chat_sessions` refuses `sandbox_mechanism: "microvm"`
+without `worktree: true` with a `400`, so no client can create a session that
+could never run a command.
 
 `config::resolve` accepts the key so that `deny_unknown_fields` passes, and never
 applies it: `Config::mechanism` is set from the dispatch's choice in

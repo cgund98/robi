@@ -234,12 +234,14 @@ export function SandboxSettings() {
           `OS` uses Seatbelt on macOS and bubblewrap on Linux. `Container` runs the command in a
           gVisor container over the Docker API and needs a running daemon. `MicroVM` runs each
           session in a virtual machine with its own Docker; it needs a worktree session, and a root
-          session is refused. The next command uses this.
+          session is refused. This applies to new chats, and to a chat that has not run a sandboxed
+          command yet: once a chat runs one, its sandbox is stored on the chat and this setting no
+          longer moves it. Start a new chat to use a different one.
         </p>
         <div class={styles.card}>
           <SegmentRow
             label="Mechanism"
-            hint="Neither replaces the other. `OS` stays the default."
+            hint="Neither replaces the other. `OS` stays the default. Applies to new chats."
             ariaLabel="Sandbox mechanism"
             options={MECHANISMS}
             value={mechanism()}

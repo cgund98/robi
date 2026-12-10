@@ -5,6 +5,7 @@
 
 pub mod editor;
 pub mod keys;
+pub mod mechanism;
 pub mod open_command;
 pub mod service;
 pub mod store;
@@ -12,5 +13,6 @@ pub mod store;
 #[cfg(test)]
 pub(crate) mod memory;
 
+pub use mechanism::Mechanism;
 pub use service::SettingsService;
 pub use store::{Setting, SettingsStore};

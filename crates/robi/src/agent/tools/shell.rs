@@ -165,11 +165,12 @@ impl Tool for Shell {
         }
         // The workspace's `[files]` table opens floor files, or its `mechanism`
         // differs from the user's, and the user has not approved it yet. The
-        // card says so through `approval_reason`.
+        // card says so through `approval_reason`. A session that already stored
+        // its mechanism has nothing left to approve.
         if self.ctx.workspace_files().await.pending_reason().is_some()
             || self
                 .ctx
-                .workspace_mechanism()
+                .session_mechanism()
                 .await
                 .pending_reason()
                 .is_some()
@@ -206,7 +207,7 @@ impl Tool for Shell {
     }
 
     async fn approval_reason(&self, args: &Value) -> Option<String> {
-        let mechanism = self.ctx.workspace_mechanism().await;
+        let mechanism = self.ctx.session_mechanism().await;
         let mut parts: Vec<String> = Vec::new();
         parts.extend(mechanism.pending_reason());
         parts.extend(self.ctx.workspace_files().await.pending_reason());
@@ -275,16 +276,22 @@ impl Tool for Shell {
                     self.ctx.grant_workspace_files(&files.digest).await?;
                 }
             }
-            let mechanism = self.ctx.workspace_mechanism().await;
-            if let Some(error) = &mechanism.error {
-                return Err(ToolError::Failed(format!(
-                    "sandbox could not be applied: {error}"
+            let mechanism = self.ctx.session_mechanism().await;
+            if let Some(error) = mechanism.workspace().and_then(|w| w.error.as_ref()) {
+                return Err(ToolError::Failed(stored_refusal(
+                    format!("sandbox could not be applied: {error}"),
+                    mechanism.is_stored(),
                 )));
             }
-            if let Some(reason) = mechanism.pending_reason() {
+            // Approving the card is what lets the declared mechanism apply. The
+            // value itself is stored by the launch, once the call really runs,
+            // so a session that never runs a command stores nothing.
+            if let (Some(workspace), Some(reason)) =
+                (mechanism.workspace(), mechanism.pending_reason())
+            {
                 if shown.contains(reason.as_str()) {
                     self.ctx
-                        .grant_workspace_mechanism(&mechanism.digest)
+                        .grant_workspace_mechanism(&workspace.digest)
                         .await?;
                 }
             }
@@ -325,10 +332,7 @@ impl Tool for Shell {
         // Plan mode may write one directory. Create it before the profile is
         // built: bubblewrap cannot bind a path that does not exist, and the model
         // is told to `mkdir -p` only below this root.
-        let extra_writes = if self.plan_read_only() {
-            // Plans are the user's files in the workspace, not the session's:
-            // a worktree's `.robi/plans` would be deleted with the tree.
-            let plans = self.ctx.workspace_root.join(".robi").join("plans");
+        let extra_writes = if let Some(plans) = plan_directory(self.access, &self.ctx.root) {
             let create = plans.clone();
             let resolved = crate::agent::blocking::call(move || -> Result<PathBuf, String> {
                 std::fs::create_dir_all(&create)
@@ -477,11 +481,29 @@ impl Tool for Shell {
             timeout,
             self.ctx.session_id,
         );
+        // The session's mechanism, stored or decided now. A sandboxed call is
+        // what fixes it: a Default session stores `effective()` after the card
+        // above was answered, so every later turn reads the row instead of the
+        // setting. An unsandboxed call stores nothing, since it runs no sandbox.
+        let session_mechanism = self.ctx.session_mechanism().await;
+        let stored = session_mechanism.is_stored();
+        let mechanism = if profile.sandboxed {
+            match session_mechanism {
+                // Already decided: do not touch the row.
+                mechanism @ crate::agent::sandbox::session_mechanism::SessionMechanism::Stored(
+                    _,
+                ) => mechanism.effective(),
+                pending => {
+                    let default = pending.effective();
+                    self.ctx.store_session_mechanism(default).await?
+                }
+            }
+        } else {
+            // Never used: `launch` sends an unsandboxed call to the host before
+            // it reads the mechanism.
+            self.ctx.workspace_mechanism().await.effective()
+        };
         let request = {
-            // The global `sandbox_mechanism`, or the workspace's own once the
-            // user approved it. Read after the grant above, so the approving call
-            // already runs under it.
-            let mechanism = self.ctx.workspace_mechanism().await.effective();
             // A project file is opt-in: `sandbox_project_files` must be on before a
             // checked-in `sandbox.toml` can name an image or widen egress.
             let project_files_on = self
@@ -496,7 +518,9 @@ impl Tool for Shell {
                 .with_registry(crate::agent::sandbox::container::Registry::global())
                 .with_microvm_registry(crate::agent::sandbox::microvm::Registry::global())
         };
-        let output = launch(request).await.map_err(ToolError::Failed)?;
+        let output = launch(request)
+            .await
+            .map_err(|err| ToolError::Failed(stored_refusal(err, stored)))?;
         drop(temp_guard);
         let mut payload = json!({
             "exit_code": output.exit_code,
@@ -533,6 +557,36 @@ impl Tool for Shell {
         }
         Ok(payload)
     }
+}
+
+/// Plan mode's one writable directory: the session root's `.robi/plans`.
+///
+/// The session root, not the main checkout. The tool description promises
+/// `.robi/plans` relative to `cwd`, and under `microvm` the guest sees only the
+/// session root, at `/workspace`. A directory in the main checkout was
+/// unreachable there, so plan mode could not write at all in a worktree session.
+/// In a root session the two paths are the same. A plan made in a worktree lives
+/// with that tree, which is what `include = [".robi/plans"]` seeds for the next
+/// one.
+fn plan_directory(access: ShellAccess, root: &std::path::Path) -> Option<PathBuf> {
+    (access == ShellAccess::PlanReadOnly).then(|| root.join(".robi").join("plans"))
+}
+
+/// A refusal that tells the user to change `sandbox_mechanism` is stale advice
+/// once this session's mechanism is stored: the setting only applies to sessions
+/// that have not run a sandboxed command yet. Say what does work instead.
+///
+/// Only messages that name the setting are touched. A refusal about a missing
+/// runtime or a share it cannot export already has its own remedy.
+fn stored_refusal(message: String, stored: bool) -> String {
+    const NAMES_SETTING: &str = "sandbox_mechanism";
+    if !stored || !message.contains(NAMES_SETTING) {
+        return message;
+    }
+    format!(
+        "{message} That setting no longer applies to this session, whose sandbox is fixed: \
+         start a new session with a different sandbox instead."
+    )
 }
 
 fn network_mode(network: &Option<String>) -> Result<NetworkMode, String> {
@@ -1013,8 +1067,10 @@ mod tests {
             ApprovalDecision::AllowImmediately
         );
 
-        // A changed value is a new question, and until it is answered the
-        // user's mechanism stands.
+        // The call stored `os` on the session row, so an edit to the workspace
+        // file does not reopen the question: the session keeps the sandbox it
+        // started in. The workspace's own view still asks, which is what a new
+        // session would see.
         std::fs::write(
             harness.root.join(".robi/sandbox.toml"),
             "mechanism = \"microvm\"\n[files]\nallow_read = [\".env.local\"]\n",
@@ -1022,12 +1078,130 @@ mod tests {
         .unwrap();
         assert_eq!(
             tool.requires_approval(&args).await,
-            ApprovalDecision::NeedsApproval
+            ApprovalDecision::AllowImmediately
         );
+        assert!(ctx.workspace_mechanism().await.pending_reason().is_some());
         assert_eq!(
             ctx.workspace_mechanism().await.effective(),
             Mechanism::Container
         );
+        assert_eq!(ctx.session_mechanism().await.effective(), Mechanism::Os);
+    }
+
+    #[test]
+    fn plan_mode_writes_the_session_roots_plans_directory() {
+        let main = std::path::Path::new("/w/app");
+        let tree = std::path::Path::new("/w/app/.robi/worktrees/0193");
+        assert_eq!(
+            plan_directory(ShellAccess::PlanReadOnly, tree),
+            Some(tree.join(".robi/plans")),
+            "a worktree session writes its own plans, which is the path it is told"
+        );
+        assert_eq!(
+            plan_directory(ShellAccess::PlanReadOnly, main),
+            Some(main.join(".robi/plans"))
+        );
+        // The other two modes have no extra writable directory.
+        assert_eq!(plan_directory(ShellAccess::ReadOnly, tree), None);
+        assert_eq!(plan_directory(ShellAccess::ReadWrite, tree), None);
+    }
+
+    #[test]
+    fn a_refusal_about_the_setting_names_a_new_session_once_a_value_is_stored() {
+        let message = "sandbox could not be applied: ... set sandbox_mechanism to os".to_owned();
+        assert_eq!(
+            stored_refusal(message.clone(), false),
+            message,
+            "a session with nothing stored can still be moved by the setting"
+        );
+        let fixed = stored_refusal(message, true);
+        assert!(fixed.contains("start a new session"), "{fixed}");
+        // A refusal that names something else keeps its own remedy.
+        let other = "the runtime is missing; run make microvm-runtime".to_owned();
+        assert_eq!(stored_refusal(other.clone(), true), other);
+    }
+
+    #[tokio::test]
+    async fn a_stored_mechanism_retires_the_workspace_question() {
+        use crate::domain::settings::keys;
+        let harness = harness().await;
+        std::fs::write(harness.root.join(".env.local"), "TOKEN=from-env-local\n").unwrap();
+        let (ctx, store) = files_context(
+            &harness,
+            "mechanism = \"os\"\n[files]\nallow_read = [\".env.local\"]\n",
+        )
+        .await;
+        store
+            .set(keys::SANDBOX_MECHANISM, "container".to_owned(), false)
+            .await
+            .unwrap();
+        // The session already ran a command under `os`, so the declaration no
+        // longer applies to it and its card is gone.
+        ctx.store_session_mechanism(Mechanism::Os).await.unwrap();
+        let tool = Shell::new(Arc::clone(&ctx), ShellAccess::ReadWrite);
+        let args = json!({"command": "cat .env.local"});
+
+        let reason = tool.approval_reason(&args).await.expect("the files reason");
+        assert!(!reason.contains("mechanism"), "{reason}");
+        assert_eq!(
+            ctx.session_mechanism().await.effective(),
+            Mechanism::Os,
+            "the stored value wins over the declaration"
+        );
+        // An edit to the declaration changes nothing for this session.
+        std::fs::write(
+            harness.root.join(".robi/sandbox.toml"),
+            "mechanism = \"microvm\"\n[files]\nallow_read = [\".env.local\"]\n",
+        )
+        .unwrap();
+        assert_eq!(ctx.session_mechanism().await.effective(), Mechanism::Os);
+        assert_eq!(ctx.session_mechanism().await.pending_reason(), None);
+    }
+
+    #[tokio::test]
+    async fn an_unsandboxed_call_stores_no_mechanism() {
+        let harness = harness().await;
+        let tool = Shell::new(Arc::clone(&harness.ctx), ShellAccess::ReadWrite);
+        let ran = tool
+            .execute(
+                json!({"command": "echo hi", "unsandboxed": true}),
+                approved(None),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ran["exit_code"], 0, "{ran}");
+        assert_eq!(ran["sandboxed"], false);
+        let chat = harness
+            .ctx
+            .sessions
+            .get_chat_session(harness.ctx.session_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            chat.sandbox.mechanism, None,
+            "a host command runs no sandbox, so it decides nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn two_first_calls_agree_on_one_mechanism() {
+        let harness = harness().await;
+        let first = Arc::clone(&harness.ctx);
+        let second = Arc::clone(&harness.ctx);
+        let (one, two) = tokio::join!(
+            first.store_session_mechanism(Mechanism::Container),
+            second.store_session_mechanism(Mechanism::MicroVm),
+        );
+        let one = one.unwrap();
+        let two = two.unwrap();
+        assert_eq!(one, two, "both callers read what the row holds");
+        let chat = harness
+            .ctx
+            .sessions
+            .get_chat_session(harness.ctx.session_id)
+            .await
+            .unwrap();
+        assert_eq!(chat.sandbox.mechanism, Some(one));
     }
 
     #[tokio::test]

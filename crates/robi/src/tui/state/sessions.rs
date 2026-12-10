@@ -201,6 +201,7 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             last_used_at: Utc::now(),
+            sandbox: Default::default(),
         }
     }
 

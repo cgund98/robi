@@ -67,8 +67,9 @@ function row(id: string, turnDisplay: string): ChatSession {
     updated_at: '',
     last_used_at: '',
     has_pending_agent: false,
-    turn_display: turnDisplay
-  } as ChatSession
+    turn_display: turnDisplay,
+    sandbox: { mechanism: null, source: 'default' }
+  }
 }
 
 describe('decideCall', () => {
@@ -451,6 +452,10 @@ describe('a first send from the greeting', () => {
       sessions: [row('s0', 'idle')],
       busy: false,
       draftError: null,
+      // A fresh draft: a test that leaves MicroVM chosen without a tree would
+      // otherwise block every send after it.
+      draftSandbox: 'default',
+      draftWorktree: false,
       phaseBySession: {},
       pendingEcho: null
     })
@@ -476,6 +481,65 @@ describe('a first send from the greeting', () => {
     vi.mocked(createSession).mockResolvedValueOnce(row('s-on', 'idle'))
     await chat.sendInstruction('in a tree')
     expect(vi.mocked(createSession).mock.calls[1][2]).toMatchObject({ worktree: true })
+  })
+
+  it('turns the worktree on when MicroVM is chosen and leaves it there', () => {
+    chat.setDraftWorktree(false)
+    chat.setDraftSandbox('container')
+    expect(chat.draftWorktree).toBe(false)
+
+    // MicroVM cannot run in the workspace root, so choosing it forces the tree.
+    chat.setDraftSandbox('microvm')
+    expect(chat.draftWorktree).toBe(true)
+    expect(localStorage.getItem('robi.newChatWorktree')).toBe('on')
+
+    // Turning the toggle off by hand is the composer's job to prevent; the store
+    // still holds whatever it is told, so the guard below is what saves a send.
+    chat.setDraftWorktree(false)
+    expect(chat.draftWorktree).toBe(false)
+  })
+
+  it('refuses to create a MicroVM chat with no worktree', async () => {
+    vi.mocked(createSession).mockReset()
+    vi.mocked(submitInstruction).mockReset()
+    patchChat({ activeSessionId: null, draftSelected: true, busy: false, draftError: null })
+
+    chat.setDraftSandbox('microvm')
+    // The state the composer blocks; reached here directly to check the backstop.
+    chat.setDraftWorktree(false)
+    expect(await chat.sendInstruction('hello')).toBe(false)
+    expect(createSession).not.toHaveBeenCalled()
+    expect(chat.draftError).toContain('MicroVM needs its own worktree')
+  })
+
+  it('sends the sandbox choice and resets it for the next chat', async () => {
+    vi.mocked(createSession).mockReset()
+    vi.mocked(submitInstruction).mockResolvedValue('accepted')
+
+    // A new chat starts on Default: an override is a decision about one chat.
+    chat.selectDraft()
+    expect(chat.draftSandbox).toBe('default')
+    vi.mocked(createSession).mockResolvedValueOnce(row('s-default', 'idle'))
+    await chat.sendInstruction('hello')
+    expect(vi.mocked(createSession).mock.calls[0][2]).toMatchObject({
+      sandboxMechanism: 'default'
+    })
+
+    chat.setDraftSandbox('microvm')
+    expect(chat.draftSandbox).toBe('microvm')
+    patchChat({ activeSessionId: null, draftSelected: true, busy: false })
+    vi.mocked(createSession).mockResolvedValueOnce(row('s-microvm', 'idle'))
+    await chat.sendInstruction('in a vm')
+    expect(vi.mocked(createSession).mock.calls[1][2]).toMatchObject({
+      sandboxMechanism: 'microvm',
+      // MicroVM needs its own tree, and choosing it turned the switch on.
+      worktree: true
+    })
+
+    // Back to the greeting and the choice is gone, and it is not remembered.
+    chat.selectDraft()
+    expect(chat.draftSandbox).toBe('default')
+    expect(localStorage.getItem('robi.newChatSandbox')).toBeNull()
   })
 
   it('stays on the greeting until the server takes the message', async () => {

@@ -37,6 +37,10 @@ pub fn router(state: AppState) -> Router {
             put(trust_mcp_project).delete(untrust_mcp_project),
         )
         .route("/api/v1/workspaces/{id}/file", get(read_workspace_file))
+        .route(
+            "/api/v1/workspaces/{id}/sandbox",
+            get(get_workspace_sandbox),
+        )
         .with_state(state)
 }
 
@@ -124,6 +128,64 @@ pub async fn delete_workspace(
         mcp.close(id).await;
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// What the new-chat sandbox menu shows.
+///
+/// `global` is the machine setting, `declared` what the workspace file asks for,
+/// `granted` whether that declaration was approved, `intended` what a Default
+/// session would run under, and `error` why the file could not be read. The list
+/// route stays free of file reads, which is why this is its own question.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct WorkspaceSandboxBody {
+    pub global: String,
+    pub declared: Option<String>,
+    pub granted: bool,
+    pub intended: String,
+    pub error: Option<String>,
+}
+
+#[axum::debug_handler]
+#[utoipa::path(
+    get,
+    path = "/api/v1/workspaces/{id}/sandbox",
+    params(("id" = String, Path, description = "Workspace id")),
+    responses(
+        (status = 200, description = "The sandbox a new session would use", body = WorkspaceSandboxBody)
+    )
+)]
+pub async fn get_workspace_sandbox(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<WorkspaceSandboxBody>, ServiceError> {
+    let id = parse_workspace_id(&id)?;
+    let workspace = state.workspace_service.get_workspace(id).await?;
+    let root = std::path::PathBuf::from(&workspace.root);
+    let root = root.canonicalize().unwrap_or(root);
+    let settings = Some(state.settings_service.store.as_ref());
+    let project_files_on = match settings {
+        Some(settings) => settings
+            .get(crate::domain::settings::keys::SANDBOX_PROJECT_FILES)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|setting| {
+                setting.value == crate::domain::settings::keys::PROJECT_FILES_ON
+            }),
+        None => false,
+    };
+    // `resolve` reads the workspace file on the blocking pool already.
+    let resolved =
+        crate::agent::sandbox::project_mechanism::resolve(settings, &root, project_files_on).await;
+    Ok(Json(WorkspaceSandboxBody {
+        global: resolved.global.as_str().to_owned(),
+        declared: resolved
+            .declared
+            .map(|declared| declared.as_str().to_owned()),
+        granted: resolved.granted,
+        intended: resolved.intended().as_str().to_owned(),
+        error: resolved.error,
+    }))
 }
 
 #[axum::debug_handler]
@@ -485,8 +547,56 @@ pub struct Workspace {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::Arc;
 
     use super::read_inside;
+
+    /// The route under test reads no runtime, so this is only here to fill the
+    /// shared `AppState`.
+    struct NoRuntime;
+
+    #[async_trait::async_trait]
+    impl crate::domain::chat_message::runtime::ChatRuntime for NoRuntime {
+        async fn submit(
+            &self,
+            _session: robi_core::ids::SessionId,
+            _instruction: String,
+            _images: Vec<robi_core::message::ImageAttachment>,
+            _files: Vec<robi_core::message::FileAttachment>,
+        ) -> Result<
+            crate::domain::chat_message::runtime::SubmitOutcome,
+            crate::domain::error::ServiceError,
+        > {
+            Ok(crate::domain::chat_message::runtime::SubmitOutcome::Accepted)
+        }
+
+        async fn running_session_ids(&self) -> Vec<robi_core::ids::SessionId> {
+            Vec::new()
+        }
+
+        async fn decide(
+            &self,
+            _session: robi_core::ids::SessionId,
+            _call: robi_core::ids::ToolCallId,
+            _reject: Option<String>,
+        ) -> Result<(), crate::domain::error::ServiceError> {
+            Ok(())
+        }
+
+        async fn stop(
+            &self,
+            _session: robi_core::ids::SessionId,
+        ) -> Result<(), crate::domain::error::ServiceError> {
+            Ok(())
+        }
+
+        async fn compact(
+            &self,
+            _session: robi_core::ids::SessionId,
+        ) -> Result<(), crate::domain::error::ServiceError> {
+            Ok(())
+        }
+    }
 
     fn workspace() -> std::path::PathBuf {
         let root =
@@ -500,6 +610,73 @@ mod tests {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(1);
         NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
+    #[tokio::test]
+    async fn the_sandbox_route_names_the_setting_and_the_declaration() {
+        use axum::extract::{Path, State};
+        use axum::Json;
+
+        use crate::domain::settings::keys;
+
+        let root = workspace();
+        std::fs::create_dir_all(root.join(".robi")).unwrap();
+        std::fs::write(
+            root.join(".robi/sandbox.toml"),
+            "mechanism = \"container\"\n",
+        )
+        .unwrap();
+        let state = crate::web_api::chat_session::tests::state_with(Arc::new(NoRuntime)).await;
+        let workspace = state
+            .workspace_service
+            .open_workspace(root.to_str().unwrap())
+            .await
+            .unwrap();
+        let id = workspace.workspace.id.to_string();
+        state
+            .settings_service
+            .store
+            .set(keys::SANDBOX_MECHANISM, "os".to_owned(), false)
+            .await
+            .unwrap();
+        state
+            .settings_service
+            .store
+            .set(
+                keys::SANDBOX_PROJECT_FILES,
+                keys::PROJECT_FILES_ON.to_owned(),
+                false,
+            )
+            .await
+            .unwrap();
+
+        let Json(body) = super::get_workspace_sandbox(State(state.clone()), Path(id))
+            .await
+            .unwrap();
+        assert_eq!(body.global, "os");
+        assert_eq!(body.declared.as_deref(), Some("container"));
+        assert!(!body.granted, "the declaration has not been approved");
+        assert_eq!(body.intended, "container", "what a new session would pick");
+        assert_eq!(body.error, None);
+
+        // With project files off the file is not read at all.
+        state
+            .settings_service
+            .store
+            .set(keys::SANDBOX_PROJECT_FILES, "off".to_owned(), false)
+            .await
+            .unwrap();
+        let workspace = state
+            .workspace_service
+            .open_workspace(root.to_str().unwrap())
+            .await
+            .unwrap();
+        let Json(body) =
+            super::get_workspace_sandbox(State(state), Path(workspace.workspace.id.to_string()))
+                .await
+                .unwrap();
+        assert_eq!(body.declared, None);
+        assert_eq!(body.intended, "os");
     }
 
     #[test]

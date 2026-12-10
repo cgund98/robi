@@ -164,7 +164,7 @@ describe('WorktreesDialog', () => {
     expect(text).toContain('+3 commits · 4 uncommitted · 12 behind main')
     expect(text).not.toContain('Missing')
 
-    expect(missing!.textContent).toContain('Untitled · 0193cd34')
+    expect(missing!.textContent).toContain('Untitled · cd34bbbb')
     expect(missing!.textContent).toContain('Missing')
 
     expect(gone!.textContent).toContain('Removed')

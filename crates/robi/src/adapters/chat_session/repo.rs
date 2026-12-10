@@ -11,15 +11,16 @@ use crate::domain::{
     chat_session::{
         model::{
             apply_session_update, AgentMode, ChatSession, CreateChatSessionCommand, McpAllow,
-            MergeRequest, ModelConfig, PathRules, SetupPhase, TurnDisplay,
-            UpdateChatSessionCommand, Worktree, WorktreeState,
+            MergeRequest, ModelConfig, PathRules, SandboxSource, SessionSandbox, SetupPhase,
+            TurnDisplay, UpdateChatSessionCommand, Worktree, WorktreeState,
         },
         repo::ChatSessionRepository,
     },
     error::ServiceError,
+    settings::Mechanism,
 };
 
-const SESSION_COLUMNS: &str = "id, workspace_id, title, path_allow_read, path_allow_write, path_deny_read, path_deny_write, allow_hosts, mcp_allows, mode, model_config, turn_display, created_at, updated_at, last_used_at, worktree_path, worktree_branch, worktree_base, worktree_base_ref, worktree_state, worktree_setup_phase, worktree_message, worktree_phase_started_at, worktree_merge";
+const SESSION_COLUMNS: &str = "id, workspace_id, title, path_allow_read, path_allow_write, path_deny_read, path_deny_write, allow_hosts, mcp_allows, mode, model_config, turn_display, created_at, updated_at, last_used_at, worktree_path, worktree_branch, worktree_base, worktree_base_ref, worktree_state, worktree_setup_phase, worktree_message, worktree_phase_started_at, worktree_merge, sandbox_mechanism, sandbox_mechanism_source";
 
 fn log_unknown(context: &'static str, err: impl std::fmt::Debug + 'static) -> ServiceError {
     if let Some(sql) = (&err as &dyn std::any::Any).downcast_ref::<sqlx::Error>() {
@@ -61,6 +62,7 @@ fn chat_session_from_row(
     let turn_display = TurnDisplay::parse(&row_text(context, &row, "turn_display")?)
         .map_err(|err| log_unknown(context, err))?;
     let worktree = decode_worktree(context, &row)?;
+    let sandbox = decode_sandbox(context, &row)?;
     let created_at: String = row
         .try_get("created_at")
         .map_err(|err| log_unknown(context, err))?;
@@ -82,6 +84,7 @@ fn chat_session_from_row(
         model_config,
         turn_display,
         worktree,
+        sandbox,
         created_at: parse_timestamp(context, &created_at)?,
         updated_at: parse_timestamp(context, &updated_at)?,
         last_used_at: parse_timestamp(context, &last_used_at)?,
@@ -160,6 +163,21 @@ fn encode_merge(merge: Option<&MergeRequest>) -> Result<Option<String>, ServiceE
         .transpose()
 }
 
+/// The sandbox columns, as one value. A null mechanism is a Default session
+/// that has not run a sandboxed command; a null source reads as `default`.
+fn decode_sandbox(context: &'static str, row: &SqliteRow) -> Result<SessionSandbox, ServiceError> {
+    let mechanism: Option<String> = row
+        .try_get("sandbox_mechanism")
+        .map_err(|err| log_unknown(context, err))?;
+    let source: Option<String> = row
+        .try_get("sandbox_mechanism_source")
+        .map_err(|err| log_unknown(context, err))?;
+    Ok(SessionSandbox {
+        mechanism: mechanism.as_deref().and_then(Mechanism::parse_strict),
+        source: SandboxSource::parse(source.as_deref()),
+    })
+}
+
 fn decode_patterns(context: &'static str, value: &str) -> Result<Vec<String>, ServiceError> {
     serde_json::from_str(value).map_err(|err| log_unknown(context, err))
 }
@@ -220,15 +238,16 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
         let deny_write = encode_patterns(&path_rules.deny_write)?;
         let allow_hosts = encode_patterns(&[])?;
         let model_config = encode_model_config(&command.model_config)?;
+        let sandbox = SessionSandbox::created(command.sandbox_mechanism);
 
         sqlx::query(
             r#"
             INSERT INTO chat_sessions (
                 id, workspace_id, title, path_allow_read, path_allow_write,
                 path_deny_read, path_deny_write, allow_hosts, mcp_allows, mode, model_config, created_at,
-                updated_at, last_used_at
+                updated_at, last_used_at, sandbox_mechanism, sandbox_mechanism_source
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
             "#,
         )
         .bind(id.to_string())
@@ -245,6 +264,8 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
         .bind(&timestamp)
         .bind(&timestamp)
         .bind(&timestamp)
+        .bind(sandbox.mechanism.map(Mechanism::as_str))
+        .bind(sandbox.source.as_str())
         .execute(self.pool.as_ref())
         .await
         .map_err(|err| {
@@ -265,6 +286,7 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
             model_config: command.model_config,
             turn_display: TurnDisplay::Idle,
             worktree: None,
+            sandbox,
             created_at: now,
             updated_at: now,
             last_used_at: now,
@@ -558,6 +580,45 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
         }
         Ok(())
     }
+
+    async fn store_sandbox_mechanism(
+        &self,
+        id: SessionId,
+        mechanism: Mechanism,
+    ) -> Result<Mechanism, ServiceError> {
+        // Compare-and-set. A second caller's write matches no row, and it reads
+        // back the value the first one stored.
+        sqlx::query(
+            r#"
+            UPDATE chat_sessions
+            SET sandbox_mechanism = ?1, updated_at = ?2
+            WHERE id = ?3 AND sandbox_mechanism IS NULL
+            "#,
+        )
+        .bind(mechanism.as_str())
+        .bind(Utc::now().to_rfc3339())
+        .bind(id.to_string())
+        .execute(self.pool.as_ref())
+        .await
+        .map_err(|err| log_unknown("store_sandbox_mechanism: update", err))?;
+
+        let row = sqlx::query("SELECT sandbox_mechanism FROM chat_sessions WHERE id = ?1")
+            .bind(id.to_string())
+            .fetch_optional(self.pool.as_ref())
+            .await
+            .map_err(|err| log_unknown("store_sandbox_mechanism: select", err))?
+            .ok_or_else(|| ServiceError::NotFound(id.to_string()))?;
+        let stored: Option<String> = row
+            .try_get("sandbox_mechanism")
+            .map_err(|err| log_unknown("store_sandbox_mechanism: read", err))?;
+        // A row this code just wrote, or one an earlier version wrote. Either
+        // way what the row holds is what wins; an unreadable value cannot be,
+        // because the column was null a moment ago and only this query sets it.
+        Ok(stored
+            .as_deref()
+            .and_then(Mechanism::parse_strict)
+            .unwrap_or(mechanism))
+    }
 }
 
 #[cfg(test)]
@@ -632,6 +693,7 @@ mod tests {
                     },
                     ..ModelConfig::default()
                 },
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -646,6 +708,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_override_is_stored_at_create_and_a_default_leaves_it_empty() {
+        let repo = repository().await;
+        let workspace_id = WorkspaceId::new();
+        insert_workspace(repo.pool.as_ref(), &workspace_id.to_string()).await;
+
+        let default = repo
+            .create_chat_session(CreateChatSessionCommand {
+                workspace_id,
+                title: None,
+                mode: AgentMode::Agent,
+                model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(default.sandbox.mechanism, None);
+        assert_eq!(default.sandbox.source, SandboxSource::Default);
+
+        let overridden = repo
+            .create_chat_session(CreateChatSessionCommand {
+                workspace_id,
+                title: None,
+                mode: AgentMode::Agent,
+                model_config: ModelConfig::default(),
+                sandbox_mechanism: Some(Mechanism::MicroVm),
+            })
+            .await
+            .unwrap();
+        let loaded = repo.get_chat_session(overridden.id).await.unwrap().unwrap();
+        assert_eq!(loaded.sandbox.mechanism, Some(Mechanism::MicroVm));
+        assert_eq!(loaded.sandbox.source, SandboxSource::Override);
+    }
+
+    #[tokio::test]
+    async fn the_mechanism_is_stored_once_and_the_first_value_wins() {
+        let repo = repository().await;
+        let workspace_id = WorkspaceId::new();
+        insert_workspace(repo.pool.as_ref(), &workspace_id.to_string()).await;
+        let created = repo
+            .create_chat_session(CreateChatSessionCommand {
+                workspace_id,
+                title: None,
+                mode: AgentMode::Agent,
+                model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
+            })
+            .await
+            .unwrap();
+
+        let first = repo
+            .store_sandbox_mechanism(created.id, Mechanism::Container)
+            .await
+            .unwrap();
+        assert_eq!(first, Mechanism::Container);
+        let second = repo
+            .store_sandbox_mechanism(created.id, Mechanism::MicroVm)
+            .await
+            .unwrap();
+        assert_eq!(second, Mechanism::Container, "the first write is the value");
+        let loaded = repo.get_chat_session(created.id).await.unwrap().unwrap();
+        assert_eq!(loaded.sandbox.mechanism, Some(Mechanism::Container));
+        assert_eq!(
+            loaded.sandbox.source,
+            SandboxSource::Default,
+            "storing a value does not turn it into an override"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_null_source_reads_as_default() {
+        let repo = repository().await;
+        let workspace_id = WorkspaceId::new();
+        insert_workspace(repo.pool.as_ref(), &workspace_id.to_string()).await;
+        let created = repo
+            .create_chat_session(CreateChatSessionCommand {
+                workspace_id,
+                title: None,
+                mode: AgentMode::Agent,
+                model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
+            })
+            .await
+            .unwrap();
+        // A row written before the column existed: both halves null.
+        sqlx::query("UPDATE chat_sessions SET sandbox_mechanism = NULL, sandbox_mechanism_source = NULL WHERE id = ?1")
+            .bind(created.id.to_string())
+            .execute(repo.pool.as_ref())
+            .await
+            .unwrap();
+        let loaded = repo.get_chat_session(created.id).await.unwrap().unwrap();
+        assert_eq!(loaded.sandbox.mechanism, None);
+        assert_eq!(loaded.sandbox.source, SandboxSource::Default);
+    }
+
+    #[tokio::test]
     async fn a_worktree_survives_every_write_and_read() {
         let repo = repository().await;
         let workspace_id = WorkspaceId::new();
@@ -656,6 +813,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -763,6 +921,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -802,6 +961,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -890,6 +1050,7 @@ mod tests {
                 title: Some("Before".into()),
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -925,6 +1086,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -980,6 +1142,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -1024,6 +1187,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap();
@@ -1061,6 +1225,7 @@ mod tests {
                 title: None,
                 mode: AgentMode::Agent,
                 model_config: ModelConfig::default(),
+                sandbox_mechanism: None,
             })
             .await
             .unwrap_err();

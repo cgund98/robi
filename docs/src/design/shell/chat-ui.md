@@ -45,6 +45,42 @@ The position is the store's `draftWorktree`, read from and written to
 localStorage under `robi.newChatWorktree`, so it holds across new chats and
 reloads. The docked composer of an existing chat does not show it.
 
+Beside it, the greeting's composer has the **Sandbox** menu: a Kobalte dropdown
+whose items are **Default**, **OS**, **Container**, and **MicroVM**. Default's
+second line names where it comes from, from `GET /api/v1/workspaces/{id}/sandbox`:
+`Settings · container`, or `sandbox.toml · microvm, needs approval`. The menu
+fetches that when it opens. The choice is the store's `draftSandbox`, which is
+**not** remembered: it resets to `default` for every new chat, because an override
+skips the workspace's own declaration and its card. The create post carries it as
+`sandbox_mechanism`.
+
+**MicroVM** runs only in the chat's own worktree, so choosing it turns the
+worktree switch on and locks it there (`sandboxNeedsWorktree` in
+`src/features/sandbox/requirements.ts`). A locked switch keeps full strength
+rather than dimming, because it is on rather than unavailable, and its tooltip
+says why it will not move. Choosing another sandbox unlocks it and leaves it on.
+
+Submission is blocked while the draft asks for a sandbox it cannot have: **Send**
+is disabled, and a line under the card's controls says which piece is missing. In
+a workspace that cannot make worktrees the line names that instead and suggests
+another sandbox. `sendInstruction` refuses the same draft as a backstop, and the
+server answers `400` to a create that asks for `microvm` without
+`worktree: true`.
+
+Only an explicit MicroVM choice is gated this way. **Default** can resolve to
+`microvm` through the setting or `sandbox.toml`, which the menu only learns when
+it fetches the resolution, so a Default chat with the switch off is caught by the
+refusal on its first sandboxed command instead.
+
+## Sandbox status
+
+The window bar shows the sandbox the open chat runs in, on the left after the
+title: `OS`, `Container`, `MicroVM`, or `Default` while nothing is stored. It is
+read-only. The tooltip says where the value came from, `override` or `default`,
+and that a different sandbox means a new chat: the VM's disk, the container's
+caches, and the egress grant belong to one mechanism, so `PATCH` does not accept
+the field.
+
 App load lists sessions and selects the most recent. An empty list opens the
 draft.
 

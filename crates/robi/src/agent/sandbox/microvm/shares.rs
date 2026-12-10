@@ -533,6 +533,40 @@ mod tests {
             .starts_with(fx.root.join(".robi/worktrees/other"))));
     }
 
+    /// Plan mode in a worktree: the tree read-only, and `.robi/plans` writable
+    /// inside it. The writable directory is the session's own, which is the path
+    /// the tool description promises, so `mkdir -p .robi/plans` from `cwd` lands
+    /// on the one share that accepts writes.
+    #[test]
+    fn plan_mode_writes_the_trees_own_plans_directory() {
+        // Its own scratch directory: `fixture` clears the one it is given, and
+        // two tests sharing a name race when they run in parallel.
+        let fx = fixture("microvm-shares-plan-dir");
+        let plans = fx.tree.join(".robi/plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        let mut plan = profile(&fx);
+        plan.write = WriteAccess::ReadOnly;
+        plan.extra_writes = vec![plans.clone()];
+        let table = build(&fx, &plan).unwrap();
+        let shares: Vec<(String, ShareMode)> = table
+            .shares()
+            .iter()
+            .map(|share| (share.source.display().to_string(), share.mode))
+            .collect();
+        assert!(
+            shares.contains(&(plans.display().to_string(), ShareMode::ReadWrite)),
+            "{shares:?}"
+        );
+        // Exported at the guest path the tree gives it, so `cwd`-relative writes
+        // reach it.
+        let guest = table
+            .shares()
+            .iter()
+            .find(|share| share.source == plans)
+            .map(|share| share.guest.display().to_string());
+        assert_eq!(guest.as_deref(), Some("/workspace/.robi/plans"));
+    }
+
     #[test]
     fn a_root_session_is_refused() {
         let fx = fixture("microvm-shares-root");
