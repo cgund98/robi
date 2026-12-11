@@ -1,11 +1,25 @@
-/* Beside the worktree chip: the same shape, quieter, because it only reports. */
+/* Beside the worktree chip: the same shape, quieter. A click opens the
+   environment panel. */
 .chip {
   display: inline-flex;
   align-items: center;
   padding: 2px var(--space-2);
   border: 1px solid var(--rule);
   border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--ink-muted);
+  font: inherit;
   font-size: 11px;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.chip:hover {
+  border-color: var(--ink-faint);
+  color: var(--ink);
+}
+
+.chip:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
 }

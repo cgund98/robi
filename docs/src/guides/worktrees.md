@@ -2,7 +2,7 @@
 
 A workspace can give each chat session its own git worktree and branch, so two
 sessions never edit the same files. Any git repository works. Give the chat its
-own tree with the worktree switch in the new chat composer, or with `/worktree`
+own tree with the **Worktree** menu above the new chat composer, or with `/worktree`
 in the terminal. The switch starts off, so a chat works in the workspace root
 until you turn it on.
 
@@ -24,9 +24,9 @@ setup = ["pnpm install --frozen-lockfile"]
 
 ## Where the work happens
 
-Each tree lives at `<workspace>/.robi/worktrees/<short session id>`, on a branch
-named `robi/<short id>` until the session gets a title, then
-`robi/<title>-<short id>`. A session is usually named from its first message,
+Each tree lives at `<workspace>/.robi/worktrees/<short session id>`. Unless you
+name the branch (below), it is named `robi/<short id>` until the session gets a
+title, then `robi/<title>-<short id>`. A session is usually named from its first message,
 which can land while the tree is still being made, so the branch is renamed when
 the tree is ready. Robi adds `/.robi/worktrees/` to the repository's
 `.git/info/exclude`, so the main checkout's `git status` stays clean.
@@ -80,7 +80,7 @@ setting to `0` to keep idle trees.
 
 ## Merging
 
-**Merge…** in the worktrees list or the branch chip's menu opens the merge
+**Merge…** in the worktrees list, or **Merge** in the branch chip's menu, opens the merge
 dialog; in the terminal, type `/merge` or `/merge <branch>`. Pick the target
 branch: it starts on the branch your main checkout has checked out, and you can
 type another, such as `feature/ENG-123`. A name that does not exist is created,
@@ -164,13 +164,48 @@ every session.
 
 ## Turning the worktree on for one chat
 
-In a git repository, the new chat composer has a switch with a branch icon, left
-of the attach button. It starts off, and a chat started with it off works in the
+In a git repository, the **Worktree** menu above the new chat composer holds a
+switch, next to the **Sandbox** menu. It starts off, and a chat started with it off works in the
 workspace root: no tree, no branch, and no slot used. Turn it on and the chat you
 start gets a tree from the `[worktrees]` table, or from the defaults when there
-is no table. The switch only applies when the chat is created, and the app
-remembers its position on this machine for the next new chat. In the terminal,
+is no table. The switch only applies when the chat is created. The app
+remembers its position, and the sandbox you chose, for each workspace on this
+machine, so the next new chat in that workspace starts the same way. The branch
+name is not remembered. In the terminal,
 `/worktree` does the same for the next chat.
+
+## Naming the branch
+
+With the switch on, type a name in the **Branch name** field of the same
+**Worktree** menu, such as
+`ENG-123` and the tree is made on that branch, used exactly as typed: no
+`robi/` prefix, and robi never renames it from the chat's title. Leave it empty
+and robi names it as above. In the terminal, `/worktree ENG-123` turns the tree
+on for the next chat and names its branch.
+
+If a branch with that name already exists, locally or only on a remote, the tree
+is checked out on it instead, tracking the remote one. Robi treats that branch
+as yours: it never renames it, and removing the worktree or deleting the chat
+keeps it.
+
+The name is refused when git would refuse it, when another chat's worktree owns
+it, or when it is checked out somewhere, including the main checkout. To catch
+names your remote's rules would reject before you push, set a pattern:
+
+```toml
+# .robi/sandbox.toml
+[worktrees]
+branch_pattern = "(ENG|OPS)-\\d+"
+```
+
+or set **Branch name pattern** under Settings → Sandbox → Worktrees (the
+`worktree_branch_pattern` setting) for every repository. The pattern must
+match the whole name. Nothing is created when a name is refused, and the
+composer keeps your message.
+
+To rename a branch later, open the branch menu in the window bar and choose
+**Rename branch**, or run `/branch ENG-123` in the terminal. That works until
+the branch has been pushed, and not for a branch that existed before the chat.
 
 ## When a session uses the workspace root
 

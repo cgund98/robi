@@ -23,6 +23,7 @@ user.
 [worktrees]
 include = ["config/dev.toml"]
 branch_prefix = "robi/"
+branch_pattern = "(ENG|OPS)-\\d+"
 base = "origin/main"
 pass_env = ["NPM_TOKEN"]
 
@@ -44,7 +45,8 @@ network = "deny"
 | Field | Default | Meaning |
 |---|---|---|
 | `include` | `[]` | Literal relative paths copied from the workspace root before any setup runs. No patterns, nothing outside the workspace, nothing under `.git`. |
-| `branch_prefix` | `worktree_branch_prefix` | Overrides the setting for this repository. |
+| `branch_prefix` | `worktree_branch_prefix` | Overrides the setting for this repository. Applies to generated names only. |
+| `branch_pattern` | `worktree_branch_pattern` | A regular expression a typed branch name must match in full. Overrides the setting for this repository; `""` turns the check off here. Not part of the approval digest. |
 | `base` | `HEAD` | The ref the branch starts from, resolved in the main checkout. |
 | `pass_env` | `[]` | Names of parent variables passed to both setups. Names only. |
 | `host.setup`, `host.teardown` | none | Commands run on the host, as the user, outside every sandbox. |
@@ -70,6 +72,7 @@ and checks it, with `deny_unknown_fields` on each sub-table.
 | Key | Default | Range |
 |---|---|---|
 | `worktree_branch_prefix` | `robi/` | A prefix `git check-ref-format --branch` accepts once a name is appended. |
+| `worktree_branch_pattern` | empty | A regular expression a typed branch name must match in full. Empty means no check. |
 | `worktree_max_per_workspace` | `8` | 1 to 64. |
 | `worktree_host_setup` | `on` | `off` refuses every host section on this machine and never runs its teardown. |
 | `worktree_idle_days` | `14` | 0 to 365. `0` turns the idle job off. |
@@ -188,7 +191,39 @@ it. Two things keep them out of the way:
 
 ### The branch name
 
-`<prefix><short session id>` when the tree is made. When the session's first
+A session created with `branch` uses that name as typed: no prefix, and robi
+never renames it. The create checks it before the row exists, so a refused name
+leaves no session behind. In order, each a refusal naming the reason:
+
+1. `git check-ref-format --branch` rejects it, or it starts with `-`: `400`.
+2. It does not match `branch_pattern`, or `worktree_branch_pattern` when the
+   table has none, anchored to the whole name: `400`, quoting the pattern and
+   where it came from.
+3. Another session's row in the workspace holds it, in any state but `root`
+   and `merged` (a removed tree is made again from its branch): `409`, naming
+   that session.
+4. It is checked out somewhere, the main checkout included: `409`, with the
+   path.
+
+A workspace that cannot hold a tree skips the checks: the session works in the
+root and the name is never used.
+
+`worktree_branch_source` on the row records where the name came from:
+
+| Value | Meaning |
+|---|---|
+| `generated` | Robi named it, as below. |
+| `user` | Typed at create, or renamed. Robi never renames it. |
+| `existing` | The name was a local branch, or a branch only a remote had, before the session. The tree is made on it instead of a new branch: `git worktree add <path> <branch>` for a local one, `git worktree add --track -b <branch> <path> <remote>/<branch>` for a remote one (`origin` wins when several remotes have it). The base is the merge base with the table's `base`, so the counts are the branch's own commits. Robi never renames it, and removing or deleting the session keeps it whatever it holds. Merging with **Remove the worktree when done** still deletes it, as for any merged branch. |
+
+**Rename.** `POST .../worktree/branch` with `{"name"}` renames the branch to a
+typed name and sets the source to `user`. It runs the checks above, refuses a
+name that is already a local branch, and is allowed only while the tree is
+`ready`, no merge is stored, the session is idle, and the branch has no
+upstream. An `existing` branch is refused. The window bar's branch menu has
+**Rename branch**; the terminal has `/branch <name>`.
+
+A generated name is `<prefix><short session id>` when the tree is made. When the session's first
 title is written, the branch is renamed once to
 `<prefix><title slug>-<short id>`, only while it has no upstream. A later title
 rename does not rename the branch.
@@ -443,6 +478,9 @@ progress event, the startup sweep, the branch in the terminal header and the
 window bar, and the transcript setup card and the approval and failure cards in both front ends.
 Also shipped: the worktrees list, removal with a snapshot, making a tree again,
 merging with the conflict card, the idle job, and the session list mark.
+
+Also shipped: a branch name typed at create, the branch pattern, checking out
+an existing local or remote branch, and renaming the branch before it is pushed.
 
 Not yet: pushing after a merge, per-workspace idle days, and the prompt block.
 

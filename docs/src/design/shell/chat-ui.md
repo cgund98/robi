@@ -36,29 +36,43 @@ the new session is listed and they stay where they are. If the post fails, the
 shell deletes the empty session and the greeting keeps the text and its
 attachments.
 
-When the workspace list reports `enabled`, the greeting's composer shows a
-worktree switch (`role="switch"`, `data-testid worktree-toggle`) just left of
-the attach button. The switch starts off, so a new chat works in the workspace
+Between the greeting and its composer sits the new-chat options row
+(`NewChatOptions`), centred, with the stack's one gap above and below it. It
+holds the **Sandbox** menu and, when the workspace list reports `enabled`, the
+**Worktree** menu. Neither is in the composer, and the docked composer of an
+existing chat shows neither.
+
+The Worktree menu is a Kobalte popover rather than a dropdown menu, so its text
+field takes every key. Its trigger reads `Worktree · Off`, `Worktree · On`, or
+`Worktree · <branch>` once a name is typed. Inside are a switch
+(`role="switch"`, `data-testid worktree-toggle`) and a labelled **Branch name**
+field (`data-testid worktree-branch`), disabled while the switch is off; an empty
+field lets robi name the branch. The switch starts off, so a new chat works in the workspace
 root; turning it on sends `worktree: true` on the create post, which makes a tree
 from the workspace's `[worktrees]` table or from the defaults when there is none.
-The position is the store's `draftWorktree`, read from and written to
-localStorage under `robi.newChatWorktree`, so it holds across new chats and
-reloads. The docked composer of an existing chat does not show it.
+The position is the store's `draftWorktree`. It and the sandbox choice are kept
+in localStorage per workspace, under `robi.newChat.<workspace id>` as
+`{"worktree", "sandbox"}` (`src/state/newChatChoices.ts`). The store reads that
+record when a workspace's sessions load and writes it on every change, so each
+workspace's new chats start where its last one was set, across reloads. A stored
+MicroVM reads back with the worktree on. The typed name is the store's `draftBranch`; it is sent as `branch` only
+while the switch is on, cleared once the chat is made or the workspace changes,
+and never stored.
 
-Beside it, the greeting's composer has the **Sandbox** menu: a Kobalte dropdown
+The **Sandbox** menu is a Kobalte dropdown
 whose items are **Default**, **OS**, **Container**, and **MicroVM**. Default's
 second line names where it comes from, from `GET /api/v1/workspaces/{id}/sandbox`:
 `Settings · container`, or `sandbox.toml · microvm, needs approval`. The menu
-fetches that when it opens. The choice is the store's `draftSandbox`, which is
-**not** remembered: it resets to `default` for every new chat, because an override
-skips the workspace's own declaration and its card. The create post carries it as
-`sandbox_mechanism`.
+fetches that when it opens. The choice is the store's `draftSandbox`, remembered per
+workspace beside the switch. An override skips the workspace's own declaration and
+its card, so a remembered one does that to every new chat in that workspace until
+it is set back to **Default**. The create post carries it as `sandbox_mechanism`.
 
 **MicroVM** runs only in the chat's own worktree, so choosing it turns the
 worktree switch on and locks it there (`sandboxNeedsWorktree` in
 `src/features/sandbox/requirements.ts`). A locked switch keeps full strength
-rather than dimming, because it is on rather than unavailable, and its tooltip
-says why it will not move. Choosing another sandbox unlocks it and leaves it on.
+rather than dimming, because it is on rather than unavailable, and its detail
+line says why it will not move. Choosing another sandbox unlocks it and leaves it on.
 
 Submission is blocked while the draft asks for a sandbox it cannot have: **Send**
 is disabled, and a line under the card's controls says which piece is missing. In
@@ -75,8 +89,8 @@ refusal on its first sandboxed command instead.
 ## Sandbox status
 
 The window bar shows the sandbox the open chat runs in, on the left after the
-title: `OS`, `Container`, `MicroVM`, or `Default` while nothing is stored. It is
-read-only. The tooltip says where the value came from, `override` or `default`,
+title: `OS`, `Container`, `MicroVM`, or `Default` while nothing is stored. The
+value cannot be changed; a click opens the environment panel. The tooltip says where the value came from, `override` or `default`,
 and that a different sandbox means a new chat: the VM's disk, the container's
 caches, and the egress grant belong to one mechanism, so `PATCH` does not accept
 the field.
@@ -436,19 +450,33 @@ the row's message, such as `merged into main at 4f1c2ab`, or "Worktree removed;
 sending another message recreates it" when there is none.
 
 The branch, with a chevron after it that turns over while open, is the trigger of the **environment menu**, a Kobalte dropdown. It
-shows the state, then the branch, the path on disk, and the base as
-`<base ref> @ <short sha>`. Opening it reads `GET /chat_sessions/{id}/worktree`
-again, so it also shows how many commits the branch has and how many files are
-uncommitted; the counts change as the agent works, and the setup log path once a
-log exists. A stored message (a failure, or a skipped step) follows in muted
-text. The branch, path, base, and log rows each end in a clipboard button that
-copies the value (the full base SHA for the base) and shows a check for a moment
-without closing the menu. Below a rule, **Worktrees…** opens the worktrees
-dialog, **Merge…** opens the merge dialog while the tree is `ready` and no merge
-runs, then **Open in Zed** (named for the resolved editor) opens the session's
-folder, and **Open in…** lists the other detected editors and **Reveal in
-Finder**. A removed or merged tree has no path row, no counts, and no
-**Merge…**; its open items open the main checkout, because the tree is gone. A
+is the short version: the state, the branch with a clipboard button that copies
+it and shows a check for a moment without closing the menu, and, read from
+`GET /chat_sessions/{id}/worktree` on each open, the change counts on one line,
+`2 commits · 1 uncommitted`. A stored message (a failure, or a skipped
+step) follows in muted text. Below a rule, **More details**, with a chevron at its
+right edge, opens the
+environment panel, **Merge** opens the merge dialog while the tree is `ready`
+and no merge runs, **Rename branch** follows it unless the branch existed before
+the session, and the last row opens the tree. That row is split: **Open in Zed**
+(named for the resolved editor) opens the session's folder, and a chevron at its
+right edge opens, on hover, a submenu with the other detected editors and
+**Reveal in Finder**. The menu has no worktrees-list item; the sidebar's
+**Worktrees** row is that entry. A removed or merged tree has no counts and no
+**Merge**; its open items open the main checkout, because the tree is gone.
+
+The **environment panel** (`EnvironmentPanel`) is a Kobalte dialog drawn as a
+sheet from the right edge, full height, sliding in unless reduced motion is on.
+The window bar owns it, so the chip's **More details** and a click on the sandbox
+chip open the same one, for a session with a worktree or without. It lists the
+sandbox first, with a muted line saying where the value came from, as the sandbox
+chip's tooltip does. Then, for a worktree session, the branch, the path on disk
+(while a tree is on disk), the base as `<base ref> @ <short sha>`, the change
+counts, and the setup log path once a log exists, then the stored message. A
+session in the workspace root shows **Worktree** `None` instead, with the row's
+reason or "This chat works in the workspace root." Every row but the counts has a clipboard button;
+the base's copies the full SHA. It is mounted while open, so each open reads the
+counts again. Escape, the close button, or a click outside closes it. A
 session in the workspace root has no menu, so the bar shows a `CodeBracket`
 button after **No worktree** that opens the workspace root the same way.
 
@@ -613,7 +641,7 @@ changes. A session row whose worktree holds a tree shows a small branch mark
 after the title, `--ink-faint` once removed, and the branch is in the row's
 tooltip.
 
-The row, the chip's **Worktrees…**, and **Manage worktrees** under a send
+The row and **Manage worktrees** under a send
 refused for the cap (any error naming `worktree_max_per_workspace`) open one
 Kobalte dialog. Its header reads `5 of 8 worktrees · Idle trees are removed
 after 14 days`, or `Idle trees are kept` when `worktree_idle_days` is `0`. Each

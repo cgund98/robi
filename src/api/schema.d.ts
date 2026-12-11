@@ -148,6 +148,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat_sessions/{id}/worktree/branch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rename_worktree_branch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat_sessions/{id}/worktree/commit": {
         parameters: {
             query?: never;
@@ -723,6 +739,17 @@ export interface components {
             land_anyway?: boolean | null;
         };
         CreateChatSession: {
+            /**
+             * @description The worktree's branch name, used as typed: no prefix is added and robi
+             *     never renames it. Needs `worktree: true`. Omitted, null, or empty lets
+             *     robi name it. A name that exists as a local branch, or only on a
+             *     remote, is checked out (tracking the remote one) instead of made, and
+             *     robi never deletes it. Rejected when `git check-ref-format --branch`
+             *     refuses it, when it does not match `worktree_branch_pattern` (or the
+             *     table's `branch_pattern`), when another session's worktree owns it, or
+             *     when it is checked out somewhere.
+             */
+            branch?: string | null;
             /** @description `ask`, `plan`, or `agent`. Omitted starts in agent mode. */
             mode?: string | null;
             model_config?: null | components["schemas"]["ModelConfigBody"];
@@ -948,6 +975,10 @@ export interface components {
             /** @description Git still lists it as a worktree. */
             registered: boolean;
         };
+        /** @description A new name for the session's branch, used as typed. */
+        RenameBranch: {
+            name: string;
+        };
         ResolvePaths: {
             /** @description Candidate paths from a reply, as written. At most 200. */
             paths: string[];
@@ -1104,6 +1135,13 @@ export interface components {
             base_ref: string;
             /** @description The branch, for example `robi/0193ab12`. */
             branch: string;
+            /**
+             * @description Where the branch name came from: `generated` (robi named it and renames
+             *     it once from the first title), `user` (typed at create or renamed; never
+             *     renamed by robi), or `existing` (the branch was there before the
+             *     session; never renamed or deleted by robi).
+             */
+            branch_source: string;
             /** @description The branch a merge that is running lands on. Null when none runs. */
             merge_target?: string | null;
             /**
@@ -1647,6 +1685,47 @@ export interface operations {
             };
             /** @description The session has no worktree */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    rename_worktree_branch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameBranch"];
+            };
+        };
+        responses: {
+            /** @description The branch was renamed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorktreeDetail"];
+                };
+            };
+            /** @description The name is not a valid branch name, or does not match the branch pattern */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The tree is not ready, a turn or merge is running, the branch was pushed or existed before the session, or the name is taken */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -27,6 +27,7 @@ import { FilePreview } from '../../features/editor/FilePreview'
 import { Composer } from '../../features/chat/Composer'
 import { DeleteSessionDialog } from '../../features/chat/DeleteSessionDialog'
 import { EmptyGreeting } from '../../features/chat/EmptyGreeting'
+import { NewChatOptions } from '../../features/chat/NewChatOptions'
 import { ManageWorktreesButton } from '../../features/chat/ManageWorktreesButton'
 import { RenameSessionDialog } from '../../features/chat/RenameSessionDialog'
 import { MergeDialog } from '../../features/worktrees/MergeDialog'
@@ -269,6 +270,30 @@ export function ChatChrome() {
     chat.selectDraft()
   }
 
+  // Where a new chat runs, between the greeting and the composer. Only while
+  // the chat has no row: these are stored at create (the sandbox at the latest
+  // on the first sandboxed command) and cannot change afterwards.
+  const newChatOptions = () => ({
+    disabled: composerLocked(),
+    sandbox: {
+      workspaceId: workspaces.activeWorkspaceId,
+      value: chat.draftSandbox,
+      onSelect: (choice: SandboxChoice) => chat.setDraftSandbox(choice)
+    },
+    worktree: worktrees.list?.enabled
+      ? {
+          on: chat.draftWorktree,
+          onToggle: (on: boolean) => chat.setDraftWorktree(on),
+          branch: chat.draftBranch,
+          onBranchInput: (name: string) => chat.setDraftBranch(name),
+          // MicroVM needs the tree, so the switch is on and stays on while it is
+          // the chosen sandbox.
+          locked: sandboxLocked(),
+          lockedReason: 'MicroVM needs its own worktree, so this chat keeps one'
+        }
+      : undefined
+  })
+
   const chatProps = () => ({
     messages: messages(),
     sessionId: chat.activeSessionId,
@@ -295,24 +320,7 @@ export function ChatChrome() {
     defaultModelId: defaultModelId(),
     defaultEffort: defaultEffort(),
     onModeChange: (next: AgentMode) => void chat.setModeChoice(next),
-    worktreeToggle: worktrees.list?.enabled
-      ? {
-          on: chat.draftWorktree,
-          onToggle: (on: boolean) => chat.setDraftWorktree(on),
-          // MicroVM needs the tree, so the switch is on and stays on while it is
-          // the chosen sandbox.
-          locked: sandboxLocked(),
-          lockedReason: 'MicroVM needs its own worktree, so this chat keeps one'
-        }
-      : undefined,
     blocked: blockedReason(),
-    // Only while the chat has no row: the value is stored at create or on the
-    // first sandboxed command, and cannot change afterwards.
-    sandbox: {
-      workspaceId: workspaces.activeWorkspaceId,
-      value: chat.draftSandbox,
-      onSelect: (choice: SandboxChoice) => chat.setDraftSandbox(choice)
-    },
     onModelChange: (model: string | null) => void chat.setModelChoice(model),
     onEffortChange: (next: string | null) => void chat.setEffortChoice(next),
     draftKey: composerDraftKey(),
@@ -382,6 +390,9 @@ export function ChatChrome() {
         >
           <div class={styles.welcome}>
             <EmptyGreeting />
+            {/* A child of the welcome stack, not the composer's column, so the
+                stack's one gap puts equal space above and below it. */}
+            <NewChatOptions {...newChatOptions()} />
             <div class={styles.welcomeColumn}>
               <Composer placement="welcome" {...chatProps()} />
               <Show when={chat.draftSelected && chat.draftError}>

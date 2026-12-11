@@ -457,6 +457,7 @@ describe('a first send from the greeting', () => {
       // otherwise block every send after it.
       draftSandbox: 'default',
       draftWorktree: false,
+      draftBranch: '',
       phaseBySession: {},
       pendingEcho: null
     })
@@ -468,7 +469,7 @@ describe('a first send from the greeting', () => {
     vi.mocked(submitInstruction).mockResolvedValue('accepted')
 
     chat.setDraftWorktree(false)
-    expect(localStorage.getItem('robi.newChatWorktree')).toBe('off')
+    expect(JSON.parse(localStorage.getItem('robi.newChat.w')!)).toMatchObject({ worktree: false })
     vi.mocked(createSession).mockResolvedValueOnce(row('s-off', 'idle'))
     await chat.sendInstruction('in the root')
     expect(vi.mocked(createSession).mock.calls[0][2]).toMatchObject({ worktree: false })
@@ -477,11 +478,47 @@ describe('a first send from the greeting', () => {
     expect(chat.draftWorktree).toBe(false)
 
     chat.setDraftWorktree(true)
-    expect(localStorage.getItem('robi.newChatWorktree')).toBe('on')
+    expect(JSON.parse(localStorage.getItem('robi.newChat.w')!)).toMatchObject({ worktree: true })
     patchChat({ activeSessionId: null, draftSelected: true, busy: false })
     vi.mocked(createSession).mockResolvedValueOnce(row('s-on', 'idle'))
     await chat.sendInstruction('in a tree')
     expect(vi.mocked(createSession).mock.calls[1][2]).toMatchObject({ worktree: true })
+  })
+
+  it('sends a typed branch only with the worktree on, and clears it after create', async () => {
+    vi.mocked(createSession).mockReset()
+    vi.mocked(submitInstruction).mockResolvedValue('accepted')
+
+    chat.setDraftWorktree(false)
+    chat.setDraftBranch('ENG-123')
+    vi.mocked(createSession).mockResolvedValueOnce(row('s-root', 'idle'))
+    await chat.sendInstruction('in the root')
+    expect(vi.mocked(createSession).mock.calls[0][2]).not.toHaveProperty('branch')
+
+    patchChat({ activeSessionId: null, draftSelected: true, busy: false })
+    chat.setDraftWorktree(true)
+    chat.setDraftBranch('  ENG-124  ')
+    vi.mocked(createSession).mockResolvedValueOnce(row('s-branch', 'idle'))
+    await chat.sendInstruction('on a named branch')
+    expect(vi.mocked(createSession).mock.calls[1][2]).toMatchObject({
+      worktree: true,
+      branch: 'ENG-124'
+    })
+    // A branch belongs to one chat; the next one starts unnamed.
+    expect(chat.draftBranch).toBe('')
+  })
+
+  it('keeps the typed branch when the create is refused', async () => {
+    vi.mocked(createSession).mockReset()
+    patchChat({ activeSessionId: null, draftSelected: true, busy: false, draftError: null })
+    chat.setDraftWorktree(true)
+    chat.setDraftBranch('eng-1')
+    vi.mocked(createSession).mockRejectedValueOnce(
+      new Error('`eng-1` does not match `ENG-\\d+`, from the worktree_branch_pattern setting')
+    )
+    expect(await chat.sendInstruction('hello')).toBe(false)
+    expect(chat.draftBranch).toBe('eng-1')
+    expect(chat.draftError).toContain('does not match')
   })
 
   it('turns the worktree on when MicroVM is chosen and leaves it there', () => {
@@ -492,7 +529,10 @@ describe('a first send from the greeting', () => {
     // MicroVM cannot run in the workspace root, so choosing it forces the tree.
     chat.setDraftSandbox('microvm')
     expect(chat.draftWorktree).toBe(true)
-    expect(localStorage.getItem('robi.newChatWorktree')).toBe('on')
+    expect(JSON.parse(localStorage.getItem('robi.newChat.w')!)).toEqual({
+      worktree: true,
+      sandbox: 'microvm'
+    })
 
     // Turning the toggle off by hand is the composer's job to prevent; the store
     // still holds whatever it is told, so the guard below is what saves a send.
@@ -513,11 +553,13 @@ describe('a first send from the greeting', () => {
     expect(chat.draftError).toContain('MicroVM needs its own worktree')
   })
 
-  it('sends the sandbox choice and resets it for the next chat', async () => {
+  it('sends the sandbox choice and keeps it for the next chat in the workspace', async () => {
     vi.mocked(createSession).mockReset()
     vi.mocked(submitInstruction).mockResolvedValue('accepted')
+    localStorage.removeItem('robi.newChat.w')
 
-    // A new chat starts on Default: an override is a decision about one chat.
+    // Nothing remembered: a new chat starts on Default.
+    patchChat({ draftSelected: false })
     chat.selectDraft()
     expect(chat.draftSandbox).toBe('default')
     vi.mocked(createSession).mockResolvedValueOnce(row('s-default', 'idle'))
@@ -537,10 +579,37 @@ describe('a first send from the greeting', () => {
       worktree: true
     })
 
-    // Back to the greeting and the choice is gone, and it is not remembered.
+    // Back to the greeting: the workspace remembers where its last chat ran.
+    patchChat({ draftSelected: false, draftSandbox: 'default' })
     chat.selectDraft()
+    expect(chat.draftSandbox).toBe('microvm')
+    expect(JSON.parse(localStorage.getItem('robi.newChat.w')!)).toEqual({
+      worktree: true,
+      sandbox: 'microvm'
+    })
+  })
+
+  it('keeps the choices per workspace and never the branch', async () => {
+    localStorage.removeItem('robi.newChat.w')
+    localStorage.removeItem('robi.newChat.w2')
+    chat.setDraftSandbox('container')
+    chat.setDraftWorktree(true)
+    chat.setDraftBranch('ENG-9')
+    expect(localStorage.getItem('robi.newChat.w')).not.toContain('ENG-9')
+
+    // Another workspace starts from its own, empty, record.
+    patchWorkspaces({ activeWorkspaceId: 'w2' })
+    await chat.loadSessions({ draft: true })
     expect(chat.draftSandbox).toBe('default')
-    expect(localStorage.getItem('robi.newChatSandbox')).toBeNull()
+    expect(chat.draftWorktree).toBe(false)
+    expect(chat.draftBranch).toBe('')
+
+    // And back: the first workspace's choices return, the branch does not.
+    patchWorkspaces({ activeWorkspaceId: 'w' })
+    await chat.loadSessions({ draft: true })
+    expect(chat.draftSandbox).toBe('container')
+    expect(chat.draftWorktree).toBe(true)
+    expect(chat.draftBranch).toBe('')
   })
 
   it('stays on the greeting until the server takes the message', async () => {

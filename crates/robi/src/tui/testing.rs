@@ -5618,6 +5618,7 @@ fn with_worktree(app: &mut App, state: WorktreeState, phase: Option<SetupPhase>)
         message: None,
         phase_started_at: None,
         merge: None,
+        branch_source: Default::default(),
     });
     let id = updated.id;
     app.update(Msg::Done(ActionOutcome::SessionUpdated(Box::new(updated))));
@@ -5806,6 +5807,7 @@ fn a_failed_setup_replaces_the_field_with_its_card_and_keys() {
         ),
         phase_started_at: None,
         merge: None,
+        branch_source: Default::default(),
     });
     let session = updated.id;
     app.update(Msg::Done(ActionOutcome::SessionUpdated(Box::new(updated))));
@@ -5890,6 +5892,7 @@ fn tree(branch: &str, state: WorktreeState) -> Worktree {
         message: None,
         phase_started_at: None,
         merge: None,
+        branch_source: Default::default(),
     }
 }
 
@@ -6482,4 +6485,73 @@ fn a_failed_check_offers_fix_and_land_anyway() {
     // `o` means nothing without a conflict.
     press(&mut app, key(KeyCode::Char('o')));
     assert!(app.take_actions().is_empty());
+}
+
+#[test]
+fn slash_worktree_with_a_name_turns_the_tree_on_and_names_the_next_chats_branch() {
+    let mut app = with_messages(80, 24, vec![]);
+    app.update(typing_ctrl('n'));
+    command(&mut app, "/worktree ENG-123");
+    assert!(app.draft_worktree());
+    assert!(
+        app.notice()
+            .is_some_and(|notice| notice.text.contains("on ENG-123")),
+        "notice: {:?}",
+        app.notice().map(|notice| notice.text.clone())
+    );
+
+    type_text(&mut app, "hello");
+    app.update(typing(KeyCode::Enter));
+    let created = actions_matching(&mut app, |action| {
+        matches!(action, Action::StartSession { .. })
+    });
+    match &created[0] {
+        Action::StartSession {
+            worktree, branch, ..
+        } => {
+            assert!(*worktree);
+            assert_eq!(branch.as_deref(), Some("ENG-123"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn slash_branch_renames_the_open_chats_branch() {
+    let mut app = with_messages(100, 24, vec![Message::user("hi")]);
+    let session = with_worktree(&mut app, WorktreeState::Ready, None);
+    app.take_actions();
+    command(&mut app, "/branch ENG-9");
+    assert_eq!(
+        actions_matching(&mut app, |action| matches!(
+            action,
+            Action::RenameBranch { .. }
+        )),
+        vec![Action::RenameBranch {
+            session,
+            name: "ENG-9".into()
+        }]
+    );
+    app.update(Msg::Done(ActionOutcome::BranchRenamed {
+        session,
+        branch: "ENG-9".into(),
+    }));
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.text.contains("branch renamed to ENG-9")));
+}
+
+#[test]
+fn slash_branch_in_a_root_session_says_there_is_no_branch() {
+    let mut app = with_messages(100, 24, vec![Message::user("hi")]);
+    app.take_actions();
+    command(&mut app, "/branch ENG-9");
+    assert!(actions_matching(&mut app, |action| matches!(
+        action,
+        Action::RenameBranch { .. }
+    ))
+    .is_empty());
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.text.contains("has no branch of its own")));
 }

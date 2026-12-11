@@ -2,7 +2,8 @@ import type { Worktree } from '../../api/sessions'
 import { openPath, reporting } from '../../features/editor/open'
 import { editors, openLabel } from '../../state/editorStore'
 import { CodeBracket } from '../ui/icons'
-import { onMount, Show } from 'solid-js'
+import { createSignal, onMount, Show } from 'solid-js'
+import { EnvironmentPanel } from '../../features/worktrees/EnvironmentPanel'
 import { OverflowMenu } from './OverflowMenu'
 import styles from './TopBar.module.css'
 import { SandboxChip } from './SandboxChip'
@@ -33,6 +34,9 @@ export function TopBar(props: TopBarProps) {
   // A worktree session opens its tree from the chip's menu. One in the
   // workspace root has no chip menu, so the bar carries the action.
   const inRoot = () => !props.worktree || props.worktree.state === 'root'
+  // The environment panel, opened from the worktree chip's "More details" or
+  // the sandbox chip. Held here so both chips open the same one.
+  const [details, setDetails] = createSignal(false)
   return (
     <header
       class={props.collapsed ? `${styles.bar} ${styles.barCollapsed}` : styles.bar}
@@ -44,10 +48,18 @@ export function TopBar(props: TopBarProps) {
         </span>
       </div>
       <div class={styles.actions}>
-        <WorktreeChip sessionId={props.sessionId ?? null} worktree={props.worktree} />
+        <WorktreeChip
+          sessionId={props.sessionId ?? null}
+          worktree={props.worktree}
+          onDetails={() => setDetails(true)}
+        />
         <Show when={props.sandbox ? props.sandbox : null}>
           {(sandbox) => (
-            <SandboxChip mechanism={sandbox().mechanism ?? null} source={sandbox().source} />
+            <SandboxChip
+              mechanism={sandbox().mechanism ?? null}
+              source={sandbox().source}
+              onOpen={props.sessionId ? () => setDetails(true) : undefined}
+            />
           )}
         </Show>
         <Show when={props.sessionId && inRoot() ? props.sessionId : null}>
@@ -66,6 +78,16 @@ export function TopBar(props: TopBarProps) {
         </Show>
         <OverflowMenu />
       </div>
+      <Show when={details() && props.sessionId ? props.sessionId : null}>
+        {(id) => (
+          <EnvironmentPanel
+            sessionId={id()}
+            worktree={props.worktree}
+            sandbox={props.sandbox}
+            onClose={() => setDetails(false)}
+          />
+        )}
+      </Show>
     </header>
   )
 }

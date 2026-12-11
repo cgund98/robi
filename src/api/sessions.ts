@@ -69,6 +69,8 @@ export async function createSession(
     mode?: AgentMode
     modelConfig?: ModelConfigBody
     worktree?: boolean
+    /** The worktree's branch, used as typed. Omitted lets robi name it. */
+    branch?: string
     /** Omitted or `default` leaves the sandbox to the workspace and settings. */
     sandboxMechanism?: SandboxChoice
   }
@@ -80,6 +82,7 @@ export async function createSession(
       ...(options?.mode === undefined ? {} : { mode: options.mode }),
       ...(options?.modelConfig === undefined ? {} : { model_config: options.modelConfig }),
       ...(options?.worktree === undefined ? {} : { worktree: options.worktree }),
+      ...(options?.branch ? { branch: options.branch } : {}),
       ...(options?.sandboxMechanism === undefined
         ? {}
         : { sandbox_mechanism: options.sandboxMechanism })

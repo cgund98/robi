@@ -242,6 +242,11 @@ pub const WORKTREE_BRANCH_PREFIX: &str = "worktree_branch_prefix";
 /// Written on the first read of [`WORKTREE_BRANCH_PREFIX`].
 pub const DEFAULT_WORKTREE_BRANCH_PREFIX: &str = "robi/";
 
+/// A regular expression a branch name typed for a worktree must match in
+/// full, so a name the remote's rules would refuse is caught at create. Empty
+/// means no check. The workspace table's `branch_pattern` wins. Not a secret.
+pub const WORKTREE_BRANCH_PATTERN: &str = "worktree_branch_pattern";
+
 /// Live worktrees a workspace may hold at once. Whole number, 1 to
 /// [`WORKTREE_MAX_LIMIT`]. Not a secret. Default 8.
 pub const WORKTREE_MAX_PER_WORKSPACE: &str = "worktree_max_per_workspace";
@@ -308,6 +313,31 @@ pub fn validate_worktree_prefix(value: &str) -> Result<(), String> {
         return Err("worktree_branch_prefix must not contain whitespace or `~^:?*[\\`".into());
     }
     Ok(())
+}
+
+/// Check a branch pattern compiles. Empty is accepted and means no check.
+pub fn validate_branch_pattern(value: &str) -> Result<(), String> {
+    branch_pattern(value).map(|_| ())
+}
+
+/// Compile a branch pattern so it matches the whole name. `Ok(None)` for an
+/// empty pattern.
+pub fn branch_pattern(value: &str) -> Result<Option<regex::Regex>, String> {
+    if value.trim().is_empty() {
+        return Ok(None);
+    }
+    regex::Regex::new(&format!("^(?:{value})$"))
+        .map(Some)
+        .map_err(|err| format!("worktree_branch_pattern is not a valid regular expression: {err}"))
+}
+
+/// The branch pattern a workspace table and the settings agree on. The table
+/// wins, then the setting. Empty means no check.
+pub fn worktree_branch_pattern(table: Option<&str>, setting: Option<&str>) -> String {
+    match table {
+        Some(pattern) => pattern.to_owned(),
+        None => setting.unwrap_or_default().to_owned(),
+    }
 }
 
 /// The branch prefix a workspace table and the settings agree on. The table
@@ -495,6 +525,10 @@ pub fn known_setting(key: &str) -> Option<KnownSetting> {
         WORKTREE_BRANCH_PREFIX => Some(KnownSetting {
             secret: false,
             default_value: Some(DEFAULT_WORKTREE_BRANCH_PREFIX),
+        }),
+        WORKTREE_BRANCH_PATTERN => Some(KnownSetting {
+            secret: false,
+            default_value: None,
         }),
         WORKTREE_MAX_PER_WORKSPACE => Some(KnownSetting {
             secret: false,

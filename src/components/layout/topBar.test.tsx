@@ -2,7 +2,7 @@ import { MemoryRouter, Route, createMemoryHistory } from '@solidjs/router'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { TopBar } from './TopBar'
+import { TopBar, type TopBarProps } from './TopBar'
 
 beforeEach(() => {
   // The bar's overflow polls the API's health. Answer it so the test does no
@@ -17,7 +17,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(title = 'Fix the parser') {
+function mount(title = 'Fix the parser', extra: Partial<TopBarProps> = {}) {
   const history = createMemoryHistory()
   history.set({ value: '/sessions/s1', replace: true, scroll: false })
   const container = document.createElement('div')
@@ -25,7 +25,7 @@ function mount(title = 'Fix the parser') {
   const dispose = render(
     () => (
       <MemoryRouter history={history} root={(props) => props.children}>
-        <Route path="/*" component={() => <TopBar sessionTitle={title} />} />
+        <Route path="/*" component={() => <TopBar sessionTitle={title} {...extra} />} />
       </MemoryRouter>
     ),
     container
@@ -58,5 +58,34 @@ describe('TopBar', () => {
     const { container, dispose } = mount()
     expect(container.textContent).not.toContain('Review')
     dispose()
+  })
+
+  it('opens the environment panel from the sandbox chip', async () => {
+    const { container, dispose } = mount('Fix the parser', {
+      sessionId: 's1',
+      sandbox: { mechanism: 'container', source: 'override' },
+      worktree: {
+        path: '/work/app',
+        branch: '',
+        base: '',
+        base_ref: '',
+        branch_source: 'generated',
+        state: 'root',
+        setup_phase: null,
+        message: null,
+        phase_started_at: null
+      }
+    })
+    container.querySelector<HTMLButtonElement>('[data-testid="sandbox-chip"]')!.click()
+    await Promise.resolve()
+    const panel = document.querySelector('[data-testid="environment-panel"]')!
+    expect(panel).not.toBeNull()
+    expect(panel.querySelector('[data-testid="environment-sandbox"]')!.textContent).toContain(
+      'Container'
+    )
+    // A session in the workspace root: the sandbox, and no worktree.
+    expect(panel.textContent).toContain('This chat works in the workspace root.')
+    dispose()
+    document.body.innerHTML = ''
   })
 })

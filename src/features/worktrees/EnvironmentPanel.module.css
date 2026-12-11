@@ -1,0 +1,161 @@
+/* Above the chat panel's layers and the file peek, like the worktree dialogs:
+   portalled to <body>, a lower z-index would paint beneath them. */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgb(0 0 0 / 0.35);
+}
+
+/* A sheet on the right edge, full height. */
+.sheet {
+  position: fixed;
+  z-index: 41;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: min(26rem, 100vw);
+  padding: var(--space-4);
+  box-sizing: border-box;
+  overflow-y: auto;
+  border-left: 1px solid var(--rule);
+  background: var(--bg-surface);
+  color: var(--ink);
+  font-size: 13px;
+  box-shadow: -8px 0 24px rgb(0 0 0 / 35%);
+  animation: slide-in 160ms ease-out;
+}
+
+.sheet[data-closed] {
+  animation: slide-out 120ms ease-in forwards;
+}
+
+.sheet:focus {
+  outline: none;
+}
+
+@keyframes slide-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes slide-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet,
+  .sheet[data-closed] {
+    animation: none;
+  }
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.title {
+  margin: 0;
+  line-height: 20px;
+  color: var(--ink-strong);
+  font-size: 15px;
+  font-weight: 560;
+}
+
+.state {
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.close {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.close:hover {
+  background: var(--bg-surface-hover);
+  color: var(--ink);
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.label {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.value {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.value > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.copy {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.copy:hover {
+  background: var(--bg-surface-hover);
+  color: var(--ink);
+}
+
+.note {
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.message {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+}

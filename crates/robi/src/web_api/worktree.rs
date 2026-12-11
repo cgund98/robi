@@ -45,6 +45,10 @@ pub fn router(state: AppState) -> Router {
             post(commit_worktree),
         )
         .route(
+            "/api/v1/chat_sessions/{id}/worktree/branch",
+            post(rename_worktree_branch),
+        )
+        .route(
             "/api/v1/chat_sessions/{id}/worktree/merge",
             get(preview_merge).post(start_merge),
         )
@@ -193,6 +197,31 @@ pub async fn commit_worktree(
     to_completion(async move { committer.commit_tree_changes(session, &body.message).await })
         .await?;
     Ok(Json(WorktreeDetail::from(worktrees.detail(session).await?)))
+}
+
+#[axum::debug_handler]
+#[utoipa::path(
+    post,
+    path = "/api/v1/chat_sessions/{id}/worktree/branch",
+    params(("id" = String, Path, description = "Chat session id")),
+    request_body = RenameBranch,
+    responses(
+        (status = 200, description = "The branch was renamed", body = WorktreeDetail),
+        (status = 400, description = "The name is not a valid branch name, or does not match the branch pattern"),
+        (status = 409, description = "The tree is not ready, a turn or merge is running, the branch was pushed or existed before the session, or the name is taken")
+    )
+)]
+pub async fn rename_worktree_branch(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<RenameBranch>,
+) -> Result<Json<WorktreeDetail>, ServiceError> {
+    let session = parse_chat_session_id(&id)?;
+    idle(&state, session).await?;
+    let worktrees = Arc::clone(harness(&state)?);
+    let detail =
+        to_completion(async move { worktrees.rename_branch_to(session, &body.name).await }).await?;
+    Ok(Json(WorktreeDetail::from(detail)))
 }
 
 #[axum::debug_handler]
@@ -428,6 +457,12 @@ pub struct OrphanBody {
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CommitWorktree {
     pub message: String,
+}
+
+/// A new name for the session's branch, used as typed.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RenameBranch {
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]

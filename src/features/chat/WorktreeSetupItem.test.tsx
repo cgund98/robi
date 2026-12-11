@@ -11,6 +11,7 @@ function preparing(phase: string): Worktree {
     branch: 'robi/0193ab12',
     base: '0'.repeat(40),
     base_ref: 'HEAD',
+    branch_source: 'generated',
     state: 'preparing',
     setup_phase: phase,
     message: null,

@@ -151,6 +151,69 @@ pub async fn add_existing(workspace: &Path, path: &Path, branch: &str) -> Result
     .map(|_| ())
 }
 
+/// `git worktree add --track -b <branch> <path> <remote ref>`: a local branch
+/// that tracks a branch only the remote has.
+pub async fn add_tracking(
+    workspace: &Path,
+    path: &Path,
+    branch: &str,
+    remote_ref: &str,
+) -> Result<(), String> {
+    run(
+        workspace,
+        &[
+            "worktree",
+            "add",
+            "--track",
+            "-b",
+            branch,
+            &path.to_string_lossy(),
+            remote_ref,
+        ],
+    )
+    .await
+    .map(|_| ())
+}
+
+/// The remote-tracking branch for `branch`, as `<remote>/<branch>`, when a
+/// remote has one. `origin` wins when several do; otherwise the first by name.
+pub async fn remote_branch(workspace: &Path, branch: &str) -> Option<String> {
+    let out = run(
+        workspace,
+        &["for-each-ref", "--format=%(refname:short)", "refs/remotes/"],
+    )
+    .await
+    .ok()?;
+    let suffix = format!("/{branch}");
+    let mut found: Vec<&str> = out
+        .lines()
+        .filter(|name| name.ends_with(&suffix) && name.len() > suffix.len())
+        // `origin/feature/x` ends with `/x` too; the remote part has no `/`.
+        .filter(|name| !name[..name.len() - suffix.len()].contains('/'))
+        .collect();
+    found.sort_unstable();
+    found
+        .iter()
+        .find(|name| name.starts_with("origin/"))
+        .or_else(|| found.first())
+        .map(|name| (*name).to_owned())
+}
+
+/// `git merge-base <a> <b>`, or `None` when they share no history.
+pub async fn merge_base(cwd: &Path, a: &str, b: &str) -> Option<String> {
+    let out = run(cwd, &["merge-base", a, b]).await.ok()?;
+    let sha = out.trim();
+    (!sha.is_empty()).then(|| sha.to_owned())
+}
+
+/// Whether `name` is a name `git branch` would accept.
+pub async fn valid_branch_name(cwd: &Path, name: &str) -> bool {
+    !name.starts_with('-')
+        && run(cwd, &["check-ref-format", "--branch", name])
+            .await
+            .is_ok()
+}
+
 /// Whether a local branch of this name exists in the main checkout.
 pub async fn branch_exists(workspace: &Path, branch: &str) -> bool {
     let reference = format!("refs/heads/{branch}");

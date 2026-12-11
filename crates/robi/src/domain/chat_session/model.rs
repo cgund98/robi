@@ -368,6 +368,43 @@ pub struct Worktree {
     /// row so a merge that stopped for a conflict lands where the user asked,
     /// after a restart too. `None` when no merge is running.
     pub merge: Option<MergeRequest>,
+    /// Where the branch name came from, which decides whether robi may rename
+    /// or delete it.
+    pub branch_source: BranchSource,
+}
+
+/// Where a worktree's branch name came from, as stored in
+/// `worktree_branch_source`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BranchSource {
+    /// Robi named it. Renamed once from the first title, while it has no
+    /// upstream.
+    #[default]
+    Generated,
+    /// The user typed it, at create or with a rename. Never renamed by robi.
+    User,
+    /// The branch existed before the session: a local branch, or a remote one
+    /// robi made a tracking branch for. Never renamed or deleted by robi.
+    Existing,
+}
+
+impl BranchSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Generated => "generated",
+            Self::User => "user",
+            Self::Existing => "existing",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "generated" => Ok(Self::Generated),
+            "user" => Ok(Self::User),
+            "existing" => Ok(Self::Existing),
+            other => Err(format!("unknown worktree branch source `{other}`")),
+        }
+    }
 }
 
 /// How a merge lands the session branch on its target.
@@ -449,6 +486,7 @@ impl Worktree {
             message: Some(reason.into()),
             phase_started_at: None,
             merge: None,
+            branch_source: BranchSource::Generated,
         }
     }
 }

@@ -9,6 +9,7 @@
 //! the table and the paths; [`session_root`] is the one function every
 //! per-session reader calls to learn which tree a session works in.
 
+mod branch;
 pub mod config;
 pub mod git;
 pub mod include;

@@ -45,7 +45,8 @@ Robi opens a path in three places:
 - **The file name on an edit card.** A click opens the file at the first
   changed line.
 - **The branch chip.** **Open in Zed** (or your editor) opens the session's
-  folder. A session without a worktree has an open button in the window bar
+  folder. Hover the chevron at the end of that row for your other editors and
+  **Reveal in Finder**. A session without a worktree has an open button in the window bar
   instead.
 
 A markdown file, such as a plan or a spec, opens in a preview inside Robi

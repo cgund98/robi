@@ -12,8 +12,9 @@ use crate::domain::{
         data::{SessionDataCleaner, WorktreeCleanup},
         lease::{Locks, Resource, Scope},
         model::{
-            ChatSession, CreateChatSessionCommand, ModeOverride, ModeOverrideUpdate, ModelConfig,
-            SetupPhase, TurnDisplay, UpdateChatSessionCommand, Worktree, WorktreeState,
+            BranchSource, ChatSession, CreateChatSessionCommand, ModeOverride, ModeOverrideUpdate,
+            ModelConfig, SetupPhase, TurnDisplay, UpdateChatSessionCommand, Worktree,
+            WorktreeState,
         },
         repo::ChatSessionRepository,
     },
@@ -226,13 +227,17 @@ impl ChatSessionService {
         Ok(session)
     }
 
-    /// Store a new branch name after `git branch -m` has run.
+    /// Store a new branch name, and where it came from, after `git branch -m`
+    /// has run.
     pub async fn set_worktree_branch(
         &self,
         id: SessionId,
         branch: String,
+        source: BranchSource,
     ) -> Result<ChatSession, ServiceError> {
-        self.repository.set_worktree_branch(id, branch).await?;
+        self.repository
+            .set_worktree_branch(id, branch, source)
+            .await?;
         let session = self.get_chat_session(id).await?;
         self.publish(EventEnvelope::session_updated(id));
         Ok(session)

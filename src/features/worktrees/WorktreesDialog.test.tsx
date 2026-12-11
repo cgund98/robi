@@ -32,6 +32,7 @@ function entry(patch: Partial<WorktreeEntry> & { session_id: string }): Worktree
       branch: `robi/${patch.session_id}`,
       base: '0'.repeat(40),
       base_ref: 'origin/main',
+      branch_source: 'generated',
       state: 'ready',
       ...patch.worktree
     }
@@ -65,6 +66,7 @@ function list(patch: Partial<WorktreeList> = {}): WorktreeList {
           branch: 'robi/old',
           base: '0'.repeat(40),
           base_ref: 'HEAD',
+          branch_source: 'generated',
           state: 'removed',
           message: 'removed after 15 days idle'
         }

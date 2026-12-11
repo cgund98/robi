@@ -255,6 +255,9 @@ pub struct App {
     /// Whether the next chat gets a worktree. Off until `/worktree` turns it
     /// on, which is the same default as the webview's toggle.
     draft_worktree: bool,
+    /// The next chat's branch name, from `/worktree <name>` or `/branch
+    /// <name>` on the landing page. Used once: the send clears it.
+    draft_branch: Option<String>,
     /// The sandbox the next chat runs in. `None` is Default: the first sandboxed
     /// command decides from the setting and `sandbox.toml`. Reset on every new
     /// chat, like the webview's menu: an override skips the workspace's own
@@ -352,6 +355,7 @@ impl App {
             draft_model: None,
             draft_effort: None,
             draft_worktree: false,
+            draft_branch: None,
             draft_sandbox: None,
             models: Vec::new(),
             defaults: None,
@@ -1357,6 +1361,8 @@ impl App {
                 mode: self.draft_mode,
                 model_config: self.draft_config(),
                 worktree: self.draft_worktree,
+                // A branch name belongs to one chat; the next one starts unnamed.
+                branch: self.draft_branch.take().filter(|_| self.draft_worktree),
                 sandbox: self.draft_sandbox,
             });
             return;
@@ -1422,7 +1428,8 @@ impl App {
             BuiltIn::Attach => self.attach(run.argument),
             BuiltIn::Detach => self.detach(run.argument),
             BuiltIn::Open => self.open_file(run.argument),
-            BuiltIn::Worktree => self.toggle_worktree(),
+            BuiltIn::Worktree => self.toggle_worktree(run.argument),
+            BuiltIn::Branch => self.branch(run.argument),
             BuiltIn::Sandbox => self.sandbox(run.argument),
             BuiltIn::Worktrees => self.open_worktrees(),
             BuiltIn::Merge => self.merge_open_session(run.argument),
@@ -1614,11 +1621,19 @@ impl App {
         )));
     }
 
-    /// `/worktree`: what the next chat does about its own tree.
+    /// `/worktree [branch]`: what the next chat does about its own tree.
     ///
     /// Only the next chat: a session's root is decided before its first send and
     /// does not move after that. Persisted for the process, like the draft mode.
-    fn toggle_worktree(&mut self) {
+    /// A branch name turns the tree on and names its branch, for the next chat
+    /// only.
+    fn toggle_worktree(&mut self, argument: Option<String>) {
+        if let Some(name) = argument.map(|name| name.trim().to_owned()) {
+            if !name.is_empty() {
+                self.name_next_branch(name);
+                return;
+            }
+        }
         // MicroVM runs in a worktree and nowhere else, so the switch is on and
         // stays on while it is the next chat's sandbox.
         if crate::agent::sandbox::session_mechanism::needs_worktree(self.draft_sandbox) {
@@ -1629,11 +1644,58 @@ impl App {
             return;
         }
         self.draft_worktree = !self.draft_worktree;
+        if !self.draft_worktree {
+            self.draft_branch = None;
+        }
         self.notice = Some(Notice::info(if self.draft_worktree {
             "the next chat gets its own worktree"
         } else {
             "the next chat works in the workspace root"
         }));
+    }
+
+    /// `/branch <name>`: rename the open chat's worktree branch, or, on the
+    /// landing page, give the next chat a worktree on that branch.
+    ///
+    /// The harness checks the name: the pattern, a name another session owns,
+    /// and a branch that was pushed or existed before the session.
+    fn branch(&mut self, argument: Option<String>) {
+        let Some(name) = argument
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+        else {
+            self.notice = Some(Notice::error("name a branch: /branch ENG-123"));
+            return;
+        };
+        if self.landing() {
+            self.name_next_branch(name);
+            return;
+        }
+        let Some(session) = self.open_session() else {
+            self.notice = Some(Notice::error("no session is open"));
+            return;
+        };
+        let has_tree = session
+            .worktree
+            .as_ref()
+            .is_some_and(|worktree| !worktree.branch.is_empty());
+        if !has_tree {
+            self.notice = Some(Notice::error(
+                "this chat works in the workspace root and has no branch of its own",
+            ));
+            return;
+        }
+        let session = session.id;
+        self.actions.push(Action::RenameBranch { session, name });
+    }
+
+    /// Turn the next chat's worktree on, on the branch named.
+    fn name_next_branch(&mut self, name: String) {
+        self.draft_worktree = true;
+        self.notice = Some(Notice::info(format!(
+            "the next chat gets its own worktree on {name}"
+        )));
+        self.draft_branch = Some(name);
     }
 
     /// `/sandbox [default|os|container|microvm]`: the sandbox the next chat runs
@@ -3510,6 +3572,11 @@ impl App {
             }
             ActionOutcome::WorktreeDecided { .. } => {
                 // The row's next update moves the card or the strip on.
+            }
+            ActionOutcome::BranchRenamed { session, branch } => {
+                if Some(session) == self.view.open_session_id {
+                    self.notice = Some(Notice::info(format!("branch renamed to {branch}")));
+                }
             }
             ActionOutcome::WorktreeFailed { session, message } => {
                 if let Some(merge) = self.merge.as_mut().filter(|merge| merge.session == session) {

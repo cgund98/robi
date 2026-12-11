@@ -16,6 +16,7 @@ const tree: Worktree = {
   branch: 'robi/fix-login-0193ab12',
   base: '0'.repeat(40),
   base_ref: 'HEAD',
+  branch_source: 'generated',
   state: 'ready',
   setup_phase: null,
   message: null,

@@ -34,6 +34,7 @@ export function SandboxSettings() {
   const [writePaths, setWritePaths] = createSignal('')
   const [pathEntries, setPathEntries] = createSignal('')
   const [idleDays, setIdleDays] = createSignal('')
+  const [branchPattern, setBranchPattern] = createSignal('')
   const [mergeStrategy, setMergeStrategy] = createSignal('rebase')
   const [error, setError] = createSignal<string | null>(null)
   const saved = {
@@ -46,7 +47,8 @@ export function SandboxSettings() {
     memoryMb: '',
     cpus: '',
     pidsLimit: '',
-    idleDays: ''
+    idleDays: '',
+    branchPattern: ''
   }
 
   createEffect(() => {
@@ -67,7 +69,8 @@ export function SandboxSettings() {
           writeSetting,
           entriesSetting,
           idleSetting,
-          strategySetting
+          strategySetting,
+          patternSetting
         ] = await getSettings([
           SETTING_KEYS.sandboxMechanism,
           SETTING_KEYS.sandboxProjectFiles,
@@ -82,7 +85,8 @@ export function SandboxSettings() {
           SETTING_KEYS.pathAllowWrite,
           SETTING_KEYS.pathEntries,
           SETTING_KEYS.worktreeIdleDays,
-          SETTING_KEYS.worktreeMergeStrategy
+          SETTING_KEYS.worktreeMergeStrategy,
+          SETTING_KEYS.worktreeBranchPattern
         ])
         if (cancelled) {
           return
@@ -108,6 +112,9 @@ export function SandboxSettings() {
         const nextIdle = idleSetting.value ?? ''
         saved.idleDays = nextIdle
         setIdleDays(nextIdle)
+        const nextPattern = patternSetting.value ?? ''
+        saved.branchPattern = nextPattern
+        setBranchPattern(nextPattern)
         const strategy = strategySetting.value
         setMergeStrategy(strategy === 'merge' || strategy === 'squash' ? strategy : 'rebase')
         setMechanism(
@@ -394,6 +401,24 @@ export function SandboxSettings() {
             onInput={setIdleDays}
             onBlur={() =>
               void saveText(SETTING_KEYS.worktreeIdleDays, idleDays(), 'idleDays', setIdleDays)
+            }
+          />
+          <TextRow
+            label="Branch name pattern"
+            hint="A regular expression a branch name you type for a worktree must match in full, such as `(ENG|OPS)-\d+`. Checked when a chat is created and when its branch is renamed. Empty means no check. A repository's `branch_pattern` in `[worktrees]` overrides it."
+            ariaLabel="Worktree branch name pattern"
+            placeholder="No pattern"
+            value={branchPattern()}
+            onInput={setBranchPattern}
+            onBlur={() =>
+              // Empty clears the key, so no check applies. A pattern that does
+              // not compile is refused by the server and stays in the field.
+              void savePaths(
+                SETTING_KEYS.worktreeBranchPattern,
+                branchPattern(),
+                'branchPattern',
+                setBranchPattern
+              )
             }
           />
           <SegmentRow

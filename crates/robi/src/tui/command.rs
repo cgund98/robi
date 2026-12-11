@@ -34,6 +34,7 @@ pub enum BuiltIn {
     Detach,
     Open,
     Worktree,
+    Branch,
     Worktrees,
     Sandbox,
     Merge,
@@ -163,10 +164,18 @@ pub const BUILT_INS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "worktree",
-        arg: Arg::None,
+        arg: Arg::Optional,
         key: "",
-        about: "give the next chat its own worktree, or take that back",
+        about:
+            "give the next chat its own worktree, optionally on the branch named, or take that back",
         built_in: BuiltIn::Worktree,
+    },
+    CommandSpec {
+        name: "branch",
+        arg: Arg::Required,
+        key: "",
+        about: "rename this chat's worktree branch, or name the next chat's",
+        built_in: BuiltIn::Branch,
     },
     CommandSpec {
         name: "sandbox",
@@ -372,8 +381,8 @@ mod tests {
 
     #[test]
     fn a_command_with_no_keybinding_prints_no_separator() {
-        // `/attach`, `/detach` and `/open` exist only as commands: they need a
-        // path, and a keystroke has nowhere to put one. `/worktree`, `/sandbox`,
+        // `/attach`, `/detach`, `/open` and `/branch` exist only as commands:
+        // they need a path or a name, and a keystroke has nowhere to put one. `/worktree`, `/sandbox`,
         // and their siblings have no key because no key was free and none is a
         // per-turn gesture.
         for spec in BUILT_INS {
@@ -383,6 +392,7 @@ mod tests {
                     | BuiltIn::Detach
                     | BuiltIn::Open
                     | BuiltIn::Worktree
+                    | BuiltIn::Branch
                     | BuiltIn::Worktrees
                     | BuiltIn::Sandbox
                     | BuiltIn::Merge

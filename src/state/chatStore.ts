@@ -1,4 +1,4 @@
-import { readNewChatWorktree, writeNewChatWorktree } from '../features/worktrees/worktreeChoice'
+import { readNewChatChoices, writeNewChatChoices } from './newChatChoices'
 import { sandboxNeedsWorktree } from '../features/sandbox/requirements'
 import {
   compactSession,
@@ -74,15 +74,20 @@ export type ChatState = {
   /**
    * Whether a chat that has no row yet gets its own worktree. Off sends
    * `worktree: false`, and the session works in the workspace root. Kept in
-   * localStorage, so it holds across new chats and reloads.
+   * localStorage per workspace, so it holds across new chats and reloads.
    */
   draftWorktree: boolean
   /**
+   * The branch name typed for a chat that has no row yet, sent only while the
+   * worktree switch is on. Empty lets robi name it. Not kept in localStorage,
+   * and cleared once a chat is created: a branch belongs to one chat.
+   */
+  draftBranch: string
+  /**
    * The sandbox a chat that has no row yet asks for. `default` lets the first
-   * sandboxed command decide from the settings and the workspace file. Not kept
-   * in localStorage: an override skips the workspace's own declaration and its
-   * approval card, so a choice that stuck would do that to chats the user did
-   * not mean it for.
+   * sandboxed command decide from the settings and the workspace file. Kept in
+   * localStorage per workspace, beside `draftWorktree`, so each workspace's new
+   * chats start where its last one was set.
    */
   draftSandbox: SandboxChoice
   messagesBySession: Record<string, ChatMessage[]>
@@ -121,6 +126,7 @@ export type ChatState = {
   selectDraft: () => void
   setModeChoice: (mode: AgentMode) => Promise<void>
   setDraftWorktree: (on: boolean) => void
+  setDraftBranch: (name: string) => void
   setDraftSandbox: (choice: SandboxChoice) => void
   setModelChoice: (model: string | null) => Promise<void>
   setEffortChoice: (effort: string | null) => Promise<void>
@@ -395,11 +401,17 @@ function draftConfig(state: ChatState): {
   mode: AgentMode
   modelConfig?: ModelConfigBody
   worktree?: boolean
+  branch?: string
   sandboxMechanism?: SandboxChoice
 } {
   // Sent every time: the toggle is the only thing that decides whether a
   // session gets a tree, and the server defaults to the workspace root.
-  const worktree = { worktree: state.draftWorktree, sandboxMechanism: state.draftSandbox }
+  const branch = state.draftWorktree ? state.draftBranch.trim() : ''
+  const worktree = {
+    worktree: state.draftWorktree,
+    sandboxMechanism: state.draftSandbox,
+    ...(branch ? { branch } : {})
+  }
   const mode = state.draftMode
   const override: { model?: string; reasoning_effort?: string } = {}
   if (state.draftModel) {
@@ -698,7 +710,8 @@ export function createChatState(
     draftMode: 'agent',
     draftModel: null,
     draftEffort: null,
-    draftWorktree: readNewChatWorktree(),
+    draftWorktree: false,
+    draftBranch: '',
     draftSandbox: 'default',
     messagesBySession: {},
     phaseBySession: {},
@@ -728,7 +741,17 @@ export function createChatState(
       }
       const workspaceId = deps.activeWorkspaceId()
       const firstPaint = get().sessions.length === 0
-      set({ loading: firstPaint, busy: !firstPaint, error: null })
+      const choices = readNewChatChoices(workspaceId)
+      set({
+        loading: firstPaint,
+        busy: !firstPaint,
+        error: null,
+        // This workspace's own new-chat choices. A branch typed for another
+        // workspace does not follow.
+        draftWorktree: choices.worktree,
+        draftSandbox: choices.sandbox,
+        draftBranch: ''
+      })
       if (!workspaceId) {
         if (epoch !== hydrateEpoch) {
           return
@@ -873,25 +896,29 @@ export function createChatState(
         draftMode: 'agent',
         draftModel: null,
         draftEffort: null,
-        // Every new chat starts on Default: an override is a decision about
-        // one chat, not a setting.
-        draftSandbox: 'default'
+        // Where this workspace's last new chat was set to run.
+        draftSandbox: readNewChatChoices(deps.activeWorkspaceId()).sandbox
       })
     },
 
     setDraftWorktree: (on) => {
-      writeNewChatWorktree(on)
+      writeNewChatChoices(deps.activeWorkspaceId(), { worktree: on })
       set({ draftWorktree: on })
+    },
+
+    setDraftBranch: (name) => {
+      set({ draftBranch: name })
     },
 
     setDraftSandbox: (choice) => {
       if (!sandboxNeedsWorktree(choice)) {
+        writeNewChatChoices(deps.activeWorkspaceId(), { sandbox: choice })
         set({ draftSandbox: choice })
         return
       }
       // MicroVM runs in a worktree and nowhere else, so choosing it turns the
       // switch on. The composer locks the switch while this choice stands.
-      writeNewChatWorktree(true)
+      writeNewChatChoices(deps.activeWorkspaceId(), { sandbox: choice, worktree: true })
       set({ draftSandbox: choice, draftWorktree: true })
     },
 
@@ -973,6 +1000,8 @@ export function createChatState(
           }
           const created = await createSession(workspaceId, undefined, draftConfig(get()))
           stampSessionInserted(created.id)
+          // The name belongs to this chat now; the next one starts unnamed.
+          set({ draftBranch: '' })
           // The greeting stays up, with the text in its field and a spinner on
           // Send, until the server takes the message. A refusal then has
           // nothing to undo on screen.

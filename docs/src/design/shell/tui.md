@@ -375,7 +375,7 @@ the index itself, so nothing in the frame carries an index line.
 | `robi` workspace argument | `robi [PATH]`, the working directory by default; a path with no workspace is a prompt, not a fallback |
 | `ErrorNotices`, the API health row | status strip above the composer: `! <error>`, `! health: …`, `sending…`, `stopping…` |
 | MCP marks in the overflow menu | one word on the header's right, left of the branch: `MCP Online` / `MCP Failed` (per-server detail later) |
-| `WorktreeChip` in the window bar | the header's right edge: the Powerline branch glyph (U+E0A0) and the branch, muted while the tree is made or waits, the header's ink when ready, `--danger` when setup failed, absent in the workspace root. The desktop environment menu (path, base, change counts) has no terminal equivalent yet |
+| `WorktreeChip` in the window bar | the header's right edge: the Powerline branch glyph (U+E0A0) and the branch, muted while the tree is made or waits, the header's ink when ready, `--danger` when setup failed, absent in the workspace root. The desktop environment menu and panel (sandbox, path, base, change counts) have no terminal equivalent yet |
 | `SandboxChip` in the window bar | the header's left, after the session title: `os`, `container`, `microvm`, or `default` while nothing is stored. Absent on the landing page, where the choice is a draft, not a fact |
 | `WorktreeStatus` above the composer | an approval or failure card in place of the composer, with `a` / `s` or `r` / `c` |
 | `WorktreeSetupItem` in the transcript | a band after the last message while the tree is made: `Running worktree setup · <phase>`, then `$ <command>  (1/2)`; the strip keeps `Setting up worktree · 0:42` |
@@ -1059,7 +1059,8 @@ it is answered with a notice rather than a decision.
 | `/detach` | optional `name` | — | take that attachment off, or every one |
 | `/open` | optional `path` | — | open a path, or the session's folder, in the editor |
 | `/sandbox` | optional `default`\|`os`\|`container`\|`microvm` | — | the sandbox the next chat runs in; cycles the four with no argument. `microvm` turns `/worktree` on and holds it |
-| `/worktree` | none | — | give the next chat its own worktree, or take that back. Refused while `/sandbox` is `microvm` |
+| `/worktree` | optional branch | — | give the next chat its own worktree, or take that back. With a name, turns it on and names the next chat's branch. Taking it back is refused while `/sandbox` is `microvm` |
+| `/branch` | `<name>` | — | rename the open chat's worktree branch; on the landing page, the same as `/worktree <name>` |
 | `/worktrees` | none | — | the worktrees list for the open workspace |
 | `/merge` | optional branch | — | the merge view for the open session, targeting that branch or the main checkout's |
 
@@ -1067,7 +1068,7 @@ it is answered with a notice rather than a decision.
 A twin is the discoverable spelling of a key a reader may not know yet, and
 `state/help.rs` prints the pair. `/attach`, `/detach`, and `/open` have a `—` in
 the Key column because what they need is a path, and a keystroke has nowhere to
-put one. `/merge` takes a branch the same way. `/worktree`, `/worktrees`, and
+put one. `/merge` and `/branch` take a branch the same way. `/worktree`, `/worktrees`, and
 `/sandbox` with no argument are the exceptions: every chord worth giving them is taken, and the
 list is opened rarely enough that the command is the way in. They print no key in the menu, because `· ` with nothing after it reads as a
 column that failed to render.

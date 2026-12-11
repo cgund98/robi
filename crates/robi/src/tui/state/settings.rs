@@ -627,6 +627,9 @@ static SANDBOX: &[Field] = &[
     // The worktree settings sit with the sandbox, as in the GUI. Idle days is
     // a number the service checks (0 keeps idle trees, at most 365).
     field(keys::WORKTREE_IDLE_DAYS, "Worktree idle days", Kind::Text),
+    // A regex a typed branch name must match; an empty buffer removes the key,
+    // which turns the check off.
+    field(keys::WORKTREE_BRANCH_PATTERN, "Branch pattern", Kind::Text),
     field(
         keys::WORKTREE_MERGE_STRATEGY,
         "Merge strategy",
@@ -706,6 +709,7 @@ mod tests {
     fn the_worktree_settings_are_on_the_sandbox_page() {
         let keys_here: Vec<&str> = Section::Sandbox.fields().iter().map(|f| f.key).collect();
         assert!(keys_here.contains(&keys::WORKTREE_IDLE_DAYS));
+        assert!(keys_here.contains(&keys::WORKTREE_BRANCH_PATTERN));
         assert!(keys_here.contains(&keys::WORKTREE_MERGE_STRATEGY));
         let Kind::Choice(choice) = Section::Sandbox
             .fields()
@@ -745,7 +749,7 @@ mod tests {
         // The two appended pages read from app state and write nothing.
         assert!(Section::Mcp.fields().is_empty());
         assert!(Section::Audit.fields().is_empty());
-        assert_eq!(Section::Sandbox.fields().len(), 14);
+        assert_eq!(Section::Sandbox.fields().len(), 15);
     }
 
     #[test]
