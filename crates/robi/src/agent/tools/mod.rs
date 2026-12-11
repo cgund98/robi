@@ -44,14 +44,17 @@ pub fn register_read_tools(
 ///
 /// `access` is the mode's policy, not the sandbox's: a read-only shell runs
 /// inside a profile that cannot write the workspace, whatever the arguments say.
+/// `isolated` is a container or microVM session, whose shell has no path
+/// grants.
 pub fn register_shell_tool(
     registry: &ToolRegistry,
     ctx: Arc<ToolContext>,
     access: shell::ShellAccess,
+    isolated: bool,
 ) -> Result<(), RegistryError> {
     register(
         registry,
-        Arc::new(shell::Shell::new(Arc::clone(&ctx), access)),
+        Arc::new(shell::Shell::new(Arc::clone(&ctx), access).isolated(isolated)),
     )?;
     register(registry, Arc::new(retrieve::Retrieve::new(ctx)))?;
     Ok(())
@@ -84,6 +87,10 @@ pub fn register_web_tools(
 ///
 /// Ask and Plan get a read-only shell: the mode policy lives in the tool
 /// instance, not in which tools were registered. See `ShellAccess`.
+///
+/// An `isolated` session (a container or a microVM) gets no `grant`: those
+/// sandboxes mount nothing from the host outside the session's tree.
+#[allow(clippy::too_many_arguments)]
 pub fn register_tools_for_mode(
     registry: &ToolRegistry,
     ctx: Arc<ToolContext>,
@@ -92,8 +99,11 @@ pub fn register_tools_for_mode(
     search: Arc<dyn SearchEngine>,
     search_approval: bool,
     fetch_approval: bool,
+    isolated: bool,
 ) -> Result<(), RegistryError> {
-    register_read_tools(registry, Arc::clone(&ctx))?;
+    if !isolated {
+        register_read_tools(registry, Arc::clone(&ctx))?;
+    }
     register(registry, Arc::new(skill::Skill::new(Arc::clone(&ctx))))?;
     register_web_tools(
         registry,
@@ -107,7 +117,7 @@ pub fn register_tools_for_mode(
         AgentMode::Plan => ShellAccess::PlanReadOnly,
         AgentMode::Agent => ShellAccess::ReadWrite,
     };
-    register_shell_tool(registry, Arc::clone(&ctx), access)?;
+    register_shell_tool(registry, Arc::clone(&ctx), access, isolated)?;
     match mode {
         AgentMode::Ask => {}
         AgentMode::Plan => {}
@@ -245,6 +255,7 @@ mod registry_tests {
             std::sync::Arc::new(IdleSearch),
             true,
             true,
+            false,
         )
         .unwrap();
         registry
@@ -267,6 +278,7 @@ mod registry_tests {
                 std::sync::Arc::new(IdleSearch),
                 true,
                 true,
+                false,
             )
             .unwrap();
             let shell = registry
@@ -277,6 +289,37 @@ mod registry_tests {
             let properties = &shell.parameters()["properties"];
             assert!(properties.get("write_paths").is_none(), "{mode:?}");
             assert!(properties.get("unsandboxed").is_none(), "{mode:?}");
+        }
+    }
+
+    /// A container or microVM session mounts nothing from the host outside its
+    /// tree, so it is offered no way to ask for a path there.
+    #[tokio::test]
+    async fn an_isolated_session_has_no_grant_and_no_path_keys() {
+        let harness = test_harness::harness().await;
+        for mode in [AgentMode::Ask, AgentMode::Plan, AgentMode::Agent] {
+            let registry = ToolRegistry::new();
+            register_tools_for_mode(
+                &registry,
+                std::sync::Arc::clone(&harness.ctx),
+                mode,
+                std::sync::Arc::new(UnavailableChildModels),
+                std::sync::Arc::new(IdleSearch),
+                true,
+                true,
+                true,
+            )
+            .unwrap();
+            let tools = registry.tools();
+            assert!(!tools.iter().any(|tool| tool.name() == "grant"), "{mode:?}");
+            let shell = tools
+                .into_iter()
+                .find(|tool| tool.name() == "shell")
+                .expect("every mode has a shell");
+            let properties = &shell.parameters()["properties"];
+            assert!(properties.get("read_paths").is_none(), "{mode:?}");
+            assert!(properties.get("write_paths").is_none(), "{mode:?}");
+            assert!(properties.get("command").is_some(), "{mode:?}");
         }
     }
 }

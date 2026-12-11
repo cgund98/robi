@@ -340,3 +340,18 @@ export function GitBranch(props: IconProps) {
     </Svg>
   )
 }
+
+export function GitPullRequest(props: IconProps) {
+  return (
+    <Svg size={props.size} class={props.class} aria-hidden={props['aria-hidden']}>
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="6" cy="19" r="2" />
+      <circle cx="18" cy="19" r="2" />
+      <path
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="M6 7v10M18 17V9a3 3 0 0 0-3-3h-4m2-2-2 2 2 2"
+      />
+    </Svg>
+  )
+}

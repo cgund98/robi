@@ -68,6 +68,10 @@ pub fn router(state: AppState) -> Router {
             post(sync_worktree),
         )
         .route(
+            "/api/v1/chat_sessions/{id}/worktree/base",
+            post(change_worktree_base),
+        )
+        .route(
             "/api/v1/chat_sessions/{id}/worktree/branch",
             post(rename_worktree_branch),
         )
@@ -94,7 +98,7 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-fn harness(state: &AppState) -> Result<&Arc<Worktrees>, ServiceError> {
+pub(crate) fn harness(state: &AppState) -> Result<&Arc<Worktrees>, ServiceError> {
     state
         .worktrees
         .as_ref()
@@ -109,7 +113,7 @@ fn harness(state: &AppState) -> Result<&Arc<Worktrees>, ServiceError> {
 /// leaves the branch moved and the tree gone while the row still says `ready`
 /// with the merge stored. A spawned task is not dropped with the request; the
 /// response still waits for it.
-async fn to_completion<T, F>(step: F) -> Result<T, ServiceError>
+pub(crate) async fn to_completion<T, F>(step: F) -> Result<T, ServiceError>
 where
     F: std::future::Future<Output = Result<T, ServiceError>> + Send + 'static,
     T: Send + 'static,
@@ -121,7 +125,7 @@ where
 }
 
 /// Refuse while this process runs a turn on the session or builds its tree.
-async fn idle(state: &AppState, session: SessionId) -> Result<(), ServiceError> {
+pub(crate) async fn idle(state: &AppState, session: SessionId) -> Result<(), ServiceError> {
     if state.chat_message_service.runtime.is_busy(session).await {
         return Err(ServiceError::Conflict(
             "the session is running a turn or setting up its worktree. Stop it or wait, then try again".into(),
@@ -383,6 +387,31 @@ pub async fn sync_worktree(
     idle(&state, session).await?;
     let worktrees = Arc::clone(harness(&state)?);
     let status = to_completion(async move { worktrees.sync_start(session).await }).await?;
+    Ok(Json(MergeStatusBody::from(status)))
+}
+
+#[axum::debug_handler]
+#[utoipa::path(
+    post,
+    path = "/api/v1/chat_sessions/{id}/worktree/base",
+    params(("id" = String, Path, description = "Chat session id")),
+    request_body = ChangeBase,
+    responses(
+        (status = 200, description = "Rebased onto the new base, or stopped on a conflict like a merge", body = MergeStatusBody),
+        (status = 400, description = "An empty base"),
+        (status = 409, description = "Not a branch here, uncommitted changes, a merge already running, or the fetch failed")
+    )
+)]
+pub async fn change_worktree_base(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<ChangeBase>,
+) -> Result<Json<MergeStatusBody>, ServiceError> {
+    let session = parse_chat_session_id(&id)?;
+    idle(&state, session).await?;
+    let worktrees = Arc::clone(harness(&state)?);
+    let status =
+        to_completion(async move { worktrees.sync_onto(session, Some(body.base)).await }).await?;
     Ok(Json(MergeStatusBody::from(status)))
 }
 
@@ -806,6 +835,13 @@ impl CommitResultBody {
         };
         Ok(Json(body))
     }
+}
+
+/// A new base for the session's branch: a local branch such as `main`, or a
+/// remote one such as `origin/main`.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ChangeBase {
+    pub base: String,
 }
 
 /// A new name for the session's branch, used as typed.

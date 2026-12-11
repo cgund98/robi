@@ -31,6 +31,15 @@ vi.mock('../../api/worktrees', async (importOriginal) => ({
   undoSquash: vi.fn()
 }))
 
+vi.mock('../../api/changeRequests', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/changeRequests')>()),
+  getChangeRequest: vi.fn(),
+  refreshChangeRequest: vi.fn(),
+  pushBranch: vi.fn(),
+  draftChangeRequest: vi.fn()
+}))
+
+import { getChangeRequest, pushBranch, type ChangeRequestStatus } from '../../api/changeRequests'
 import { openInEditor } from '../../api/editors'
 import { renameWorktreeBranch, syncWorktree, undoSquash } from '../../api/worktrees'
 import { getWorktree } from '../../api/sessions'
@@ -77,6 +86,23 @@ const detail: WorktreeDetail = {
   uncommitted: 1
 }
 
+const remoteStatus: ChangeRequestStatus = {
+  branch: 'robi/fix-login-0193ab12',
+  remote: 'origin',
+  forge: 'github',
+  noun: 'pull request',
+  host: 'github.com',
+  project: 'acme/app',
+  unavailable: null,
+  unavailable_fix: null,
+  pushed: true,
+  ahead: 2,
+  uncommitted: 0,
+  default_target: 'main',
+  draft_default: false,
+  change_request: null
+}
+
 const mounted: (() => void)[] = []
 
 function mount(view: () => unknown) {
@@ -97,6 +123,8 @@ afterEach(() => {
   document.body.innerHTML = ''
   vi.mocked(getWorktree).mockReset()
   vi.mocked(renameWorktreeBranch).mockReset()
+  vi.mocked(pushBranch).mockReset()
+  vi.mocked(getChangeRequest).mockResolvedValue(remoteStatus)
   patchWorktrees({ listOpen: false, mergeSessionId: null })
 })
 
@@ -131,6 +159,8 @@ function menuItem(menu: HTMLElement, label: string): HTMLElement | undefined {
     (item) => item.textContent?.trim() === label
   )
 }
+
+vi.mocked(getChangeRequest).mockResolvedValue(remoteStatus)
 
 describe('WorktreeChip', () => {
   it('names the branch while the session has a worktree', () => {
@@ -197,7 +227,7 @@ describe('WorktreeChip', () => {
     const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
     const menu = openMenu(container)
     await settle()
-    choose(menuItem(menu, 'Merge')!)
+    choose(menuItem(menu, 'Merge into branch…')!)
     await settle()
     expect(worktrees.mergeSessionId).toBe('s1')
   })
@@ -208,7 +238,7 @@ describe('WorktreeChip', () => {
     const menu = openMenu(container)
     await settle()
     // Merge stays on the top level; the rest sit under Git.
-    expect(menuItem(menu, 'Merge')).toBeDefined()
+    expect(menuItem(menu, 'Merge into branch…')).toBeDefined()
     expect(menuItem(menu, 'Commit (1)')).toBeUndefined()
     const git = await openGit(menu)
     expect(menuItem(git, 'Commit (1)')).toBeDefined()
@@ -216,6 +246,72 @@ describe('WorktreeChip', () => {
     expect(menuItem(git, 'Sync with base')).toBeDefined()
     expect(menuItem(git, 'Rename branch')).toBeDefined()
     expect(menuItem(git, 'Undo squash')).toBeUndefined()
+  })
+
+  it('greys out Commit on a clean tree', async () => {
+    vi.mocked(getWorktree).mockResolvedValue({ ...detail, uncommitted: 0 })
+    const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
+    const git = await openGit(openMenu(container))
+    const commit = git.querySelector<HTMLElement>('[data-testid="worktree-commit"]')!
+    expect(commit.textContent?.trim()).toBe('Commit')
+    expect(commit.hasAttribute('data-disabled')).toBe(true)
+    expect(commit.getAttribute('title')).toBe('Nothing to commit')
+  })
+
+  it('pushes, and asks before a force push', async () => {
+    vi.mocked(getWorktree).mockResolvedValue({ ...detail, uncommitted: 0 })
+    vi.mocked(pushBranch)
+      .mockResolvedValueOnce({
+        pushed: false,
+        needs_force: true,
+        message: '! [rejected] (non-fast-forward)',
+        status: remoteStatus
+      })
+      .mockResolvedValueOnce({
+        pushed: true,
+        needs_force: false,
+        message: null,
+        status: { ...remoteStatus, ahead: 0 }
+      })
+    const changed: string[] = []
+    const container = mount(() => (
+      <WorktreeChip sessionId="s1" worktree={worktree()} onChanged={(id) => changed.push(id)} />
+    ))
+    const menu = openMenu(container)
+    await settle()
+    choose(menuItem(await openGit(menu), 'Push (2)')!)
+    await settle()
+    expect(pushBranch).toHaveBeenCalledWith('s1')
+    const dialog = document.querySelector<HTMLElement>('[data-testid="force-push-dialog"]')!
+    expect(dialog.textContent).toContain('Force push robi/fix-login-0193ab12?')
+    expect(dialog.textContent).toContain('will be lost')
+    expect(changed).toEqual([])
+    dialog.querySelector<HTMLButtonElement>('[data-testid="force-push-confirm"]')!.click()
+    await settle()
+    expect(pushBranch).toHaveBeenLastCalledWith('s1', true)
+    expect(changed).toEqual(['s1'])
+  })
+
+  it('turns the pull request items off with the fix when gh is not signed in', async () => {
+    vi.mocked(getWorktree).mockResolvedValue(detail)
+    vi.mocked(getChangeRequest).mockResolvedValue({
+      ...remoteStatus,
+      forge: null,
+      uncommitted: 1,
+      unavailable: 'gh is not signed in to github.com',
+      unavailable_fix: 'gh auth login --hostname github.com'
+    })
+    const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
+    const menu = openMenu(container)
+    await settle()
+    const git = await openGit(menu)
+    const open = git.querySelector<HTMLElement>('[data-testid="worktree-open-pr"]')!
+    expect(open.textContent?.trim()).toBe('Open pull request…')
+    expect(open.hasAttribute('data-disabled')).toBe(true)
+    expect(open.getAttribute('title')).toContain('gh auth login --hostname github.com')
+    // Push needs no gh.
+    const push = git.querySelector<HTMLElement>('[data-testid="worktree-push"]')!
+    expect(push.getAttribute('title')).toBe('Commit first')
   })
 
   it('syncs and undoes from the menu, then asks for the row again', async () => {
@@ -293,7 +389,7 @@ describe('WorktreeChip', () => {
     ))
     const menu = openMenu(container)
     await settle()
-    expect(menuItem(menu, 'Merge')).toBeDefined()
+    expect(menuItem(menu, 'Merge into branch…')).toBeDefined()
     const git = await openGit(menu)
     expect(menuItem(git, 'Sync with base')).toBeDefined()
     expect(menuItem(git, 'Rename branch')).toBeUndefined()
@@ -311,7 +407,7 @@ describe('WorktreeChip', () => {
     expect(trigger.getAttribute('title')).toBe('removed after 15 days idle')
     const menu = openMenu(container)
     await settle()
-    expect(menuItem(menu, 'Merge')).toBeUndefined()
+    expect(menuItem(menu, 'Merge into branch…')).toBeUndefined()
     expect(menuItem(menu, 'More details')).toBeDefined()
     expect(getWorktree).not.toHaveBeenCalled()
   })

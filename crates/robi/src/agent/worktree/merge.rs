@@ -558,6 +558,7 @@ impl Worktrees {
             integrated: None,
             check_failed: None,
             sync_ref: None,
+            sync_from: None,
         };
         self.sessions
             .set_worktree_merge(session, Some(request))
@@ -805,7 +806,9 @@ impl Worktrees {
             let head = git::rev_parse(&ctx.tree, "HEAD").await.unwrap_or_default();
             if !git::is_ancestor(&ctx.tree, &tip, &head).await {
                 let conflicts = match merge.strategy {
-                    MergeStrategy::Rebase => git::rebase_onto(&ctx.tree, &tip).await,
+                    MergeStrategy::Rebase => {
+                        git::rebase_onto(&ctx.tree, &tip, merge.sync_from.as_deref()).await
+                    }
                     MergeStrategy::Merge | MergeStrategy::Squash => {
                         git::merge_into(
                             &ctx.tree,
@@ -877,6 +880,23 @@ impl Worktrees {
     /// its tip, in the session's tree. A conflict stops like a merge does, with
     /// the same continue, abort, keep-a-side, and ask-the-agent steps.
     pub async fn sync_start(&self, session: SessionId) -> Result<MergeStatus, ServiceError> {
+        self.sync_onto(session, None).await
+    }
+
+    /// **Change base**: make `base` (a local or remote branch, such as `main`
+    /// or `origin/main`) the tree's base and rebase onto it. Only the commits
+    /// after the recorded base move, so when the old base was merged and
+    /// deleted its commits are not replayed. `None` syncs with the current base.
+    pub async fn sync_onto(
+        &self,
+        session: SessionId,
+        base: Option<String>,
+    ) -> Result<MergeStatus, ServiceError> {
+        let base = match base.as_deref().map(str::trim) {
+            Some("") => return Err(ServiceError::BadRequest("the base branch is empty".into())),
+            Some(base) => Some(base.to_owned()),
+            None => None,
+        };
         let ctx = self.merge_context(session).await?;
         if ctx.worktree.merge.is_some() {
             return Err(ServiceError::Conflict(
@@ -896,13 +916,31 @@ impl Worktrees {
                 if dirty.len() == 1 { "file" } else { "files" }
             )));
         }
-        let (label, reference) = sync_target(&ctx.root, &ctx.worktree.base_ref)
+        if let Some(base) = &base {
+            let remotes = git::remotes(&ctx.root).await;
+            let local = git::rev_parse(&ctx.root, &format!("refs/heads/{base}")).await;
+            let remote = base
+                .split_once('/')
+                .is_some_and(|(remote, _)| remotes.iter().any(|known| known == remote));
+            if local.is_none() && !remote {
+                return Err(ServiceError::Conflict(format!(
+                    "{base} is not a branch in this repository"
+                )));
+            }
+        }
+        let base_ref = base.as_deref().unwrap_or(&ctx.worktree.base_ref);
+        let (label, reference) = sync_target(&ctx.root, base_ref)
             .await
             .map_err(ServiceError::Conflict)?;
         let tip = git::rev_parse(&ctx.root, &reference).await.ok_or_else(|| {
             ServiceError::Conflict(format!("{label} is not a commit in this repository"))
         })?;
         let head = git::rev_parse(&ctx.tree, "HEAD").await.unwrap_or_default();
+        // A new base: move only the commits after the old one.
+        let old = ctx.worktree.base.trim();
+        let sync_from =
+            (base.is_some() && !old.is_empty() && git::is_ancestor(&ctx.tree, old, &head).await)
+                .then(|| old.to_owned());
         if git::is_ancestor(&ctx.tree, &tip, &head).await {
             // Nothing to move, but the recorded base catches up, so a squash
             // and the counts measure from here.
@@ -923,6 +961,7 @@ impl Worktrees {
             integrated: None,
             check_failed: None,
             sync_ref: Some(reference),
+            sync_from,
         };
         self.sessions
             .set_worktree_merge(session, Some(request))
@@ -950,9 +989,9 @@ impl Worktrees {
         tip: &str,
     ) -> Result<MergeStatus, ServiceError> {
         let head = git::rev_parse(&ctx.tree, "HEAD").await.unwrap_or_default();
-        let note = format!("{SYNCED_NOTE}{} at {}", merge.target, short(tip));
-        self.record_base(ctx, &merge.target, tip, Some(note))
-            .await?;
+        // The result is the answer, which the shell shows as a passing notice;
+        // the row keeps no note of it.
+        self.record_base(ctx, &merge.target, tip, None).await?;
         // The branch was rewritten; an older undo point no longer matches it.
         git::forget_undo(&ctx.tree, ctx.chat.id).await;
         tracing::info!(session = %ctx.chat.id, onto = %merge.target, "sync with base finished");
@@ -1263,10 +1302,6 @@ fn default_message(chat: &ChatSession, branch: &str) -> String {
         _ => format!("Merge {branch}"),
     }
 }
-
-/// How the note a finished sync leaves on the row starts. The next send
-/// clears it, so it reads as a result rather than a standing state.
-pub const SYNCED_NOTE: &str = "synced onto ";
 
 /// Where **Sync with base** rebases onto, as `(label, full ref)`, after
 /// fetching it when it is a remote branch.

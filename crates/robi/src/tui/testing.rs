@@ -6362,6 +6362,7 @@ fn merging(app: &mut App) -> SessionId {
         integrated: None,
         check_failed: None,
         sync_ref: None,
+        sync_from: None,
     });
     updated.worktree = Some(worktree);
     let id = updated.id;
@@ -6660,7 +6661,13 @@ fn slash_sync_and_undo_squash_need_a_branch() {
             action,
             Action::SyncBase { .. } | Action::UndoSquash { .. }
         )),
-        vec![Action::SyncBase { session }, Action::UndoSquash { session }]
+        vec![
+            Action::SyncBase {
+                session,
+                base: None
+            },
+            Action::UndoSquash { session }
+        ]
     );
     app.update(Msg::Done(ActionOutcome::MergeStatus {
         session,
@@ -6673,4 +6680,118 @@ fn slash_sync_and_undo_squash_need_a_branch() {
     assert!(app
         .notice()
         .is_some_and(|notice| notice.text.contains("synced onto origin/main")));
+}
+
+#[test]
+fn a_refused_push_warns_and_puts_the_force_line_back() {
+    use crate::agent::worktree::change_request::PushOutcome;
+    let mut app = with_messages(100, 24, vec![Message::user("hi")]);
+    let session = with_worktree(&mut app, WorktreeState::Ready, None);
+    app.take_actions();
+    command(&mut app, "/push");
+    assert_eq!(
+        actions_matching(&mut app, |action| matches!(action, Action::Push { .. })),
+        vec![Action::Push {
+            session,
+            force: false
+        }]
+    );
+    app.update(Msg::Done(ActionOutcome::Pushed {
+        session,
+        outcome: PushOutcome::NeedsForce("! [rejected]".into()),
+        branch: "ENG-1".into(),
+        remote: "origin".into(),
+    }));
+    assert_eq!(app.composer().text(), "/push --force");
+    assert!(app.notice().is_some_and(|notice| notice
+        .text
+        .contains("including ones someone else pushed, are lost")));
+
+    app.update(typing(KeyCode::Enter));
+    assert_eq!(
+        actions_matching(&mut app, |action| matches!(action, Action::Push { .. })),
+        vec![Action::Push {
+            session,
+            force: true
+        }]
+    );
+    command(&mut app, "/push now");
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.text.contains("only --force")));
+}
+
+#[test]
+fn slash_pr_drafts_then_opens_and_links() {
+    let mut app = with_messages(100, 24, vec![Message::user("hi")]);
+    let session = with_worktree(&mut app, WorktreeState::Ready, None);
+    app.take_actions();
+    command(&mut app, "/pr");
+    assert_eq!(
+        actions_matching(&mut app, |action| matches!(
+            action,
+            Action::DraftPullRequest { .. }
+        )),
+        vec![Action::DraftPullRequest { session }]
+    );
+    app.update(Msg::Done(ActionOutcome::PullRequestDrafted {
+        session,
+        title: "ENG-1: Retry".into(),
+        body: "## Summary\nRetries.".into(),
+    }));
+    assert_eq!(
+        app.composer().text(),
+        "/pr ENG-1: Retry\n## Summary\nRetries."
+    );
+
+    app.update(typing(KeyCode::Enter));
+    assert_eq!(
+        actions_matching(&mut app, |action| matches!(
+            action,
+            Action::OpenPullRequest { .. }
+        )),
+        vec![Action::OpenPullRequest {
+            session,
+            title: "ENG-1: Retry".into(),
+            body: "## Summary\nRetries.".into(),
+        }]
+    );
+    command(&mut app, "/pr link https://github.com/acme/app/pull/9");
+    assert_eq!(
+        actions_matching(&mut app, |action| matches!(
+            action,
+            Action::LinkPullRequest { .. }
+        )),
+        vec![Action::LinkPullRequest {
+            session,
+            reference: "https://github.com/acme/app/pull/9".into(),
+        }]
+    );
+    app.update(Msg::Done(ActionOutcome::PullRequestLinked {
+        session,
+        number: 9,
+        url: "https://github.com/acme/app/pull/9".into(),
+        state: "open".into(),
+    }));
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.text.contains("#9 (open)")));
+}
+
+#[test]
+fn slash_sync_with_a_branch_changes_the_base() {
+    let mut app = with_messages(100, 24, vec![Message::user("hi")]);
+    let session = with_worktree(&mut app, WorktreeState::Ready, None);
+    app.take_actions();
+    command(&mut app, "/sync main");
+    assert_eq!(
+        actions_matching(&mut app, |action| matches!(action, Action::SyncBase { .. })),
+        vec![Action::SyncBase {
+            session,
+            base: Some("main".into())
+        }]
+    );
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.text.contains("rebasing onto main")));
 }

@@ -77,6 +77,33 @@ pub struct Profile {
     pub deny_writes: Vec<PathBuf>,
 }
 
+impl Profile {
+    /// The profile an isolated sandbox (a container or a microVM) runs: no
+    /// grant outside the workspace. Those sandboxes mount only the session's
+    /// tree, its git directory, and Plan mode's directory, so a grant of a host
+    /// path is dropped rather than mounted. A grant inside the tree mounts
+    /// nothing new and stays: it is how `[files]` opens a secret file there.
+    /// The deny lists stay.
+    pub fn without_outside_grants(&self) -> Profile {
+        let inside = |paths: &[PathBuf]| -> Vec<PathBuf> {
+            paths
+                .iter()
+                .filter(|path| path.starts_with(&self.workspace))
+                .cloned()
+                .collect()
+        };
+        Profile {
+            wide_reads: inside(&self.wide_reads),
+            wide_writes: inside(&self.wide_writes),
+            protected_read_files: inside(&self.protected_read_files),
+            protected_write_files: inside(&self.protected_write_files),
+            protected_read_dirs: inside(&self.protected_read_dirs),
+            protected_write_dirs: inside(&self.protected_write_dirs),
+            ..self.clone()
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileError(pub String);
 
@@ -297,6 +324,30 @@ fn inside_workspace(path: &Path, workspace: &Path) -> bool {
 mod tests {
     use super::*;
 
+    fn test_profile(workspace: &Path) -> Profile {
+        Profile {
+            sandboxed: true,
+            write: WriteAccess::ReadWrite,
+            workspace: workspace.to_path_buf(),
+            workspace_floor: false,
+            home: PathBuf::from("/home/ada"),
+            temp_dir: PathBuf::from("/tmp/robi-call"),
+            cwd: workspace.to_path_buf(),
+            network: NetworkMode::Deny,
+            env: Vec::new(),
+            toolchain_reads: Vec::new(),
+            wide_reads: Vec::new(),
+            wide_writes: Vec::new(),
+            extra_writes: Vec::new(),
+            protected_read_files: Vec::new(),
+            protected_write_files: Vec::new(),
+            protected_read_dirs: Vec::new(),
+            protected_write_dirs: Vec::new(),
+            deny_reads: Vec::new(),
+            deny_writes: Vec::new(),
+        }
+    }
+
     #[test]
     fn grant_patterns_parse_and_a_wildcard_does_not() {
         assert_eq!(
@@ -333,5 +384,29 @@ mod tests {
             classify_path(&home.join(".ssh"), home),
             AccessClass::ProtectedDir
         );
+    }
+
+    #[test]
+    fn an_isolated_profile_keeps_only_grants_inside_the_workspace() {
+        let workspace = PathBuf::from("/work/app/.robi/worktrees/0193ab12");
+        let profile = Profile {
+            wide_reads: vec![workspace.join("docs"), PathBuf::from("/work/other")],
+            wide_writes: vec![PathBuf::from("/tmp/out")],
+            protected_read_files: vec![
+                workspace.join("cloud/.env"),
+                PathBuf::from("/work/app/.env"),
+            ],
+            deny_reads: vec![PathBuf::from("/work/secret")],
+            ..test_profile(&workspace)
+        };
+        let isolated = profile.without_outside_grants();
+        assert_eq!(isolated.wide_reads, vec![workspace.join("docs")]);
+        assert!(isolated.wide_writes.is_empty());
+        assert_eq!(
+            isolated.protected_read_files,
+            vec![workspace.join("cloud/.env")]
+        );
+        assert_eq!(isolated.deny_reads, profile.deny_reads);
+        assert_eq!(isolated.workspace, workspace);
     }
 }

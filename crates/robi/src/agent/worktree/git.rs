@@ -839,8 +839,16 @@ pub async fn merge_into(
 }
 
 /// Rebase the tree's branch onto `commit`. Same answer as [`merge_into`].
-pub async fn rebase_onto(worktree: &Path, commit: &str) -> Result<Vec<String>, String> {
-    let args = ["rebase", "--no-autostash", commit];
+pub async fn rebase_onto(
+    worktree: &Path,
+    commit: &str,
+    from: Option<&str>,
+) -> Result<Vec<String>, String> {
+    // With `from`, only the commits after it move: `git rebase --onto commit from`.
+    let args: Vec<&str> = match from {
+        Some(from) => vec!["rebase", "--no-autostash", "--onto", commit, from],
+        None => vec!["rebase", "--no-autostash", commit],
+    };
     let output = run_raw(worktree, &args, &[]).await?;
     if output.exit_code == 0 {
         return Ok(Vec::new());
@@ -1278,9 +1286,134 @@ pub async fn remotes(cwd: &Path) -> Vec<String> {
 /// `git fetch <remote> <branch>`, so `refs/remotes/<remote>/<branch>` is
 /// current. Never prompts: a remote that wants a password fails instead.
 pub async fn fetch(cwd: &Path, remote: &str, branch: &str) -> Result<(), String> {
-    run(cwd, &["fetch", "--quiet", "--no-tags", remote, branch])
+    let env = remote_env();
+    let extra: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    run_env(
+        cwd,
+        &["fetch", "--quiet", "--no-tags", remote, branch],
+        &extra,
+    )
+    .await
+    .map(|_| ())
+}
+
+/// How long a push may take before it is stopped.
+pub const PUSH_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// What a command that talks to a remote needs from the user's environment:
+/// the login shell's `PATH`, for a credential helper such as `gh` or
+/// `git-credential-osxkeychain`, and the SSH agent. Nothing here can prompt.
+pub fn remote_env() -> Vec<(String, String)> {
+    let mut env = vec![("PATH".to_owned(), crate::agent::mcp::login_path())];
+    for key in [
+        "SSH_AUTH_SOCK",
+        "GIT_SSH",
+        "GIT_SSH_COMMAND",
+        "USER",
+        "XDG_CONFIG_HOME",
+        "GH_CONFIG_DIR",
+    ] {
+        if let Ok(value) = std::env::var(key) {
+            env.push((key.to_owned(), value));
+        }
+    }
+    env
+}
+
+/// The push's ending, read from git's words. Robi fetches nothing to decide.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pushed {
+    Done,
+    /// Rejected as not a fast-forward: the remote has commits the local branch
+    /// does not, as after a squash or an amend.
+    NotFastForward(String),
+    /// `--force-with-lease` refused: the remote moved since the last fetch.
+    StaleLease(String),
+}
+
+/// `git push -u <remote> <branch>`, or with `--force-with-lease
+/// --force-if-includes` when `force`. Runs on the host with the user's own
+/// credentials.
+pub async fn push(
+    worktree: &Path,
+    remote: &str,
+    branch: &str,
+    force: bool,
+) -> Result<Pushed, String> {
+    let env = remote_env();
+    let extra: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let refspec = format!("{branch}:refs/heads/{branch}");
+    let mut args = vec!["push", "--porcelain", "-u"];
+    if force {
+        args.extend(["--force-with-lease", "--force-if-includes"]);
+    }
+    args.extend([remote, refspec.as_str()]);
+    let output = run_raw_within(worktree, &args, &extra, PUSH_TIMEOUT).await?;
+    let text = [output.stdout.trim(), output.stderr.trim()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if output.exit_code == 0 {
+        return Ok(Pushed::Done);
+    }
+    match classify_push(&text, force) {
+        Some(refusal) => Ok(refusal),
+        None if text.is_empty() => Err("git push failed".to_owned()),
+        None => Err(text),
+    }
+}
+
+/// Which refusal git's output describes, if it is one robi acts on.
+pub fn classify_push(text: &str, force: bool) -> Option<Pushed> {
+    if text.contains("stale info") {
+        return Some(Pushed::StaleLease(text.to_owned()));
+    }
+    let rejected = text.contains("[rejected]")
+        || text.contains("non-fast-forward")
+        || text.contains("fetch first");
+    (rejected && !force).then(|| Pushed::NotFastForward(text.to_owned()))
+}
+
+/// The URL `remote` names: the forge it is on, whatever `pushurl` says.
+pub async fn remote_url(cwd: &Path, remote: &str) -> Option<String> {
+    run(cwd, &["remote", "get-url", remote])
         .await
-        .map(|_| ())
+        .ok()
+        .map(|out| out.trim().to_owned())
+        .filter(|url| !url.is_empty())
+}
+
+/// Commits on `HEAD` that `reference` does not have.
+pub async fn ahead_of(worktree: &Path, reference: &str) -> Option<usize> {
+    run(
+        worktree,
+        &["rev-list", "--count", &format!("{reference}..HEAD")],
+    )
+    .await
+    .ok()
+    .and_then(|out| out.trim().parse().ok())
+}
+
+/// Each commit's full message beyond `base`, oldest first.
+pub async fn messages_since(worktree: &Path, base: &str) -> Vec<String> {
+    run(
+        worktree,
+        &[
+            "log",
+            "--reverse",
+            "--format=%B%x1e",
+            &format!("{base}..HEAD"),
+        ],
+    )
+    .await
+    .map(|out| {
+        out.split('\u{1e}')
+            .map(|message| message.trim().to_owned())
+            .filter(|message| !message.is_empty())
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 #[cfg(test)]

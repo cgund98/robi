@@ -252,6 +252,12 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
         config.settings_dir,
         Arc::clone(&event_bus),
     ));
+    let change_request_repo: Arc<dyn crate::domain::change_request::ChangeRequestRepository> =
+        Arc::new(
+            crate::adapters::change_request::repo::SqliteChangeRequestRepository::new(Arc::clone(
+                &pool,
+            )),
+        );
     // The worktree harness. It needs the user's home for the setup environment,
     // and the session service to write the row and publish the update.
     let worktrees: Option<Arc<crate::agent::worktree::Worktrees>> =
@@ -265,6 +271,7 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
                     home,
                     notes: Default::default(),
                     hook_failures: Default::default(),
+                    change_requests: Some(Arc::clone(&change_request_repo)),
                 })
             });
     if let Some(worktrees) = &worktrees {
@@ -323,6 +330,24 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
             worktrees: Arc::clone(worktrees),
         })
     });
+    // Push, pull requests, and the state poll. The forge token comes from `gh`
+    // on the host; nothing is stored.
+    let change_requests = worktrees.as_ref().map(|worktrees| {
+        Arc::new(crate::agent::worktree::change_request::ChangeRequests::new(
+            Arc::clone(worktrees),
+            Arc::clone(&change_request_repo),
+            Arc::new(crate::agent::forge::HostForges::new()),
+        ))
+    });
+    let change_request_drafter = change_requests.as_ref().map(|requests| {
+        Arc::new(
+            crate::adapters::change_request::draft::ChangeRequestDrafter {
+                models: Arc::clone(&models),
+                store: Arc::clone(&store),
+                requests: Arc::clone(requests),
+            },
+        )
+    });
     let chat_message_service = Arc::new(ChatMessageService {
         namer: Some(Arc::new(SessionTitler {
             models,
@@ -354,6 +379,11 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
             Arc::clone(&runtime) as Arc<dyn crate::domain::chat_message::runtime::ChatRuntime>,
         );
     }
+    // Asks the forge about open pull requests every
+    // `change_request_poll_seconds`. Whichever process holds the lease polls.
+    if let Some(requests) = &change_requests {
+        Arc::clone(requests).spawn_poll();
+    }
     Ok(AppState {
         workspace_service: Arc::new(WorkspaceService {
             repository: workspaces,
@@ -370,6 +400,8 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
         locks: Arc::clone(&locks) as Arc<dyn Locks>,
         worktrees,
         commit_drafter,
+        change_requests,
+        change_request_drafter,
     })
 }
 

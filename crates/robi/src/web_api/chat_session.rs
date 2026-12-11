@@ -925,6 +925,8 @@ pub(crate) mod tests {
             locks: Arc::new(crate::domain::chat_session::lease::MemoryLocks::new()),
             worktrees: None,
             commit_drafter: None,
+            change_requests: None,
+            change_request_drafter: None,
         }
     }
 

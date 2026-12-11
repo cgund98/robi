@@ -212,6 +212,22 @@ export async function syncWorktree(sessionId: string): Promise<MergeStatus> {
 }
 
 /**
+ * Make `base` (`main`, or a remote branch such as `origin/main`) the branch's
+ * base and rebase onto it. Only the commits after the old base move. A
+ * conflict stops like a merge.
+ */
+export async function changeWorktreeBase(sessionId: string, base: string): Promise<MergeStatus> {
+  const result = await api.POST('/api/v1/chat_sessions/{id}/worktree/base', {
+    params: { path: { id: sessionId } },
+    body: { base }
+  })
+  if (result.data) {
+    return result.data
+  }
+  return fail(result.response, result.error, 'Failed to change the base')
+}
+
+/**
  * Rename the session's branch to a name the user typed. Refused once the
  * branch has been pushed, for a branch that existed before the session, and
  * for a name the branch pattern or another session rules out.

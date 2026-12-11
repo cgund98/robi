@@ -274,7 +274,26 @@ pub enum Action {
     /// `/undo-squash`.
     UndoSquash { session: SessionId },
     /// `/sync`: fetch the base and rebase onto it.
-    SyncBase { session: SessionId },
+    /// `base` changes the base first: only the commits after the old one move.
+    SyncBase {
+        session: SessionId,
+        base: Option<String>,
+    },
+    /// `/push`, or `/push --force` after a refusal the user read.
+    Push { session: SessionId, force: bool },
+    /// `/pr` with nothing after it: draft a title and body to edit.
+    DraftPullRequest { session: SessionId },
+    /// `/pr <title>\n<body>`: push if needed, then link or open.
+    OpenPullRequest {
+        session: SessionId,
+        title: String,
+        body: String,
+    },
+    /// `/pr link <url or number>`.
+    LinkPullRequest {
+        session: SessionId,
+        reference: String,
+    },
 }
 
 /// What an effect produced.
@@ -550,6 +569,26 @@ pub enum ActionOutcome {
     SquashUndone {
         session: SessionId,
     },
+    /// How `/push` ended.
+    Pushed {
+        session: SessionId,
+        outcome: crate::agent::worktree::change_request::PushOutcome,
+        branch: String,
+        remote: String,
+    },
+    /// A drafted pull request, to put back in the field as `/pr`.
+    PullRequestDrafted {
+        session: SessionId,
+        title: String,
+        body: String,
+    },
+    /// A pull request was opened or linked.
+    PullRequestLinked {
+        session: SessionId,
+        number: u64,
+        url: String,
+        state: String,
+    },
     Failed {
         generation: Option<u64>,
         message: String,
@@ -611,6 +650,10 @@ impl Action {
             Action::Squash { .. } => "squash",
             Action::UndoSquash { .. } => "undo squash",
             Action::SyncBase { .. } => "sync with base",
+            Action::Push { .. } => "push",
+            Action::DraftPullRequest { .. } => "draft pull request",
+            Action::OpenPullRequest { .. } => "open pull request",
+            Action::LinkPullRequest { .. } => "link pull request",
         }
     }
 
@@ -751,6 +794,9 @@ impl ActionOutcome {
             ActionOutcome::CommitDrafted { .. } => "drafted".to_owned(),
             ActionOutcome::Committed { outcome, .. } => format!("{outcome:?}"),
             ActionOutcome::SquashUndone { .. } => "undone".to_owned(),
+            ActionOutcome::Pushed { outcome, .. } => format!("{outcome:?}"),
+            ActionOutcome::PullRequestDrafted { .. } => "drafted".to_owned(),
+            ActionOutcome::PullRequestLinked { number, state, .. } => format!("#{number} {state}"),
             ActionOutcome::Failed { message, .. } => message.clone(),
         }
     }

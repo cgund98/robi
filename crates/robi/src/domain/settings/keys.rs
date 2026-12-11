@@ -298,6 +298,41 @@ pub const COMMIT_COAUTHOR_TRAILER: &str = "commit_coauthor_trailer";
 /// Written on the first read of [`COMMIT_COAUTHOR_TRAILER`].
 pub const DEFAULT_COMMIT_COAUTHOR_TRAILER: &str = "off";
 
+/// `on` or `off`. `on` opens new pull requests as drafts. Default `off`.
+pub const CHANGE_REQUEST_DRAFT_DEFAULT: &str = "change_request_draft_default";
+
+/// Written on the first read of [`CHANGE_REQUEST_DRAFT_DEFAULT`].
+pub const DEFAULT_CHANGE_REQUEST_DRAFT_DEFAULT: &str = "off";
+
+/// A URL with `{key}` where a ticket key goes, such as
+/// `https://linear.app/acme/issue/{key}`. The pull request drafter links a
+/// ticket key in the branch name with it. Empty: no link. Not a secret.
+pub const CHANGE_REQUEST_TICKET_URL: &str = "change_request_ticket_url";
+
+/// Seconds between pull request state polls. 0 turns the poll off; otherwise
+/// 30 to 3600. Default 300. A change applies on the next tick.
+pub const CHANGE_REQUEST_POLL_SECONDS: &str = "change_request_poll_seconds";
+
+/// Written on the first read of [`CHANGE_REQUEST_POLL_SECONDS`].
+pub const DEFAULT_CHANGE_REQUEST_POLL_SECONDS: &str = "300";
+
+/// The bounds of a non-zero [`CHANGE_REQUEST_POLL_SECONDS`].
+pub const CHANGE_REQUEST_POLL_RANGE: (u32, u32) = (30, 3600);
+
+/// The poll interval a stored value means: `None` for off.
+pub fn poll_interval(value: Option<&str>) -> Option<std::time::Duration> {
+    let seconds = value
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .unwrap_or(300);
+    if seconds == 0 {
+        return None;
+    }
+    let (low, high) = CHANGE_REQUEST_POLL_RANGE;
+    Some(std::time::Duration::from_secs(u64::from(
+        seconds.clamp(low, high),
+    )))
+}
+
 /// Check a commit style: `single` or `stack`.
 pub fn validate_commit_style(value: &str) -> Result<(), String> {
     match value {
@@ -579,6 +614,18 @@ pub fn known_setting(key: &str) -> Option<KnownSetting> {
         COMMIT_COAUTHOR_TRAILER => Some(KnownSetting {
             secret: false,
             default_value: Some(DEFAULT_COMMIT_COAUTHOR_TRAILER),
+        }),
+        CHANGE_REQUEST_DRAFT_DEFAULT => Some(KnownSetting {
+            secret: false,
+            default_value: Some(DEFAULT_CHANGE_REQUEST_DRAFT_DEFAULT),
+        }),
+        CHANGE_REQUEST_TICKET_URL => Some(KnownSetting {
+            secret: false,
+            default_value: None,
+        }),
+        CHANGE_REQUEST_POLL_SECONDS => Some(KnownSetting {
+            secret: false,
+            default_value: Some(DEFAULT_CHANGE_REQUEST_POLL_SECONDS),
         }),
         _ => None,
     }

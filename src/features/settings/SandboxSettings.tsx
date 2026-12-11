@@ -48,6 +48,9 @@ export function SandboxSettings() {
   const [mergeStrategy, setMergeStrategy] = createSignal('rebase')
   const [commitStyle, setCommitStyle] = createSignal('stack')
   const [coauthor, setCoauthor] = createSignal('off')
+  const [prDraft, setPrDraft] = createSignal('off')
+  const [ticketUrl, setTicketUrl] = createSignal('')
+  const [pollSeconds, setPollSeconds] = createSignal('')
   const [error, setError] = createSignal<string | null>(null)
   const saved = {
     read: '',
@@ -60,7 +63,9 @@ export function SandboxSettings() {
     cpus: '',
     pidsLimit: '',
     idleDays: '',
-    branchPattern: ''
+    branchPattern: '',
+    ticketUrl: '',
+    pollSeconds: ''
   }
 
   createEffect(() => {
@@ -84,7 +89,10 @@ export function SandboxSettings() {
           strategySetting,
           patternSetting,
           styleSetting,
-          trailerSetting
+          trailerSetting,
+          prDraftSetting,
+          ticketSetting,
+          pollSetting
         ] = await getSettings([
           SETTING_KEYS.sandboxMechanism,
           SETTING_KEYS.sandboxProjectFiles,
@@ -102,7 +110,10 @@ export function SandboxSettings() {
           SETTING_KEYS.worktreeMergeStrategy,
           SETTING_KEYS.worktreeBranchPattern,
           SETTING_KEYS.worktreeCommitStyle,
-          SETTING_KEYS.commitCoauthorTrailer
+          SETTING_KEYS.commitCoauthorTrailer,
+          SETTING_KEYS.changeRequestDraftDefault,
+          SETTING_KEYS.changeRequestTicketUrl,
+          SETTING_KEYS.changeRequestPollSeconds
         ])
         if (cancelled) {
           return
@@ -135,6 +146,11 @@ export function SandboxSettings() {
         setMergeStrategy(strategy === 'merge' || strategy === 'squash' ? strategy : 'rebase')
         setCommitStyle(styleSetting.value === 'single' ? 'single' : 'stack')
         setCoauthor(trailerSetting.value === 'on' ? 'on' : 'off')
+        setPrDraft(prDraftSetting.value === 'on' ? 'on' : 'off')
+        saved.ticketUrl = ticketSetting.value ?? ''
+        setTicketUrl(saved.ticketUrl)
+        saved.pollSeconds = pollSetting.value ?? ''
+        setPollSeconds(saved.pollSeconds)
         setMechanism(
           mechanismSetting.value === 'container' || mechanismSetting.value === 'microvm'
             ? mechanismSetting.value
@@ -472,6 +488,49 @@ export function SandboxSettings() {
             value={coauthor()}
             onSelect={(next) =>
               void saveChoice(SETTING_KEYS.commitCoauthorTrailer, next, coauthor(), setCoauthor)
+            }
+          />
+          <SegmentRow
+            label="Open pull requests as drafts"
+            hint="What the Open pull request dialog starts on. You can change it for each one."
+            ariaLabel="Open pull requests as drafts"
+            options={TRAILER}
+            value={prDraft()}
+            onSelect={(next) =>
+              void saveChoice(SETTING_KEYS.changeRequestDraftDefault, next, prDraft(), setPrDraft)
+            }
+          />
+          <TextRow
+            label="Ticket link"
+            hint="A URL with `{key}` where a ticket key goes, such as `https://linear.app/acme/issue/{key}`. A drafted pull request links the key at the start of the branch name. Empty means no link."
+            ariaLabel="Ticket link pattern"
+            placeholder="No link"
+            value={ticketUrl()}
+            onInput={setTicketUrl}
+            onBlur={() =>
+              void savePaths(
+                SETTING_KEYS.changeRequestTicketUrl,
+                ticketUrl(),
+                'ticketUrl',
+                setTicketUrl
+              )
+            }
+          />
+          <NumberRow
+            label="Check pull requests every"
+            hint="How often robi asks GitHub whether an open pull request merged or closed, for chats used in the last day. 30 to 3600; 0 turns the check off. The token comes from `gh auth token`; robi stores none."
+            ariaLabel="Seconds between pull request checks"
+            unit="seconds"
+            placeholder="300"
+            value={pollSeconds()}
+            onInput={setPollSeconds}
+            onBlur={() =>
+              void saveText(
+                SETTING_KEYS.changeRequestPollSeconds,
+                pollSeconds(),
+                'pollSeconds',
+                setPollSeconds
+              )
             }
           />
         </div>

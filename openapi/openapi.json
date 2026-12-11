@@ -176,6 +176,247 @@
         }
       }
     },
+    "/api/v1/chat_sessions/{id}/change_request": {
+      "get": {
+        "tags": [
+          "change_request"
+        ],
+        "operationId": "change_request_status",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The branch's remote, whether gh can reach its forge, and the stored pull request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestStatusBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The session has no ready worktree"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "change_request"
+        ],
+        "operationId": "open_change_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pushed if needed, then linked the branch's open pull request or opened one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No title"
+          },
+          "409": {
+            "description": "Already open, gh not signed in, the remote is not on GitHub, the push needs force, or GitHub refused"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/change_request/draft": {
+      "post": {
+        "tags": [
+          "change_request"
+        ],
+        "operationId": "draft_change_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A suggested title and body that fill the repository's template. Nothing is sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestDraftBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No commits beyond the base, or the model gave no draft in time"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/change_request/link": {
+      "post": {
+        "tags": [
+          "change_request"
+        ],
+        "operationId": "link_change_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Linked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a pull request on this repository, or for another branch"
+          },
+          "404": {
+            "description": "No such pull request"
+          },
+          "409": {
+            "description": "Already open, or gh not signed in"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/change_request/push": {
+      "post": {
+        "tags": [
+          "change_request"
+        ],
+        "operationId": "push_branch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushBranch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pushed, or refused as not a fast-forward with `needs_force`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushResultBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Uncommitted changes, a turn or merge running, no remote, a refused lease, or git failed"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/change_request/refresh": {
+      "post": {
+        "tags": [
+          "change_request"
+        ],
+        "operationId": "refresh_change_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Asked the forge for the pull request's state, or found the branch's open one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestStatusBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The session has no ready worktree"
+          }
+        }
+      }
+    },
     "/api/v1/chat_sessions/{id}/compact": {
       "post": {
         "tags": [
@@ -534,6 +775,53 @@
           },
           "404": {
             "description": "The session has no worktree"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/worktree/base": {
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "change_worktree_base",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeBase"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Rebased onto the new base, or stopped on a conflict like a merge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeStatusBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An empty base"
+          },
+          "409": {
+            "description": "Not a branch here, uncommitted changes, a merge already running, or the fetch failed"
           }
         }
       }
@@ -2028,6 +2316,185 @@
           }
         }
       },
+      "ChangeBase": {
+        "type": "object",
+        "description": "A new base for the session's branch: a local branch such as `main`, or a\nremote one such as `origin/main`.",
+        "required": [
+          "base"
+        ],
+        "properties": {
+          "base": {
+            "type": "string"
+          }
+        }
+      },
+      "ChangeRequestBody": {
+        "type": "object",
+        "description": "A stored change request.",
+        "required": [
+          "forge",
+          "host",
+          "project",
+          "number",
+          "url",
+          "source_branch",
+          "target_branch",
+          "title",
+          "state"
+        ],
+        "properties": {
+          "forge": {
+            "type": "string",
+            "description": "`github`."
+          },
+          "host": {
+            "type": "string"
+          },
+          "last_synced_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "project": {
+            "type": "string",
+            "description": "`owner/repo`."
+          },
+          "source_branch": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "`draft`, `open`, `merged`, or `closed`."
+          },
+          "target_branch": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ChangeRequestDraftBody": {
+        "type": "object",
+        "required": [
+          "title",
+          "body",
+          "target"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ChangeRequestStatusBody": {
+        "type": "object",
+        "description": "The branch's place on its remote and the session's change request.",
+        "required": [
+          "branch",
+          "noun",
+          "pushed",
+          "ahead",
+          "uncommitted",
+          "default_target",
+          "draft_default"
+        ],
+        "properties": {
+          "ahead": {
+            "type": "integer",
+            "description": "Local commits the remote branch does not have.",
+            "minimum": 0
+          },
+          "branch": {
+            "type": "string"
+          },
+          "change_request": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChangeRequestBody",
+                "description": "The latest change request, open or not."
+              }
+            ]
+          },
+          "default_target": {
+            "type": "string"
+          },
+          "draft_default": {
+            "type": "boolean"
+          },
+          "forge": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`github` when `gh` can reach the remote's host."
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "noun": {
+            "type": "string",
+            "description": "What the forge calls a change request: `pull request`."
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pushed": {
+            "type": "boolean",
+            "description": "The branch exists on the remote."
+          },
+          "remote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The remote a push goes to. Absent when the repository has none."
+          },
+          "unavailable": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the pull request actions are off. Push works without them."
+          },
+          "unavailable_fix": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The command that fixes `unavailable`, such as `gh auth login --hostname github.com`."
+          },
+          "uncommitted": {
+            "type": "integer",
+            "description": "Changed files not committed. Push asks for a commit first.",
+            "minimum": 0
+          }
+        }
+      },
       "ChangedFileBody": {
         "type": "object",
         "description": "One uncommitted path.",
@@ -2862,6 +3329,18 @@
           }
         }
       },
+      "LinkChangeRequest": {
+        "type": "object",
+        "required": [
+          "reference"
+        ],
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "A pull request URL, `#123`, or `123`. It must be for this branch."
+          }
+        }
+      },
       "McpConfig": {
         "type": "object",
         "description": "The MCP JSON files for one workspace. Text is the file on disk. Secrets are not resolved.",
@@ -3238,6 +3717,37 @@
           }
         }
       },
+      "OpenChangeRequest": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "draft": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Defaults to `change_request_draft_default`."
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch to merge into. Defaults to the base's branch on the remote."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "OpenPath": {
         "type": "object",
         "properties": {
@@ -3296,6 +3806,45 @@
           "registered": {
             "type": "boolean",
             "description": "Git still lists it as a worktree."
+          }
+        }
+      },
+      "PushBranch": {
+        "type": "object",
+        "properties": {
+          "force": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Force with `--force-with-lease --force-if-includes`. The user confirmed\na force push for this one push; robi never forces on its own."
+          }
+        }
+      },
+      "PushResultBody": {
+        "type": "object",
+        "required": [
+          "pushed",
+          "needs_force",
+          "status"
+        ],
+        "properties": {
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Git's words, when it refused."
+          },
+          "needs_force": {
+            "type": "boolean",
+            "description": "The remote has commits the branch does not, as after a squash. Ask the\nuser before pushing again with `force`."
+          },
+          "pushed": {
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ChangeRequestStatusBody"
           }
         }
       },

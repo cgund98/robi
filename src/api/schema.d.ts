@@ -36,6 +36,86 @@ export interface paths {
         patch: operations["update_chat_session"];
         trace?: never;
     };
+    "/api/v1/chat_sessions/{id}/change_request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["change_request_status"];
+        put?: never;
+        post: operations["open_change_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/change_request/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["draft_change_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/change_request/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["link_change_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/change_request/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["push_branch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/change_request/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["refresh_change_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat_sessions/{id}/compact": {
         parameters: {
             query?: never;
@@ -142,6 +222,22 @@ export interface paths {
         get: operations["get_worktree"];
         put?: never;
         post: operations["decide_worktree"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/worktree/base": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["change_worktree_base"];
         delete?: never;
         options?: never;
         head?: never;
@@ -689,6 +785,60 @@ export interface components {
             display_name: string;
             id: string;
         };
+        /**
+         * @description A new base for the session's branch: a local branch such as `main`, or a
+         *     remote one such as `origin/main`.
+         */
+        ChangeBase: {
+            base: string;
+        };
+        /** @description A stored change request. */
+        ChangeRequestBody: {
+            /** @description `github`. */
+            forge: string;
+            host: string;
+            last_synced_at?: string | null;
+            /** Format: int64 */
+            number: number;
+            /** @description `owner/repo`. */
+            project: string;
+            source_branch: string;
+            /** @description `draft`, `open`, `merged`, or `closed`. */
+            state: string;
+            target_branch: string;
+            title: string;
+            url: string;
+        };
+        ChangeRequestDraftBody: {
+            body: string;
+            target: string;
+            title: string;
+        };
+        /** @description The branch's place on its remote and the session's change request. */
+        ChangeRequestStatusBody: {
+            /** @description Local commits the remote branch does not have. */
+            ahead: number;
+            branch: string;
+            change_request?: null | components["schemas"]["ChangeRequestBody"];
+            default_target: string;
+            draft_default: boolean;
+            /** @description `github` when `gh` can reach the remote's host. */
+            forge?: string | null;
+            host?: string | null;
+            /** @description What the forge calls a change request: `pull request`. */
+            noun: string;
+            project?: string | null;
+            /** @description The branch exists on the remote. */
+            pushed: boolean;
+            /** @description The remote a push goes to. Absent when the repository has none. */
+            remote?: string | null;
+            /** @description Why the pull request actions are off. Push works without them. */
+            unavailable?: string | null;
+            /** @description The command that fixes `unavailable`, such as `gh auth login --hostname github.com`. */
+            unavailable_fix?: string | null;
+            /** @description Changed files not committed. Push asks for a commit first. */
+            uncommitted: number;
+        };
         /** @description One uncommitted path. */
         ChangedFileBody: {
             path: string;
@@ -988,6 +1138,10 @@ export interface components {
             job: string;
             session_id: string;
         };
+        LinkChangeRequest: {
+            /** @description A pull request URL, `#123`, or `123`. It must be for this branch. */
+            reference: string;
+        };
         /** @description The MCP JSON files for one workspace. Text is the file on disk. Secrets are not resolved. */
         McpConfig: {
             /** @description True when the stored project hash matches the file's current bytes. */
@@ -1103,6 +1257,14 @@ export interface components {
             ask?: null | components["schemas"]["ModeOverridePatch"];
             plan?: null | components["schemas"]["ModeOverridePatch"];
         };
+        OpenChangeRequest: {
+            body?: string | null;
+            /** @description Defaults to `change_request_draft_default`. */
+            draft?: boolean | null;
+            /** @description The branch to merge into. Defaults to the base's branch on the remote. */
+            target?: string | null;
+            title: string;
+        };
         OpenPath: {
             /** @description Open with this editor instead of the `editor` setting. */
             editor?: string | null;
@@ -1127,6 +1289,24 @@ export interface components {
             path: string;
             /** @description Git still lists it as a worktree. */
             registered: boolean;
+        };
+        PushBranch: {
+            /**
+             * @description Force with `--force-with-lease --force-if-includes`. The user confirmed
+             *     a force push for this one push; robi never forces on its own.
+             */
+            force?: boolean | null;
+        };
+        PushResultBody: {
+            /** @description Git's words, when it refused. */
+            message?: string | null;
+            /**
+             * @description The remote has commits the branch does not, as after a squash. Ask the
+             *     user before pushing again with `force`.
+             */
+            needs_force: boolean;
+            pushed: boolean;
+            status: components["schemas"]["ChangeRequestStatusBody"];
         };
         /** @description A new name for the session's branch, used as typed. */
         RenameBranch: {
@@ -1573,6 +1753,219 @@ export interface operations {
             };
         };
     };
+    change_request_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The branch's remote, whether gh can reach its forge, and the stored pull request */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeRequestStatusBody"];
+                };
+            };
+            /** @description The session has no ready worktree */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    open_change_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Pushed if needed, then linked the branch's open pull request or opened one */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeRequestBody"];
+                };
+            };
+            /** @description No title */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Already open, gh not signed in, the remote is not on GitHub, the push needs force, or GitHub refused */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    draft_change_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A suggested title and body that fill the repository's template. Nothing is sent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeRequestDraftBody"];
+                };
+            };
+            /** @description No commits beyond the base, or the model gave no draft in time */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    link_change_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Linked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeRequestBody"];
+                };
+            };
+            /** @description Not a pull request on this repository, or for another branch */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such pull request */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Already open, or gh not signed in */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    push_branch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushBranch"];
+            };
+        };
+        responses: {
+            /** @description Pushed, or refused as not a fast-forward with `needs_force` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushResultBody"];
+                };
+            };
+            /** @description Uncommitted changes, a turn or merge running, no remote, a refused lease, or git failed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    refresh_change_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asked the forge for the pull request's state, or found the branch's open one */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeRequestStatusBody"];
+                };
+            };
+            /** @description The session has no ready worktree */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     compact_session: {
         parameters: {
             query?: never;
@@ -1854,6 +2247,47 @@ export interface operations {
             };
             /** @description The session has no worktree */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    change_worktree_base: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeBase"];
+            };
+        };
+        responses: {
+            /** @description Rebased onto the new base, or stopped on a conflict like a merge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeStatusBody"];
+                };
+            };
+            /** @description An empty base */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a branch here, uncommitted changes, a merge already running, or the fetch failed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

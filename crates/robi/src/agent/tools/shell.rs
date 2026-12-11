@@ -43,6 +43,11 @@ const READ_WRITE_DESCRIPTION: &str = "Run a command in the workspace. The comman
 
 const READ_ONLY_DESCRIPTION: &str = "Run a command in the workspace, read-only. The command is sandboxed: it can read the workspace, and it cannot write the workspace or .git, read the home directory, or reach the network. cwd must stay inside the workspace. There is no write_paths and no unsandboxed in this mode: a command that writes a file fails inside the sandbox, so ask the user to switch to Agent if a change is needed. git status, git diff, git log, grep, sed, find, and cat all work. Build and test commands write to target/ and are refused; verify in Agent mode.";
 
+/// The writable shell in a container or microVM session. Those sandboxes mount
+/// nothing from the host beyond the session's tree, so there is no
+/// `read_paths` or `write_paths`.
+const ISOLATED_DESCRIPTION: &str = "Run a command in the workspace. The command runs in an isolated sandbox: it can read and write the workspace, and nothing else on the host is visible to it. cwd must stay inside the workspace. Set unsandboxed to true when it needs the home directory, a logged-in CLI, or any path outside the workspace. Set network to unrestricted when it needs the network. Those calls wait for approval.";
+
 /// Plan mode's shell: read-only except the plans directory, which is the one
 /// place a plan may be written.
 const PLAN_DESCRIPTION: &str = "Run a command in the workspace, read-only except .robi/plans. The command is sandboxed: it can read the workspace, and the only directory it can write is .robi/plans, where a plan and its TODO.md go. It cannot write the rest of the workspace or .git, read the home directory, or reach the network. cwd must stay inside the workspace. There is no write_paths and no unsandboxed in this mode: a write anywhere but .robi/plans fails inside the sandbox, so ask the user to switch to Agent for any other change. git status, git diff, git log, grep, sed, find, and cat all work. Build and test commands write to target/ and are refused; verify in Agent mode.";
@@ -50,11 +55,24 @@ const PLAN_DESCRIPTION: &str = "Run a command in the workspace, read-only except
 pub struct Shell {
     ctx: Arc<ToolContext>,
     access: ShellAccess,
+    /// A container or microVM session: no path grants, so no `read_paths`
+    /// or `write_paths`.
+    isolated: bool,
 }
 
 impl Shell {
     pub fn new(ctx: Arc<ToolContext>, access: ShellAccess) -> Self {
-        Self { ctx, access }
+        Self {
+            ctx,
+            access,
+            isolated: false,
+        }
+    }
+
+    /// Drops the path grants for a container or microVM session.
+    pub fn isolated(mut self, isolated: bool) -> Self {
+        self.isolated = isolated;
+        self
     }
 
     fn read_only(&self) -> bool {
@@ -67,6 +85,35 @@ impl Shell {
     /// Plan mode: read-only except `.robi/plans`.
     fn plan_read_only(&self) -> bool {
         self.access == ShellAccess::PlanReadOnly
+    }
+
+    /// The schema before an isolated session drops the path grants.
+    fn full_parameters(&self) -> Value {
+        if self.read_only() {
+            return json!({
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "Shell command to run."},
+                    "cwd": {"type": "string", "description": "Working directory inside the workspace. Defaults to the workspace root."},
+                    "read_paths": {"type": "array", "items": {"type": "string"}, "description": "Extra files or directories to read. The user must approve the call."},
+                },
+                "required": ["command"],
+                "additionalProperties": false
+            });
+        }
+        json!({
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "description": "Shell command to run."},
+                "cwd": {"type": "string", "description": "Working directory inside the workspace. Defaults to the workspace root."},
+                "unsandboxed": {"type": "boolean", "description": "Run without the sandbox. The user must approve the call."},
+                "read_paths": {"type": "array", "items": {"type": "string"}, "description": "Extra files or directories to read. The user must approve the call."},
+                "write_paths": {"type": "array", "items": {"type": "string"}, "description": "Extra files or directories to write. The user must approve the call."},
+                "network": {"type": "string", "enum": ["deny", "unrestricted"], "description": "deny is the default. unrestricted waits for approval and keeps the filesystem sandbox."}
+            },
+            "required": ["command"],
+            "additionalProperties": false
+        })
     }
 }
 
@@ -96,37 +143,22 @@ impl Tool for Shell {
             PLAN_DESCRIPTION
         } else if self.read_only() {
             READ_ONLY_DESCRIPTION
+        } else if self.isolated {
+            ISOLATED_DESCRIPTION
         } else {
             READ_WRITE_DESCRIPTION
         }
     }
 
     fn parameters(&self) -> Value {
-        if self.read_only() {
-            return json!({
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string", "description": "Shell command to run."},
-                    "cwd": {"type": "string", "description": "Working directory inside the workspace. Defaults to the workspace root."},
-                    "read_paths": {"type": "array", "items": {"type": "string"}, "description": "Extra files or directories to read. The user must approve the call."},
-                },
-                "required": ["command"],
-                "additionalProperties": false
-            });
+        let mut schema = self.full_parameters();
+        if self.isolated {
+            if let Some(properties) = schema["properties"].as_object_mut() {
+                properties.remove("read_paths");
+                properties.remove("write_paths");
+            }
         }
-        json!({
-            "type": "object",
-            "properties": {
-                "command": {"type": "string", "description": "Shell command to run."},
-                "cwd": {"type": "string", "description": "Working directory inside the workspace. Defaults to the workspace root."},
-                "unsandboxed": {"type": "boolean", "description": "Run without the sandbox. The user must approve the call."},
-                "read_paths": {"type": "array", "items": {"type": "string"}, "description": "Extra files or directories to read. The user must approve the call."},
-                "write_paths": {"type": "array", "items": {"type": "string"}, "description": "Extra files or directories to write. The user must approve the call."},
-                "network": {"type": "string", "enum": ["deny", "unrestricted"], "description": "deny is the default. unrestricted waits for approval and keeps the filesystem sandbox."}
-            },
-            "required": ["command"],
-            "additionalProperties": false
-        })
+        schema
     }
 
     fn concurrency(&self) -> Concurrency {
@@ -142,6 +174,11 @@ impl Tool for Shell {
             return ApprovalDecision::AllowImmediately;
         }
         if network_mode(&args.network).is_err() {
+            return ApprovalDecision::AllowImmediately;
+        }
+        // `execute` refuses path grants in an isolated session; a card for a
+        // call that fails anyway asks the user for nothing.
+        if self.isolated && (!args.read_paths.is_empty() || !args.write_paths.is_empty()) {
             return ApprovalDecision::AllowImmediately;
         }
         if self.read_only() && args.network.as_deref() == Some("unrestricted") {
@@ -240,6 +277,13 @@ impl Tool for Shell {
         let command = args.command.trim();
         if command.is_empty() {
             return Err(ToolError::InvalidArgs("command is required".into()));
+        }
+        if self.isolated && (!args.read_paths.is_empty() || !args.write_paths.is_empty()) {
+            return Err(ToolError::InvalidArgs(
+                "this session's sandbox is isolated: read_paths and write_paths are not available. \
+                 Set unsandboxed to true for a path outside the workspace."
+                    .into(),
+            ));
         }
         if self.read_only() {
             // Refuse the escalation keys outright. The OS profile is the real
@@ -540,7 +584,7 @@ impl Tool for Shell {
             payload["notice"] = json!(notice);
         }
         if profile.sandboxed {
-            if let Some(hint) = blocked_hint(&output.stderr, &self.ctx.root) {
+            if let Some(hint) = blocked_hint(&output.stderr, &self.ctx.root, self.isolated) {
                 let hint = if self.plan_read_only() {
                     format!(
                         "{hint} This mode is read-only except `.robi/plans`: only a plan file may be written there. Ask the user to switch to Agent for any other change."
@@ -646,7 +690,7 @@ impl Drop for TempDir {
     }
 }
 
-fn blocked_hint(stderr: &str, root: &std::path::Path) -> Option<String> {
+fn blocked_hint(stderr: &str, root: &std::path::Path, isolated: bool) -> Option<String> {
     let mut paths = Vec::new();
     for line in stderr.lines() {
         if !(line.contains("Operation not permitted") || line.contains("Permission denied")) {
@@ -664,7 +708,11 @@ fn blocked_hint(stderr: &str, root: &std::path::Path) -> Option<String> {
     {
         return None;
     }
-    let retry = "Call shell again with that path in read_paths or write_paths, or set unsandboxed to true. Those calls wait for approval.";
+    let retry = if isolated {
+        "This session's sandbox is isolated and shows only the workspace. Set unsandboxed to true if the command needs that path; that call waits for approval."
+    } else {
+        "Call shell again with that path in read_paths or write_paths, or set unsandboxed to true. Those calls wait for approval."
+    };
     if paths.is_empty() {
         return Some(format!("The sandbox blocked a path. {retry}"));
     }
@@ -1311,16 +1359,45 @@ mod tests {
         let hint = blocked_hint(
             "cat: /work/app/apps/web/.env.local: Operation not permitted",
             root,
+            false,
         )
         .unwrap();
         assert!(hint.contains("apps/web/.env.local is hidden"), "{hint}");
         assert!(hint.contains("[files].allow_read"), "{hint}");
 
-        let container = blocked_hint("cat: /workspace/.env: Permission denied", root).unwrap();
+        let container =
+            blocked_hint("cat: /workspace/.env: Permission denied", root, false).unwrap();
         assert!(container.contains(".env is hidden"), "{container}");
 
-        let plain = blocked_hint("touch: /etc/hosts: Operation not permitted", root).unwrap();
+        let plain =
+            blocked_hint("touch: /etc/hosts: Operation not permitted", root, false).unwrap();
         assert!(!plain.contains("[files]"), "{plain}");
+    }
+
+    #[tokio::test]
+    async fn an_isolated_shell_refuses_path_grants() {
+        let harness = harness().await;
+        let tool = Shell::new(Arc::clone(&harness.ctx), ShellAccess::ReadWrite).isolated(true);
+        assert!(!tool.description().contains("read_paths"));
+        let err = tool
+            .execute(
+                json!({"command": "cat ../other/notes", "read_paths": ["../other"]}),
+                ToolRun::new(CancellationToken::new()),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ToolError::InvalidArgs(ref msg) if msg.contains("isolated")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn an_isolated_hint_does_not_offer_read_paths() {
+        let root = std::path::Path::new("/work/app");
+        let hint = blocked_hint("cat: /etc/hosts: Permission denied", root, true).unwrap();
+        assert!(!hint.contains("read_paths"), "{hint}");
+        assert!(hint.contains("unsandboxed"), "{hint}");
     }
 
     #[test]

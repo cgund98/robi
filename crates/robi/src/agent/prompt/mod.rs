@@ -99,6 +99,9 @@ pub struct SessionPrompt<'a> {
     /// `sandbox_mechanism = "container"`. The container mounts the workspace at
     /// `/workspace`, so the prompt names that path instead of the host one.
     pub container_sandbox: bool,
+    /// The worktree session's git block: branch, base, commit style, the open
+    /// pull request, and the rule that robi does git. `None` outside a tree.
+    pub git: Option<String>,
 }
 
 /// Built-in prompt, then the user setting, then global files, then the
@@ -148,9 +151,26 @@ pub fn assemble_session(input: SessionPrompt<'_>) -> String {
     if let Some(body) = crate::agent::skills::catalog_block(&skills) {
         assembler = assembler.source(SkillCatalog { body });
     }
+    if let Some(body) = input.git {
+        assembler = assembler.source(GitBlock { body });
+    }
     assembler = assembler.source(ShellEditing);
     assembler = assembler.source(ModePrefix { mode: input.mode });
     assembler.render()
+}
+
+/// The worktree session's git facts and rule, wrapped as `<git>`.
+struct GitBlock {
+    body: String,
+}
+
+impl PromptSource for GitBlock {
+    fn load(&self) -> Option<PromptBlock> {
+        Some(PromptBlock {
+            tag: Some("git"),
+            body: format!("<git>\n{}\n</git>", self.body.trim()),
+        })
+    }
 }
 
 /// The skill catalog, already wrapped.
@@ -256,6 +276,7 @@ mod tests {
             mode: AgentMode::Ask,
             max_bytes: DEFAULT_MAX_BYTES,
             container_sandbox: false,
+            git: None,
         });
 
         let settings = prompt.find("from settings").unwrap();
@@ -294,6 +315,7 @@ mod tests {
             mode: AgentMode::Agent,
             max_bytes: DEFAULT_MAX_BYTES,
             container_sandbox: false,
+            git: None,
         });
         assert!(prompt.contains("used"));
         assert!(!prompt.contains("ignored"));
@@ -373,6 +395,7 @@ mod tests {
             mode: AgentMode::Agent,
             max_bytes: DEFAULT_MAX_BYTES,
             container_sandbox: true,
+            git: None,
         });
         // The host path is not mounted at that path inside the container, so
         // naming it invites a `cd` that fails.
@@ -392,6 +415,7 @@ mod tests {
             mode: AgentMode::Agent,
             max_bytes: DEFAULT_MAX_BYTES,
             container_sandbox: false,
+            git: None,
         });
         assert!(prompt.contains("<cwd>"));
         assert!(!prompt.contains("/workspace"));
@@ -409,6 +433,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_worktree_session_gets_the_git_block_before_the_shell_hints() {
+        let registry = ToolRegistry::new();
+        let prompt = assemble_session(SessionPrompt {
+            tools: &registry,
+            user_prompt: None,
+            config_dir: None,
+            workspace: None,
+            mode: AgentMode::Agent,
+            max_bytes: DEFAULT_MAX_BYTES,
+            container_sandbox: false,
+            git: Some("Branch: ENG-1\n\nRobi manages git for this session.".into()),
+        });
+        let git = prompt.find("<git>\nBranch: ENG-1").expect("git block");
+        assert!(prompt[git..].contains("Robi manages git for this session.\n</git>"));
+        assert!(git < prompt.find("<shell_editing>").unwrap());
+        assert!(!prompt_for(AgentMode::Agent, &[]).contains("<git>"));
+    }
+
     fn prompt_for(mode: AgentMode, tools: &[(&'static str, &'static str)]) -> String {
         let registry = ToolRegistry::new();
         for (name, description) in tools {
@@ -424,6 +467,7 @@ mod tests {
             mode,
             max_bytes: DEFAULT_MAX_BYTES,
             container_sandbox: false,
+            git: None,
         })
     }
 }

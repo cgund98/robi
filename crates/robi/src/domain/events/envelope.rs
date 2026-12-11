@@ -32,6 +32,9 @@ pub const SESSION_DELETED: &str = "robi.session.v1.deleted";
 pub const SESSION_WORKTREE: &str = "robi.session.v1.worktree";
 /// A step of a session delete or a worktree removal started.
 pub const SESSION_CLEANUP: &str = "robi.session.v1.cleanup";
+/// A session's change request was opened, linked, pushed to, or changed state
+/// on its forge. Carries the state and number; the front ends read the rest.
+pub const SESSION_CHANGE_REQUEST: &str = "robi.session.v1.change_request";
 pub const APP_SOURCE: &str = "robi/app";
 pub const APP_SUBJECT: &str = "app";
 pub const APP_ERROR: &str = "robi.app.v1.error";
@@ -48,6 +51,7 @@ pub const SESSION_FILTER_EXCEPTIONS: &[&str] = &[
     SESSION_DELETED,
     SESSION_WORKTREE,
     SESSION_CLEANUP,
+    SESSION_CHANGE_REQUEST,
     APP_ERROR,
     TURN_STARTED,
     TURN_FINISHED,
@@ -72,6 +76,7 @@ pub const AGENT_EVENT_TYPES: &[&str] = &[
     SESSION_DELETED,
     SESSION_WORKTREE,
     SESSION_CLEANUP,
+    SESSION_CHANGE_REQUEST,
     APP_ERROR,
     MCP_STATUS,
 ];
@@ -208,6 +213,26 @@ impl EventEnvelope {
             }),
         )
         .expect("worktree progress payload")
+    }
+
+    /// A session's change request moved: opened, linked, pushed, or a new
+    /// state from the forge. `state` is absent after a push with no request.
+    pub fn session_change_request(
+        session: SessionId,
+        state: Option<&str>,
+        number: Option<u64>,
+    ) -> Self {
+        EventEnvelope::from_payload(
+            SESSION_SOURCE,
+            SESSION_CHANGE_REQUEST,
+            session.to_string(),
+            json!({
+                "session_id": session.to_string(),
+                "state": state,
+                "number": number,
+            }),
+        )
+        .expect("change request payload")
     }
 
     /// A delete or a worktree removal started a step. Progress only.

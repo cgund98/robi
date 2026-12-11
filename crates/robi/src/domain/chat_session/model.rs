@@ -472,6 +472,11 @@ pub struct MergeRequest {
     /// no check; `target` is its short name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_ref: Option<String>,
+    /// Set when a sync changes the base: the old base commit. Only the commits
+    /// after it are rebased (`git rebase --onto`), so a base branch that was
+    /// squash-merged and deleted is not replayed onto the new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_from: Option<String>,
 }
 
 impl MergeRequest {

@@ -61,6 +61,9 @@ pub enum Resource {
     /// One pass of the idle worktree job, across every workspace. Whichever
     /// process takes it runs the pass; the others skip theirs.
     WorktreePrune,
+    /// One pass of the change request poll. Whichever process takes it asks
+    /// the forge; the others skip theirs.
+    ForgeSync,
 }
 
 impl Resource {
@@ -75,6 +78,7 @@ impl Resource {
             Self::Settings => "the settings files".to_owned(),
             Self::WorkspaceMerge(_) => "a merge in this workspace".to_owned(),
             Self::WorktreePrune => "the idle worktree job".to_owned(),
+            Self::ForgeSync => "the pull request poll".to_owned(),
         }
     }
 }
@@ -345,6 +349,7 @@ pub fn lock_path(settings_dir: &Path, resource: &Resource) -> PathBuf {
         Resource::Settings => root.join("settings.lock"),
         Resource::WorkspaceMerge(id) => root.join("merges").join(format!("{id}.lock")),
         Resource::WorktreePrune => root.join("worktree-prune.lock"),
+        Resource::ForgeSync => root.join("forge-sync.lock"),
     }
 }
 

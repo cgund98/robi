@@ -82,11 +82,28 @@
   }
 }
 
+/* A zero-height anchor under the window bar. The notices float from it over
+   the transcript, so one appearing or clearing never moves the page. */
+.noticeAnchor {
+  position: relative;
+  z-index: 5;
+  height: 0;
+}
+
 .noticeStack {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   margin: var(--space-3) var(--space-6) 0;
+  pointer-events: none;
+}
+
+.noticeStack > * {
+  pointer-events: auto;
 }
 
 .transcriptNotices {
@@ -112,6 +129,11 @@
 }
 
 .noticeSession {
+  color: var(--ink);
+}
+
+/* A passing status note: the error banner's shape in plain ink. */
+.status {
   color: var(--ink);
 }
 

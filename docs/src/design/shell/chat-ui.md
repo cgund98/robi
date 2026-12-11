@@ -171,8 +171,13 @@ session. Because the message is stored per session, opening a chat whose turn fa
 later shows it. The message, and every other shell error, is also kept in memory and
 listed under Settings → Audit log until Robi restarts. That page also lists the last 250 API calls, newest first, 50 per page, with method, OpenAPI path, status, and duration. Clicking a row shows that response body. `GET /api/v1/health` is left out. An API response outside 2xx, and a request that throws, is written to the error list too,
 without a second notice. A fetch this page aborted, including the 10-second
-timeout, is not. Several can be open at once. Each one sits under the window title and names
-the chat when it has one. Dismiss hides it. The audit log keeps it. The 2-second refetch is what paints a stored turn when the frame that
+timeout, is not. Several can be open at once. Each one floats over the transcript under the window title, so one appearing or clearing does not move the page, and names
+the chat when it has one. Dismiss hides it. The audit log keeps it. Above the
+errors, in the same stack and shape but in plain ink with `role="status"`, sit
+passing status notes (`state/statusNotes.ts`): the result of a sync or base
+change, "Synced onto origin/main" or "Already up to date with main". Each clears
+itself after four seconds, has its own Dismiss, and is not an error, so the audit
+log does not keep it. The 2-second refetch is what paints a stored turn when the frame that
 would have loaded it was dropped. A frame for the session on screen resets that wait. A frame for another session does not.
 
 Opening the stream refetches even on the first connect. A frame published
@@ -456,12 +461,30 @@ it and shows a check for a moment without closing the menu, and, read from
 `2 commits · 1 uncommitted`. A stored message (a failure, or a skipped
 step) follows in muted text. Below a rule, **More details**, with a chevron at its
 right edge, opens the
-environment panel. While the tree is `ready` and no merge runs come **Merge**,
+environment panel. While the tree is `ready` and no merge runs come **Merge into branch…**,
 which opens the merge dialog, and **Git**, a submenu that opens on hover (as
-the editor submenu does) to keep the menu short. It holds **Commit (n)** (off
-with nothing uncommitted), **Squash** once the branch has two commits, **Undo
-squash** while `undo_available`, **Sync with base**, and **Rename branch**
-unless the branch existed before the session. The last row opens the tree.
+the editor submenu does) to keep the menu short. It holds **Commit (n)** (off,
+in `--ink-faint` with no hover and a "Nothing to commit" tooltip, when nothing
+is uncommitted), **Squash** once the branch has two commits, **Undo
+squash** while `undo_available`, **Sync with base**, **Change base…**, and **Rename branch**
+unless the branch existed before the session. Below a rule come **Push (n)**,
+off with a tooltip ("Commit first", "Up to date with origin", or no remote), and
+while no pull request is open, **Open pull request…** and **Link pull
+request…**, off with the reason and the `gh` command that fixes it when `gh`
+cannot reach the host. The submenu reads `GET …/change_request` on each open. A
+push refused as not a fast-forward opens `ForcePushDialog`, which warns that
+commits only on the remote will be lost and sends nothing until **Force push**.
+**Open pull request…** opens `ChangeRequestDialog`: title and description from
+the model's draft unless the user has typed, **Into**, and **Open as a draft**;
+**Link** takes a URL or number. The last row opens the tree.
+
+Beside the branch chip, `PullRequestChip` shows `#123 Open`, linking to the pull
+request, once the session has one. Its first read for a session is
+`POST …/change_request/refresh`; later reads follow
+`robi.session.v1.change_request` frames. A merged one adds **Clean up**, which
+removes the tree; a closed one is dimmed. The delete dialog adds "The pull
+request #123 stays open." while one is open. See
+[change-requests.md](../workspace/change-requests.md).
 
 **Commit** and **Squash** open `CommitDialog`, mounted while open. Commit lists
 the uncommitted files with checkboxes and statuses, the `+/-` totals, and, in
@@ -475,12 +498,15 @@ hooks** and **Approve and commit**; a `refused` one shows the output with
 **Commit without hooks**, **Try again**, and **Ask the agent to fix**. **Undo
 squash** and **Sync with base** act at once and read the session row again; a
 sync conflict appears as the merge card, titled **Sync conflict**, with **Keep
-the base's**. That row is split: **Open in Zed**
+the base's**. **Change base…** opens `ChangeBaseDialog`: one field, starting on
+the main checkout's branch with the local branches as suggestions, a line naming
+the current base, and **Rebase onto it**, which calls `POST …/worktree/base`. A
+refusal shows in the dialog; a conflict closes it and shows the merge card. That row is split: **Open in Zed**
 (named for the resolved editor) opens the session's folder, and a chevron at its
 right edge opens, on hover, a submenu with the other detected editors and
 **Reveal in Finder**. The menu has no worktrees-list item; the sidebar's
 **Worktrees** row is that entry. A removed or merged tree has no counts and no
-**Merge**; its open items open the main checkout, because the tree is gone.
+**Merge into branch…**; its open items open the main checkout, because the tree is gone.
 
 The **environment panel** (`EnvironmentPanel`) is a Kobalte dialog drawn as a
 sheet from the right edge, full height, sliding in unless reduced motion is on.
@@ -666,7 +692,7 @@ row has the title (or `Untitled · <short id>`), the branch, the state with
 `idle 3 days` and `removed in 2 days`, and `+3 commits · 4 uncommitted · 12
 behind main`. Tags mark a **Missing** directory, a merge or rebase in progress,
 and a running merge. Removed and merged rows show their message. Actions are
-**Open session**, **Merge…** for a ready tree on disk, and **Remove…** for a
+**Open session**, **Merge into branch…** for a ready tree on disk, and **Remove…** for a
 tree that is not already removed or merged. Leftover directories follow with
 **Remove**. While open, each `robi.session.v1.updated` frame reads the list
 again, after a short pause.

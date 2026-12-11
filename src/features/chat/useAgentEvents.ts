@@ -13,6 +13,7 @@ import { fetchStillCurrent, startFetch } from '../../app/latestFetch'
 import { transcriptCatchUpDue } from './transcriptCatchUp'
 import { noteWorktreeStep } from './worktreeSteps'
 import { clearCleanupStep, noteCleanupStep } from './cleanupSteps'
+import { changeRequests } from '../../state/changeRequestStore'
 
 type DeltaData = {
   session_id?: string
@@ -231,6 +232,13 @@ export function useAgentEvents(): void {
           if (row && row.worktree?.state !== 'preparing') {
             void chat.refreshSession(id)
           }
+        }
+        return
+      }
+      case 'robi.session.v1.change_request': {
+        const id = typeof data?.session_id === 'string' ? data.session_id : sessionId
+        if (id) {
+          changeRequests.bump(id)
         }
         return
       }

@@ -73,8 +73,15 @@ handler that takes 2 seconds or longer is logged at warning with its duration.
 | `POST` | `/api/v1/chat_sessions/{id}/worktree/commit/ask` | `202`. Sends the last hook refusal's output to the session as a user message. `409` when none failed or a turn runs. |
 | `POST` | `/api/v1/chat_sessions/{id}/worktree/squash` | `{"message", "include_uncommitted"?, "hooks"?, "approve_hooks"?}`. Squashes the branch's commits into one; `hooks` absent is `run`. Same answer as commit. `409` with fewer than two commits (or one and nothing uncommitted to fold in). |
 | `POST` | `/api/v1/chat_sessions/{id}/worktree/squash/undo` | The worktree detail, with the branch back on its tip from before the last squash or amend. `409` when there is nothing to undo or the branch has moved since. |
+| `POST` | `/api/v1/chat_sessions/{id}/worktree/base` | `{"base"}`: a local branch, or a remote one such as `origin/main`. Makes it the branch's base and rebases only the commits after the old base onto it, fetching a remote branch first. The same merge status as `sync`. `400` when empty; `409` when it is not a branch here, with uncommitted work, a merge running, or a failed fetch. |
 | `POST` | `/api/v1/chat_sessions/{id}/worktree/sync` | Fetches the base and rebases the branch onto it. A merge status: `synced` (`target` is the base, `already` when nothing moved) or `conflicted`, continued with the merge routes. `409` with uncommitted work, a merge running, or a failed fetch. |
 | `POST` | `/api/v1/chat_sessions/{id}/worktree/branch` | `{"name"}`. Renames the session's branch to that name and returns the worktree detail. `400` for a name git or the branch pattern refuses. `409` unless the tree is `ready` and idle with no merge open, when the branch has an upstream or existed before the session, or when the name is a local branch, another session's, or checked out. |
+| `GET` | `/api/v1/chat_sessions/{id}/change_request` | Where the branch stands and its pull request: `branch`, `remote`, `forge` (`github`, or null when `gh` cannot reach the remote's host), `noun`, `host`, `project`, `unavailable` and `unavailable_fix` (why the pull request actions are off and the command that fixes it), `pushed`, `ahead`, `uncommitted`, `default_target`, `draft_default`, and `change_request` (the latest, open or not). Reads no forge state. `409` without a ready tree. |
+| `POST` | `/api/v1/chat_sessions/{id}/change_request/push` | `{"force"?}`. Pushes the branch with git's own credentials. `{"pushed", "needs_force", "message", "status"}`: a rejection as not a fast-forward is `needs_force: true` with git's words; ask the user, then send `force: true`, which uses `--force-with-lease --force-if-includes`. `409` with uncommitted work, a turn or merge running, no remote, a refused lease, or another git failure. |
+| `POST` | `/api/v1/chat_sessions/{id}/change_request` | `{"title", "body"?, "target"?, "draft"?}`. Pushes when the remote is behind, then links the branch's open pull request or opens one. The stored request. `400` without a title; `409` when one is already open, `gh` is not signed in, the remote is not on GitHub, the push needs force, or GitHub refused. |
+| `POST` | `/api/v1/chat_sessions/{id}/change_request/draft` | `{"title", "body", "target"}` from the default model, filling the repository's template. Nothing is sent. `409` with no commits beyond the base or no draft in 60 seconds. |
+| `POST` | `/api/v1/chat_sessions/{id}/change_request/link` | `{"reference"}`: a URL, `#123`, or `123`. The stored request. `400` for another repository or branch; `404` when GitHub has no such pull request. |
+| `POST` | `/api/v1/chat_sessions/{id}/change_request/refresh` | Asks the forge for the stored request's state, or links an open one the pushed branch has. The status, as `GET`. |
 | `POST` | `/api/v1/chat_sessions/{id}/worktree/remove` | `202` `{"session_id", "job": "remove"}`. Takes the tree off disk in the background, keeping the chat and the branch; the worktree reads `removing` until it is done. `409` while a turn is running, the tree is being built, or a merge is open. |
 
 ## Messages and turns
@@ -154,6 +161,7 @@ and `data` is the payload. A keep-alive comment is sent every 15 seconds.
 | `robi.session.v1.updated` | A session's metadata changed. |
 | `robi.session.v1.deleted` | A session was deleted. Carries `warnings` and `kept_branch`. |
 | `robi.session.v1.cleanup` | A step of a background delete or worktree removal. |
+| `robi.session.v1.change_request` | A session's pull request was opened, linked, pushed to, or changed state. |
 | `robi.app.v1.error` | A process-level error. |
 
 A `session_id` filter still delivers session lifecycle events and `app.error`.

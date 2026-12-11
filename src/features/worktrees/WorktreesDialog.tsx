@@ -281,7 +281,7 @@ function EntryRow(props: {
         </button>
         <Show when={canMerge()}>
           <button type="button" class={styles.button} onClick={() => props.onMerge()}>
-            Merge…
+            Merge into branch…
           </button>
         </Show>
         <Show when={canRemove()}>

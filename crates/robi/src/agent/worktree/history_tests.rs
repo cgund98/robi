@@ -462,6 +462,7 @@ async fn nothing_commits_while_a_merge_is_stored() {
                 integrated: None,
                 check_failed: None,
                 sync_ref: None,
+                sync_from: None,
             }),
         )
         .await
@@ -547,20 +548,8 @@ async fn sync_fetches_the_upstream_and_rebases_the_branch_onto_it() {
     // The branch's own work is still one commit beyond the new base.
     assert_eq!(subjects_since(&tree, &worktree.base), vec!["Mine"]);
 
-    assert!(
-        worktree
-            .message
-            .as_deref()
-            .is_some_and(|note| note.starts_with("synced onto ")),
-        "{:?}",
-        worktree.message
-    );
-    // The next send wipes the note.
-    assert_eq!(
-        worktrees.begin(session).await.unwrap(),
-        crate::agent::worktree::Gate::Ready
-    );
-    assert_eq!(row(&worktrees, session).await.message, None);
+    // The shell shows the result as a passing notice; the row keeps no note.
+    assert_eq!(worktree.message, None);
 
     // Again, with nothing new upstream.
     let status = worktrees.sync_start(session).await.unwrap();
@@ -641,4 +630,79 @@ fn subjects_since(tree: &Path, base: &str) -> Vec<String> {
     .lines()
     .map(str::to_owned)
     .collect()
+}
+
+/// The session started from `feat`, which was squash-merged into main and
+/// deleted. Changing the base to main moves only the session's own commit:
+/// `feat`'s commits are not replayed, so there is no add/add conflict.
+#[tokio::test]
+async fn changing_the_base_moves_only_the_sessions_own_commits() {
+    use crate::agent::worktree::merge::MergeStatus;
+    let (worktrees, session, tree) = ready("history-change-base", "").await;
+    let root = PathBuf::from(
+        &worktrees
+            .sessions
+            .get_chat_session(session)
+            .await
+            .unwrap()
+            .worktree
+            .unwrap()
+            .path,
+    )
+    .ancestors()
+    .nth(3)
+    .unwrap()
+    .to_path_buf();
+    let host = out(&root, &["branch", "--show-current"]);
+    // `feat`, two commits, then the session's tree starts from it.
+    run_git(&root, &["checkout", "-qb", "feat"]);
+    std::fs::write(root.join("a.txt"), "1\n").unwrap();
+    run_git(&root, &["add", "a.txt"]);
+    run_git(&root, &["commit", "-qm", "Feat one"]);
+    std::fs::write(root.join("a.txt"), "2\n").unwrap();
+    run_git(&root, &["commit", "-qam", "Feat two"]);
+    let feat = out(&root, &["rev-parse", "HEAD"]);
+    run_git(&root, &["checkout", "-q", &host]);
+    run_git(&tree, &["reset", "-q", "--hard", &feat]);
+    let mut worktree = row(&worktrees, session).await;
+    worktree.base = feat.clone();
+    worktree.base_ref = "feat".into();
+    worktrees
+        .sessions
+        .set_worktree(session, worktree)
+        .await
+        .unwrap();
+    std::fs::write(tree.join("mine.txt"), "mine\n").unwrap();
+    worktrees
+        .commit_changes(session, commit("Mine"))
+        .await
+        .unwrap();
+    // Squash-merge `feat` into the host branch and delete it.
+    run_git(&root, &["merge", "-q", "--squash", "feat"]);
+    run_git(&root, &["commit", "-qm", "Feat (squashed)"]);
+    run_git(&root, &["branch", "-qD", "feat"]);
+
+    let status = worktrees
+        .sync_onto(session, Some(host.clone()))
+        .await
+        .unwrap();
+    let MergeStatus::Synced { onto, already, .. } = status else {
+        panic!("expected a finished sync, got {status:?}");
+    };
+    assert_eq!(onto, host);
+    assert!(!already);
+    let worktree = row(&worktrees, session).await;
+    assert_eq!(worktree.base_ref, host);
+    assert_eq!(subjects_since(&tree, &worktree.base), vec!["Mine"]);
+    assert_eq!(std::fs::read_to_string(tree.join("a.txt")).unwrap(), "2\n");
+}
+
+#[tokio::test]
+async fn changing_the_base_to_an_unknown_branch_is_refused() {
+    let (worktrees, session, _tree) = ready("history-change-base-unknown", "").await;
+    let err = worktrees
+        .sync_onto(session, Some("nope".into()))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("not a branch"), "{err}");
 }

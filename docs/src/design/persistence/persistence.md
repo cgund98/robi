@@ -133,6 +133,30 @@ Index: `(created_at DESC, id DESC)`.
 | `deleting_at` | `TEXT` | RFC 3339. Set when a delete is accepted, until the row goes. Null otherwise. A start that finds it runs the delete again. Added by `0010_session_deleting.sql` |
 | `worktree_branch_source` | `TEXT NOT NULL` | `generated`, `user`, or `existing`: where the worktree's branch name came from, which decides whether robi may rename or delete it. `generated` on every row written before `0011_worktree_branch_source.sql`. See [worktrees.md](../workspace/worktrees.md#the-branch-name) |
 
+#### change_requests
+
+One row per pull request a session opened or linked, from
+`0012_change_requests.sql`. See [change-requests.md](../workspace/change-requests.md).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `TEXT PRIMARY KEY` | UUIDv7 |
+| `session_id` | `TEXT NOT NULL` | References `chat_sessions(id)` `ON DELETE CASCADE`. The pull request stays open on the forge |
+| `forge` | `TEXT NOT NULL` | `github` |
+| `host` | `TEXT NOT NULL` | `github.com`, or an Enterprise host |
+| `project` | `TEXT NOT NULL` | `owner/repo` |
+| `remote` | `TEXT NOT NULL` | The git remote the branch was pushed to |
+| `number` | `INTEGER NOT NULL` | The forge's number |
+| `url` | `TEXT NOT NULL` | The web page |
+| `source_branch`, `target_branch` | `TEXT NOT NULL` | As the forge reports them |
+| `title` | `TEXT NOT NULL` | As the forge reports it |
+| `state` | `TEXT NOT NULL` | `draft`, `open`, `merged`, or `closed` |
+| `last_synced_at` | `TEXT` | RFC 3339. The last answer from the forge |
+| `created_at`, `updated_at` | `TEXT NOT NULL` | RFC 3339 |
+
+Indexes: a unique `(session_id)` where `state` is `draft` or `open`, so a session
+has at most one open request, and `(session_id, created_at DESC)`.
+
 Index: `(workspace_id, last_used_at DESC, id DESC)`.
 
 `chat_messages` is the transcript. `SqliteMessageStore` reads and writes it.

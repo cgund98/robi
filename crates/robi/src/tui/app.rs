@@ -1446,10 +1446,19 @@ impl App {
             }
             BuiltIn::Sync => {
                 if let Some(session) = self.branch_session("sync with its base") {
-                    self.notice = Some(Notice::info("fetching the base\u{2026}"));
-                    self.actions.push(Action::SyncBase { session });
+                    let base = run
+                        .argument
+                        .map(|base| base.trim().to_owned())
+                        .filter(|base| !base.is_empty());
+                    self.notice = Some(Notice::info(match &base {
+                        Some(base) => format!("rebasing onto {base}\u{2026}"),
+                        None => "fetching the base\u{2026}".to_owned(),
+                    }));
+                    self.actions.push(Action::SyncBase { session, base });
                 }
             }
+            BuiltIn::Push => self.push_command(run.argument),
+            BuiltIn::PullRequest => self.pull_request_command(run.argument),
         }
         // `verdict` enforces `Arg::Required` and rejects a surplus word on
         // `Arg::None`; the arms above take the argument `None` or `Some`.
@@ -1785,6 +1794,61 @@ impl App {
                 },
             });
         }
+    }
+
+    /// `/push`, and `/push --force` once a push was refused and the warning
+    /// was shown. The force flag covers that one push.
+    fn push_command(&mut self, argument: Option<String>) {
+        let Some(session) = self.branch_session("push its branch") else {
+            return;
+        };
+        let force = match argument.as_deref().map(str::trim) {
+            None => false,
+            Some("--force") => true,
+            Some(other) => {
+                self.notice = Some(Notice::error(format!(
+                    "/push takes only --force, not {other}"
+                )));
+                return;
+            }
+        };
+        self.notice = Some(Notice::info(if force {
+            "force pushing with --force-with-lease\u{2026}"
+        } else {
+            "pushing\u{2026}"
+        }));
+        self.actions.push(Action::Push { session, force });
+    }
+
+    /// `/pr` drafts a title and body into the field; `/pr <title>` with the
+    /// body on the following lines pushes if needed and opens or links the
+    /// pull request; `/pr link <url or number>` links one.
+    fn pull_request_command(&mut self, argument: Option<String>) {
+        let Some(session) = self.branch_session("open a pull request") else {
+            return;
+        };
+        let Some(text) = argument else {
+            self.notice = Some(Notice::info("drafting a pull request\u{2026}"));
+            self.actions.push(Action::DraftPullRequest { session });
+            return;
+        };
+        if let Some(reference) = text.strip_prefix("link") {
+            let reference = reference.trim();
+            if !reference.is_empty() && !reference.contains('\n') {
+                self.actions.push(Action::LinkPullRequest {
+                    session,
+                    reference: reference.to_owned(),
+                });
+                return;
+            }
+        }
+        let (title, body) = text.split_once('\n').unwrap_or((&text, ""));
+        self.notice = Some(Notice::info("opening the pull request\u{2026}"));
+        self.actions.push(Action::OpenPullRequest {
+            session,
+            title: title.trim().to_owned(),
+            body: body.trim().to_owned(),
+        });
     }
 
     /// Put `/commit <text>` back in the field, when it is empty and the chat
@@ -3817,6 +3881,49 @@ impl App {
                 squash,
                 outcome,
             } => self.on_committed(session, squash, outcome),
+            ActionOutcome::Pushed {
+                session,
+                outcome,
+                branch,
+                remote,
+            } => match outcome {
+                crate::agent::worktree::change_request::PushOutcome::Pushed => {
+                    self.notice = Some(Notice::info(format!("pushed {branch} to {remote}")));
+                    self.load_sessions();
+                }
+                crate::agent::worktree::change_request::PushOutcome::NeedsForce(_) => {
+                    // The warning is the confirmation: nothing is sent until the
+                    // user sends the restored line.
+                    self.notice = Some(Notice::error(format!(
+                        "{remote} has commits {branch} does not, as after a squash. \
+Force push replaces the branch on {remote}: commits only there, including ones someone else \
+pushed, are lost, and robi cannot undo it. Press Enter to force push"
+                    )));
+                    if Some(session) == self.view.open_session_id && self.composer.is_blank() {
+                        self.composer.restore("/push --force");
+                    }
+                }
+            },
+            ActionOutcome::PullRequestDrafted {
+                session,
+                title,
+                body,
+            } => {
+                if Some(session) == self.view.open_session_id && self.composer.is_blank() {
+                    self.composer.restore(&format!("/pr {title}\n{body}"));
+                }
+                self.notice = Some(Notice::info(
+                    "edit the title and body, then press Enter to open the pull request",
+                ));
+            }
+            ActionOutcome::PullRequestLinked {
+                number, url, state, ..
+            } => {
+                self.notice = Some(Notice::info(format!(
+                    "pull request #{number} ({state}): {url}"
+                )));
+                self.load_sessions();
+            }
             ActionOutcome::SquashUndone { .. } => {
                 self.last_commit = None;
                 self.notice = Some(Notice::info(

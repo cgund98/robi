@@ -2,6 +2,7 @@
 //!
 //! Depends on `domain`. Does not depend on `web_api`.
 
+pub mod change_request;
 pub mod chat_image_store;
 pub mod chat_message;
 pub mod chat_runtime;
