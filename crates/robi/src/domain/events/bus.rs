@@ -6,17 +6,35 @@ use std::sync::{Arc, Mutex, Weak};
 
 use tokio::sync::Notify;
 
-use crate::domain::events::envelope::{EventEnvelope, MESSAGE_DELTA};
+use crate::domain::events::envelope::{EventEnvelope, MESSAGE_DELTA, TOOL_OUTPUT};
 
 /// Frames retained per subscriber before a delta, or else the oldest frame, is dropped.
 pub const BUS_CAPACITY: usize = 1024;
 
 /// Prefer dropping a streamed delta so a stored-message frame survives a burst.
+/// A live preview the next frame or a refetch replaces: dropped first.
+fn is_preview(event_type: &str) -> bool {
+    event_type == MESSAGE_DELTA || event_type == TOOL_OUTPUT
+}
+
+/// The queued `tool_output` for the same call as `envelope`, which carries a
+/// newer tail. Each snapshot holds the whole tail, so the older one has nothing
+/// the newer lacks.
+fn superseded<'a>(
+    queue: &'a mut VecDeque<EventEnvelope>,
+    envelope: &EventEnvelope,
+) -> Option<&'a mut EventEnvelope> {
+    if envelope.event_type != TOOL_OUTPUT {
+        return None;
+    }
+    let call = envelope.data.get("tool_call_id")?;
+    queue.iter_mut().find(|frame| {
+        frame.event_type == TOOL_OUTPUT && frame.data.get("tool_call_id") == Some(call)
+    })
+}
+
 fn make_room(queue: &mut VecDeque<EventEnvelope>) {
-    if let Some(index) = queue
-        .iter()
-        .position(|frame| frame.event_type == MESSAGE_DELTA)
-    {
+    if let Some(index) = queue.iter().position(|frame| is_preview(&frame.event_type)) {
         queue.remove(index);
     } else {
         queue.pop_front();
@@ -57,8 +75,9 @@ impl EventBus {
         }
     }
 
-    /// Clone the envelope into every subscriber. A full queue drops a
-    /// `message_delta` when one is queued, and otherwise drops the oldest.
+    /// Clone the envelope into every subscriber. A `tool_output` replaces one
+    /// still queued for the same call. A full queue drops a `message_delta` or
+    /// `tool_output` when one is queued, and otherwise drops the oldest.
     pub fn publish(&self, envelope: EventEnvelope) {
         let mut subscribers = self.subscribers.lock().expect("event bus subscribers");
         subscribers.retain(|weak| {
@@ -69,6 +88,14 @@ impl EventBus {
                 return false;
             }
             let mut queue = slot.queue.lock().expect("event queue");
+            if let Some(queued) = superseded(&mut queue, &envelope) {
+                // A subscriber that has not read the last snapshot gets this one
+                // in its place: one frame per running call, whatever the rate.
+                *queued = envelope.clone();
+                drop(queue);
+                slot.notify.notify_one();
+                return true;
+            }
             if queue.len() >= self.capacity {
                 make_room(&mut queue);
             }
@@ -208,6 +235,51 @@ mod tests {
         assert_eq!(n_of(&first), 1);
         assert_eq!(second.event_type, MESSAGE_DELTA);
         assert_eq!(n_of(&second), 3);
+    }
+
+    #[tokio::test]
+    async fn full_queue_drops_tool_output_before_a_stored_message_frame() {
+        let bus = EventBus::with_capacity(2);
+        let mut subscription = bus.subscribe();
+
+        bus.publish(typed(1, TOOL_OUTPUT));
+        bus.publish(typed(2, "robi.agent.v1.tool_call_updated"));
+        bus.publish(typed(3, "robi.agent.v1.turn_finished"));
+
+        let first = subscription.recv().await.unwrap();
+        let second = subscription.recv().await.unwrap();
+        assert_eq!(n_of(&first), 2);
+        assert_eq!(n_of(&second), 3);
+    }
+
+    #[tokio::test]
+    async fn a_tool_output_replaces_the_one_queued_for_the_same_call() {
+        let bus = EventBus::new();
+        let mut subscription = bus.subscribe();
+        let snapshot = |n: u64, call: &str| {
+            let mut envelope = typed(n, TOOL_OUTPUT);
+            envelope.data["tool_call_id"] = serde_json::json!(call);
+            envelope
+        };
+
+        bus.publish(snapshot(1, "a"));
+        bus.publish(snapshot(2, "b"));
+        bus.publish(typed(3, "robi.agent.v1.tool_call_updated"));
+        bus.publish(snapshot(4, "a"));
+
+        let frames: Vec<u64> = [
+            subscription.recv().await.unwrap(),
+            subscription.recv().await.unwrap(),
+            subscription.recv().await.unwrap(),
+        ]
+        .iter()
+        .map(n_of)
+        .collect();
+        assert_eq!(frames, vec![4, 2, 3]);
+        assert!(bus.subscribers.lock().unwrap().iter().all(|weak| {
+            weak.upgrade()
+                .is_some_and(|slot| slot.queue.lock().unwrap().is_empty())
+        }));
     }
 
     #[tokio::test]

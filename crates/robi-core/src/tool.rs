@@ -64,6 +64,32 @@ impl ToolRun {
 #[async_trait]
 pub trait ToolReporter: Send + Sync {
     async fn subagent(&self, snapshot: SubagentSnapshot);
+
+    /// Whether anyone reads [`ToolReporter::output`]. A tool that would do work
+    /// to produce live output, such as tapping a child's pipes, asks first.
+    fn wants_output(&self) -> bool {
+        false
+    }
+
+    /// The tail of what a running call printed so far, for a live preview.
+    ///
+    /// Each call carries the whole tail, so a listener that missed one, or one
+    /// that just connected, is whole again on the next. Ephemeral: the loop does
+    /// not store it. The tool result stays the only record of what the call
+    /// printed.
+    async fn output(&self, _tail: OutputTail) {}
+}
+
+/// The last part of a running call's output, both streams in arrival order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputTail {
+    /// At most the tool's cap, cut at a line break when one is near.
+    pub text: String,
+    /// Bytes of output so far, kept or cut. Grows with every new byte, so a
+    /// listener keeps the snapshot with the larger count.
+    pub total_bytes: u64,
+    /// Output before `text` was cut off.
+    pub cut: bool,
 }
 
 /// Drops every snapshot.

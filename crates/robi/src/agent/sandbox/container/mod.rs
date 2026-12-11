@@ -48,7 +48,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::sandbox::masks;
 use crate::agent::sandbox::profile::NetworkMode;
-use crate::agent::sandbox::{CommandOutput, Profile, OUTPUT_LIMIT};
+use crate::agent::sandbox::{CommandOutput, OutputStream, Profile, Tap, OUTPUT_LIMIT};
 use robi_core::ids::SessionId;
 
 use self::config::{Config, ConfigError};
@@ -163,6 +163,7 @@ impl Sandbox {
     /// changed, because both are create-time properties. The profile is taken on
     /// every call, so a grant, a deny, or a mode switch made after the first
     /// command applies to the next one.
+    #[allow(clippy::too_many_arguments)]
     pub async fn exec(
         &self,
         profile: &Profile,
@@ -171,13 +172,14 @@ impl Sandbox {
         cancel: CancellationToken,
         config: Config,
         network: NetworkMode,
+        tap: Tap,
     ) -> Result<CommandOutput, SandboxError> {
         // Serialised: the container, its mounts, and its network attachment are
         // per session, and the `shell` tool is exclusive.
         let mut state = self.state.lock().await;
         let output = self
             .exec_locked(
-                &mut state, profile, command, timeout, cancel, config, network,
+                &mut state, profile, command, timeout, cancel, config, network, tap,
             )
             .await;
         // Stamped on completion rather than on entry, so a command that runs
@@ -199,6 +201,7 @@ impl Sandbox {
         cancel: CancellationToken,
         config: Config,
         network: NetworkMode,
+        tap: Tap,
     ) -> Result<CommandOutput, SandboxError> {
         if config != state.config {
             state.config = config;
@@ -248,7 +251,7 @@ impl Sandbox {
             return Err(SandboxError::Setup("exec did not attach".to_owned()));
         };
 
-        let mut buffer = StreamBuffer::new(OUTPUT_LIMIT / 2);
+        let mut buffer = StreamBuffer::new(OUTPUT_LIMIT / 2).with_tap(tap);
         let mut killed = false;
         let deadline = tokio::time::sleep(timeout);
         tokio::pin!(deadline);
@@ -793,6 +796,8 @@ struct StreamBuffer {
     stderr: Vec<u8>,
     limit: usize,
     truncated: bool,
+    /// Gets every frame, past the cap too.
+    tap: Tap,
 }
 
 impl StreamBuffer {
@@ -802,17 +807,24 @@ impl StreamBuffer {
             stderr: Vec::new(),
             limit,
             truncated: false,
+            tap: Tap::none(),
         }
     }
 
+    fn with_tap(mut self, tap: Tap) -> Self {
+        self.tap = tap;
+        self
+    }
+
     fn push(&mut self, frame: LogOutput) {
-        let (buffer, bytes) = match frame {
+        let (buffer, bytes, stream) = match frame {
             LogOutput::StdOut { message } | LogOutput::Console { message } => {
-                (&mut self.stdout, message)
+                (&mut self.stdout, message, OutputStream::Stdout)
             }
-            LogOutput::StdErr { message } => (&mut self.stderr, message),
+            LogOutput::StdErr { message } => (&mut self.stderr, message, OutputStream::Stderr),
             LogOutput::StdIn { .. } => return,
         };
+        self.tap.send(stream, &bytes);
         let room = self.limit.saturating_sub(buffer.len());
         if bytes.len() > room {
             self.truncated = true;
@@ -947,6 +959,7 @@ impl Registry {
 }
 
 /// Runs one command in the session's container.
+#[allow(clippy::too_many_arguments)]
 pub async fn launch(
     registry: &Registry,
     profile: &Profile,
@@ -955,13 +968,22 @@ pub async fn launch(
     timeout: Duration,
     session: SessionId,
     config: Config,
+    tap: Tap,
 ) -> Result<CommandOutput, SandboxError> {
     if command.trim().is_empty() {
         return Err(SandboxError::Setup("command is required".to_owned()));
     }
     let sandbox = registry.get(profile, session, config.clone()).await?;
     sandbox
-        .exec(profile, command, timeout, cancel, config, profile.network)
+        .exec(
+            profile,
+            command,
+            timeout,
+            cancel,
+            config,
+            profile.network,
+            tap,
+        )
         .await
 }
 

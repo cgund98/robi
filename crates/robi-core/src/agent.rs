@@ -25,7 +25,7 @@ use crate::message::{
 use crate::model::{Delta, Model};
 use crate::segments::{segment_by, Segment};
 use crate::store::MessageStore;
-use crate::tool::{Tool, ToolRegistry, ToolReporter, ToolRun};
+use crate::tool::{OutputTail, Tool, ToolRegistry, ToolReporter, ToolRun};
 
 /// What settling an unresolved turn found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +128,23 @@ impl ToolReporter for CallReporter {
                 session: self.session,
                 message: self.message_id,
                 call: self.call_id,
+            })
+            .await;
+    }
+
+    fn wants_output(&self) -> bool {
+        true
+    }
+
+    /// Emitted without a store write and without the message lock: a preview
+    /// is not state, and a chatty command must not queue behind the store.
+    async fn output(&self, tail: OutputTail) {
+        self.events
+            .emit(Event::ToolOutput {
+                session: self.session,
+                message: self.message_id,
+                call: self.call_id,
+                tail,
             })
             .await;
     }

@@ -13,6 +13,7 @@ export const AGENT_EVENT_TYPES = [
   'robi.agent.v1.message_updated',
   'robi.agent.v1.message_delta',
   'robi.agent.v1.tool_call_updated',
+  'robi.agent.v1.tool_output',
   'robi.agent.v1.awaiting_approval',
   'robi.agent.v1.turn_finished',
   'robi.agent.v1.transcript_compacted',

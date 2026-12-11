@@ -297,6 +297,7 @@ fn describe(event: &Event) -> (&'static str, Option<MessageId>) {
         Event::MessageUpdated { message, .. } => ("message_updated", Some(*message)),
         Event::MessageDelta { message, .. } => ("message_delta", Some(*message)),
         Event::ToolCallUpdated { .. } => ("tool_call_updated", None),
+        Event::ToolOutput { .. } => ("tool_output", None),
         Event::AwaitingApproval { .. } => ("awaiting_approval", None),
         Event::TurnFinished { .. } => ("turn_finished", None),
     }

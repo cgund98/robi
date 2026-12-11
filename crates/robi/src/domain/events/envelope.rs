@@ -21,6 +21,9 @@ pub const MESSAGE_ADDED: &str = "robi.agent.v1.message_added";
 pub const MESSAGE_UPDATED: &str = "robi.agent.v1.message_updated";
 pub const MESSAGE_DELTA: &str = "robi.agent.v1.message_delta";
 pub const TOOL_CALL_UPDATED: &str = "robi.agent.v1.tool_call_updated";
+/// The tail of a running call's output. A live preview: nothing was stored, and
+/// each one replaces the last for that call.
+pub const TOOL_OUTPUT: &str = "robi.agent.v1.tool_output";
 pub const AWAITING_APPROVAL: &str = "robi.agent.v1.awaiting_approval";
 pub const TURN_FINISHED: &str = "robi.agent.v1.turn_finished";
 pub const TRANSCRIPT_COMPACTED: &str = "robi.agent.v1.transcript_compacted";
@@ -68,6 +71,7 @@ pub const AGENT_EVENT_TYPES: &[&str] = &[
     MESSAGE_UPDATED,
     MESSAGE_DELTA,
     TOOL_CALL_UPDATED,
+    TOOL_OUTPUT,
     AWAITING_APPROVAL,
     TURN_FINISHED,
     TRANSCRIPT_COMPACTED,
@@ -162,6 +166,19 @@ impl EventEnvelope {
             } => (TOOL_CALL_UPDATED, session.to_string(), {
                 let mut data = message_ref(session, message);
                 data["tool_call_id"] = json!(call.to_string());
+                data
+            }),
+            Event::ToolOutput {
+                session,
+                message,
+                call,
+                tail,
+            } => (TOOL_OUTPUT, session.to_string(), {
+                let mut data = message_ref(session, message);
+                data["tool_call_id"] = json!(call.to_string());
+                data["text"] = json!(tail.text);
+                data["total_bytes"] = json!(tail.total_bytes);
+                data["cut"] = json!(tail.cut);
                 data
             }),
             Event::AwaitingApproval { session, call } => (
@@ -447,6 +464,27 @@ mod tests {
                     "session_id": session.to_string(),
                     "message_id": message.to_string(),
                     "tool_call_id": call.to_string(),
+                }),
+            ),
+            (
+                Event::ToolOutput {
+                    session,
+                    message,
+                    call,
+                    tail: robi_core::tool::OutputTail {
+                        text: "warning\n".into(),
+                        total_bytes: 4096,
+                        cut: true,
+                    },
+                },
+                TOOL_OUTPUT,
+                json!({
+                    "session_id": session.to_string(),
+                    "message_id": message.to_string(),
+                    "tool_call_id": call.to_string(),
+                    "text": "warning\n",
+                    "total_bytes": 4096,
+                    "cut": true,
                 }),
             ),
             (

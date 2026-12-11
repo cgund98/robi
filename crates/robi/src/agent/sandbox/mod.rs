@@ -20,6 +20,7 @@ pub mod project_files;
 pub mod project_mechanism;
 mod seatbelt;
 pub mod session_mechanism;
+mod tap;
 
 pub use env::{command_env, install_path_wrappers, EnvInput};
 pub use launch::{run_command, Request};
@@ -28,6 +29,7 @@ pub use profile::{
     push_classified, AccessClass, NetworkMode, ParsedRule, Profile, ProfileError, WriteAccess,
 };
 pub use seatbelt::seatbelt_policy;
+pub use tap::{OutputStream, Tap, TapChunk};
 
 /// Which sandbox runs a command. Defined once, in the container module, so the
 /// setting and the dispatch cannot disagree.
@@ -82,6 +84,9 @@ pub struct Launch<'a> {
     /// commit the tree was cut from, and which the agent can edit. `None` reads
     /// the profile's workspace.
     pub project_dir: Option<&'a Path>,
+    /// Gets a copy of the output while the command runs. Empty unless the caller
+    /// shows live output.
+    pub tap: Tap,
 }
 
 impl<'a> Launch<'a> {
@@ -104,7 +109,14 @@ impl<'a> Launch<'a> {
             registry: None,
             microvm_registry: None,
             project_dir: None,
+            tap: Tap::none(),
         }
+    }
+
+    /// Copy the output to `tap` as it is read.
+    pub fn with_tap(mut self, tap: Tap) -> Self {
+        self.tap = tap;
+        self
     }
 
     /// Where the container config's project layer is read from.
@@ -154,10 +166,26 @@ impl<'a> Launch<'a> {
 pub async fn launch(request: Launch<'_>) -> Result<CommandOutput, String> {
     let profile = request.profile;
     if !profile.sandboxed {
-        return launch_host(profile, request.command, request.cancel, request.timeout).await;
+        return launch_host(
+            profile,
+            request.command,
+            request.cancel,
+            request.timeout,
+            request.tap,
+        )
+        .await;
     }
     match request.mechanism {
-        Mechanism::Os => launch_os(profile, request.command, request.cancel, request.timeout).await,
+        Mechanism::Os => {
+            launch_os(
+                profile,
+                request.command,
+                request.cancel,
+                request.timeout,
+                request.tap,
+            )
+            .await
+        }
         // Isolated: a grant outside the tree is dropped, never mounted.
         Mechanism::Container => {
             let isolated = profile.without_outside_grants();
@@ -184,6 +212,7 @@ async fn launch_host(
     command: &str,
     cancel: CancellationToken,
     timeout: Duration,
+    tap: Tap,
 ) -> Result<CommandOutput, String> {
     run_command(launch::Request {
         argv: vec!["/bin/sh".to_owned(), "-c".to_owned(), command.to_owned()],
@@ -192,6 +221,7 @@ async fn launch_host(
         timeout,
         output_limit: OUTPUT_LIMIT,
         cancel,
+        tap,
     })
     .await
 }
@@ -202,6 +232,7 @@ async fn launch_os(
     command: &str,
     cancel: CancellationToken,
     timeout: Duration,
+    tap: Tap,
 ) -> Result<CommandOutput, String> {
     let owned = profile.clone();
     let command = command.to_owned();
@@ -213,6 +244,7 @@ async fn launch_os(
         timeout,
         output_limit: OUTPUT_LIMIT,
         cancel,
+        tap,
     })
     .await
 }
@@ -245,6 +277,7 @@ async fn launch_container(request: Launch<'_>) -> Result<CommandOutput, String> 
         request.timeout,
         request.session,
         config,
+        request.tap,
     )
     .await
     .map_err(|err| format!("sandbox could not be applied: {err}"))
@@ -276,6 +309,7 @@ async fn launch_microvm(request: Launch<'_>) -> Result<CommandOutput, String> {
         request.timeout,
         request.session,
         config,
+        request.tap,
     )
     .await
     .map_err(|err| format!("sandbox could not be applied: {err}"))

@@ -251,14 +251,22 @@ transcript refreshes, as a card's is. The rule is `turnItems` and the label is
 ### Cards
 
 An edit card has a little space above and below it. A shell card has a little space above and below it, so two panels do not touch.
-It opens itself while its command runs, and collapses when the command finishes,
-so a finished call defaults to closed. That auto-open is not a user choice and is
-not remembered. A click is: opening or closing a card sticks across transcript
-refreshes. A closed shell card is still a bordered panel: the row, then the
-command on one truncated line, then the last four lines of output, which is what
-a command's failure is usually about. It does not scroll. An open shell card
-shows the whole command, then the output in a body that scrolls, eight lines
-tall. The command, open or closed, is syntax colored; see
+It starts closed, running or not. A click opens or closes it, and that choice
+sticks across transcript refreshes. A closed shell card is still a bordered
+panel: the row, then the command on one truncated line, then the last four lines
+of output, which is what a command's failure is usually about. It does not
+scroll. While the command runs, those four lines follow the end of its live
+output (`robi.agent.v1.tool_output`; see [events-sse.md](events-sse.md)), so
+the user watches progress without opening the card. When there is more output
+than the four lines, or the live tail was cut at the front, the top line fades into
+the output fill under a soft inner shadow: there is more above, and opening the
+card shows it. A carriage return rewinds its line, so a progress bar shows its
+latest state. A reload or a switch back to the session shows the tail on the
+next frame, within 2 seconds. An open shell card shows the whole command, then
+the output in a body that scrolls, eight lines tall. While the command runs, the
+body shows the live tail, at most the last 16 KiB, and stays
+scrolled to the end, until the user scrolls up to read; scrolling back to the
+end follows again. Once the call finishes, the card shows the stored result. The command, open or closed, is syntax colored; see
 [Shell command highlighting](visual-style.md#shell-command-highlighting). The card is two regions with no rule between them: the row and the
 command on `--tool-head-bg`, and the output under them on `--tool-output-bg`, one
 neutral step darker. While the command runs, the output region ends with three dots in `--ink-muted` that pulse in turn: the whole region when there is no output yet, or a line under the output so far. The dots hold still under `prefers-reduced-motion`. A finished command with no output shows only the first region.

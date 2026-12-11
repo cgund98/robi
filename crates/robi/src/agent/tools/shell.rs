@@ -518,13 +518,22 @@ impl Tool for Shell {
         let timeout = std::time::Duration::from_secs(u64::from(timeout_seconds));
         // The mechanism is the only sandbox setting the dispatch needs, and it is
         // read here so the container path is skipped entirely when it is `os`.
+        // Live output for the shell card. Only when someone listens: a headless
+        // run or a test pays nothing for it.
+        let (tap, forwarder) = if run.report.wants_output() {
+            let (tap, handle) = super::live_output::start(Arc::clone(&run.report));
+            (tap, Some(handle))
+        } else {
+            (crate::agent::sandbox::Tap::none(), None)
+        };
         let request = crate::agent::sandbox::Launch::new(
             &profile,
             command,
             run.cancel,
             timeout,
             self.ctx.session_id,
-        );
+        )
+        .with_tap(tap);
         // The session's mechanism, stored or decided now. A sandboxed call is
         // what fixes it: a Default session stores `effective()` after the card
         // above was answered, so every later turn reads the row instead of the
@@ -562,9 +571,13 @@ impl Tool for Shell {
                 .with_registry(crate::agent::sandbox::container::Registry::global())
                 .with_microvm_registry(crate::agent::sandbox::microvm::Registry::global())
         };
-        let output = launch(request)
-            .await
-            .map_err(|err| ToolError::Failed(stored_refusal(err, stored)))?;
+        let launched = launch(request).await;
+        // The tap closed when the command finished. Waiting here sends the last
+        // chunk before the result is stored, so the preview never trails it.
+        if let Some(forwarder) = forwarder {
+            let _ = forwarder.await;
+        }
+        let output = launched.map_err(|err| ToolError::Failed(stored_refusal(err, stored)))?;
         drop(temp_guard);
         let mut payload = json!({
             "exit_code": output.exit_code,
@@ -826,6 +839,41 @@ mod tests {
         assert_eq!(result["exit_code"], 0);
         assert_eq!(result["sandboxed"], true);
         assert_eq!(result["truncated"], false);
+    }
+
+    #[derive(Default)]
+    struct Watching(std::sync::Mutex<Vec<robi_core::tool::OutputTail>>);
+
+    #[async_trait::async_trait]
+    impl robi_core::tool::ToolReporter for Watching {
+        async fn subagent(&self, _snapshot: robi_core::message::SubagentSnapshot) {}
+
+        fn wants_output(&self) -> bool {
+            true
+        }
+
+        async fn output(&self, tail: robi_core::tool::OutputTail) {
+            self.0.lock().unwrap().push(tail);
+        }
+    }
+
+    #[tokio::test]
+    async fn output_reaches_the_reporter_before_the_result_returns() {
+        let harness = harness().await;
+        let tool = Shell::new(Arc::clone(&harness.ctx), ShellAccess::ReadWrite);
+        let watching = Arc::new(Watching::default());
+        let mut run = ToolRun::new(CancellationToken::new());
+        run.report = watching.clone();
+        let result = tool
+            .execute(json!({"command": "echo one; echo two >&2"}), run)
+            .await
+            .unwrap();
+        assert_eq!(result["stdout"], "one\n");
+        let tails = watching.0.lock().unwrap().clone();
+        let last = tails.last().expect("a snapshot before the result");
+        assert_eq!(last.text, "one\ntwo\n");
+        assert_eq!(last.total_bytes, 8);
+        assert!(!last.cut);
     }
 
     #[tokio::test]

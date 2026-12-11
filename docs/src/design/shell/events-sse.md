@@ -75,9 +75,16 @@ Rejected alternatives:
    One shell connection carries every agent type.
 4. **Replay of `message_delta` on reconnect.** Rejected. Deltas are ephemeral.
    Reconnect refetches the transcript over HTTP, then follows the live stream.
-5. **An unbounded subscriber queue.** Rejected. A slow tab must not stall the
+   `tool_output` needs no replay: each frame is the whole tail, and one is sent
+   at least every two seconds while the call runs.
+5. **`tool_output` as deltas.** Rejected. Appending new bytes is cheaper on the
+   wire, but a dropped frame leaves a gap and a reload starts empty. A tail of at
+   most 16 KiB, ten times a second at most, is noise over loopback, and every
+   frame repairs the one before it. A route that serves the tail on demand was
+   rejected for the same reason: the resend gets most of it without new state.
+6. **An unbounded subscriber queue.** Rejected. A slow tab must not stall the
    loop or grow without bound. When the queue is full, drop a `message_delta`
-   if one is queued. Otherwise drop the oldest frame.
+   or `tool_output` if one is queued. Otherwise drop the oldest frame.
 
 ## Wire contract
 
@@ -145,6 +152,7 @@ Source enum: `crates/robi-core/src/event.rs`.
 | `MessageUpdated` | `robi.agent.v1.message_updated` | `{ "session_id", "message_id" }` |
 | `MessageDelta` | `robi.agent.v1.message_delta` | `{ "session_id", "message_id", "delta" }` |
 | `ToolCallUpdated` | `robi.agent.v1.tool_call_updated` | `{ "session_id", "message_id", "tool_call_id" }` |
+| `ToolOutput` | `robi.agent.v1.tool_output` | `{ "session_id", "message_id", "tool_call_id", "text", "total_bytes", "cut" }` |
 | `AwaitingApproval` | `robi.agent.v1.awaiting_approval` | `{ "session_id", "tool_call_id" }` |
 | `TurnFinished` | `robi.agent.v1.turn_finished` | `{ "session_id", "outcome" }` |
 
@@ -211,10 +219,12 @@ banner back, and a `pending` display hides it.
 
 `EventBus::subscribe` returns that subscriber's own bounded queue (capacity
 **1024**) and a drop handle that unsubscribes. `publish` clones the envelope
-into every queue.
+into every queue. A `tool_output` takes the place of one still queued for the
+same call: it carries everything the older one did, so a slow subscriber holds
+one per running call, whatever the command prints.
 
-When a queue is full, drop a `message_delta` if one is queued, and otherwise
-drop the oldest frame. The loop's `emit` must not wait on a slow client. A
+When a queue is full, drop a `message_delta` or `tool_output` if one is
+queued, and otherwise drop the oldest frame. The loop's `emit` must not wait on a slow client. A
 dropped delta is recovered by the next stored message, not by blocking the
 agent. A stored-message frame is what the shell refetches, so it stays ahead
 of a token burst.
@@ -241,6 +251,7 @@ behavior is specified in [chat-ui.md](chat-ui.md).
 |---|---|
 | `robi.agent.v1.turn_started` | Phase `thinking` when that session is on screen. Otherwise the sidebar marks that row running, and does not fetch its transcript |
 | `robi.agent.v1.message_delta` | When that session is on screen: `reasoning` keeps **Thinking**, `text` switches to **Responding**. Other kinds are ignored. The `text` field is not stored. A frame for another session does not change the phase and does not fetch |
+| `robi.agent.v1.tool_output` | Replace that call's live tail, which the shell card shows while the call runs. `text` is the last part of the output, at most 16 KiB, both streams in the order they were printed. `total_bytes` counts all output so far: a frame with a smaller count than the one held is older and is ignored. `cut` means the front of the output was cut off. Kept for every session in the stream, so switching to a running session shows its tail at once. The server sends a tail when it changes, at most every 100 ms, and again every 2 seconds while the command is quiet, so a reload or a dropped frame is repaired within 2 seconds. Every tail of a session is dropped on its `turn_finished`, and a finished call shows its stored result instead. Not in the `session_id` filter's exceptions: another window does not get it |
 | `robi.agent.v1.message_added`, `robi.agent.v1.message_updated`, `robi.agent.v1.tool_call_updated` | When that session is on screen: `GET /chat_sessions/{id}/messages/{message_id}` and upsert that row. One GET is in flight per message; a newer frame schedules one trailing GET. A full transcript reload merges with any row upserted after that reload started. With the review screen off, `tool_call_updated` starts no review fetch. A frame for another session does not fetch |
 | `robi.agent.v1.awaiting_approval` | When the desktop window is not in front, one OS notification for that pause. A click focuses the window and selects the session. See [chat-ui.md](chat-ui.md) |
 | `robi.agent.v1.turn_finished` | When that session is on screen: phase `idle`, then refetch the session and the message list. A `failed` outcome is recorded and drawn under the last row of that transcript until the next instruction is sent, or until the next turn's `pending` display arrives. The banner follows the session: it is there when that chat is opened later. When the desktop window is not in front, the same message is one OS notification; a click focuses the window and selects the session. The refetch does not put the phase back on `thinking` when `has_pending_agent` is still set: the actor clears that flag after this event. A `turn_started` that arrives during the refetch, including the next piece of work, sets `thinking` and the refetch leaves it. When another session is on screen: clear that row's running mark. A `failed` outcome is still recorded for that session and drawn under its transcript the next time the chat is opened, and posted as that same notification when the window is not in front. No transcript fetch |
@@ -267,7 +278,8 @@ session's transcript.
 
 ## Failure modes
 
-- **Slow subscriber.** A queued `message_delta` drops first. Otherwise the
+- **Slow subscriber.** A new `tool_output` replaces the queued one for its
+  call. A queued `message_delta` or `tool_output` drops first. Otherwise the
   oldest frame drops. The agent keeps running. While the phase is `thinking`
   or `responding` and no frame for the session on screen has arrived for 2
   seconds, the shell refetches the session and the message list. A frame for
@@ -287,8 +299,9 @@ session's transcript.
 
 - `domain/events`: `from_core_event` covers every `Event` variant; `from_payload`
   fills the envelope; the bus delivers to two subscribers; a full queue drops
-  a `message_delta` before a stored-message frame, and otherwise drops the
-  oldest and keeps the newest; unsubscribe stops delivery.
+  a `message_delta` or `tool_output` before a stored-message frame, and
+  otherwise drops the oldest and keeps the newest; a `tool_output` replaces the
+  one queued for its call; unsubscribe stops delivery.
 - `web_api`: an Axum test publishes one envelope and reads one SSE frame with
   the `id`, `event`, and JSON `data` lines. A `session_id` query drops a
   different subject.

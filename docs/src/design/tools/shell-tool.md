@@ -278,7 +278,9 @@ reports the error and the user is not prompted. The trait has no reason
 channel. The summary line shows the command's first argument, such as `curl` or
 `find`. The command and its output sit in one bordered panel,
 the same shape as an edit card. Closed, the panel shows the last four lines
-of output. A shadow on the top edge means earlier lines were left out. Open, it shows the full command as a `$` prompt, then the whole
+of output, and follows them while the command runs (see
+[Live output](#live-output)). A fade and shadow on the top edge mean earlier
+lines were left out. Open, it shows the full command as a `$` prompt, then the whole
 output, wrapped, and after approval that open panel is at most four lines
 tall. Earlier lines scroll. An approval starts open without that cap: the
 title and buttons on the first row, and the command under them.
@@ -311,6 +313,37 @@ approval. The refused command is not run again. A stored path rule that is
 not a literal prefix, an exact file, or `^.*$` refuses the sandboxed
 command. The four allow and deny lists stay as they are. The profile is
 emitted in Seatbelt's last-match order from those lists.
+
+### Live output
+
+While a command runs, its output reaches the shell card as it is printed. The
+result is unchanged: the model still reads the capped `stdout` and `stderr` when
+the command exits, and only that result is stored.
+
+- **Tap.** Each mechanism reads the child's output in chunks: the `os` pipes,
+  the container's exec frames, and the microVM's exec events. A `Tap` on
+  `sandbox::Launch` gets a copy of every chunk, including chunks past the
+  256 KiB cap, so the preview keeps following the tail of a command whose
+  result is truncated. A call with no tap copies nothing.
+- **Coalescer.** `tools/live_output.rs` reads the tap into one tail of both
+  streams, in the order the chunks arrived, capped at 16 KiB. When the cap cuts
+  the front, it cuts at a line break if one is in the kept text, and marks the
+  tail `cut`. A character split across two reads waits for its other bytes;
+  bytes that can never be valid become U+FFFD. It calls
+  `ToolRun.report.output` with the whole tail at most every 100 ms when the tail
+  changed, and every 2 seconds when it did not. The tool waits for the last
+  snapshot before it returns, so the preview never trails the stored result.
+- **Only when someone listens.** The tool taps output only when
+  `report.wants_output()` is true. The loop's reporter is; a test's or a
+  headless caller's `NopReporter` is not.
+- **Not stored.** Each tail becomes a `robi.agent.v1.tool_output` frame (see
+  [events-sse.md](../shell/events-sse.md)). A frame can be dropped; the next
+  one, at most 2 seconds later, repairs it, and a page opened mid-command shows
+  the tail on that frame too.
+
+A truncated result keeps the start of each stream, so after a very large
+command the closed card's last four lines are the end of that start, not the
+live tail it was showing.
 
 ## Rejected alternatives
 
