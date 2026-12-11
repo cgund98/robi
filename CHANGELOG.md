@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.1.16](https://github.com/cgund98/robi/compare/v0.1.15...v0.1.16) (2026-12-11)
+
+
+### Features
+
+* bring pull request review feedback into the agent ([deec0d1](https://github.com/cgund98/robi/commit/deec0d16fa88f8b4a89cf5d3a29e897931360095))
+* bring pull request review feedback into the agent ([732c657](https://github.com/cgund98/robi/commit/732c657111458b0aedb225e7d215e4e5d7710954))
+* commit, squash, and sync a worktree's branch ([a46766a](https://github.com/cgund98/robi/commit/a46766aa433aaca65b4fd8c738a8f306f623ce91))
+* commit, squash, and sync a worktree's branch ([79b1e0c](https://github.com/cgund98/robi/commit/79b1e0c11b256976917f2a533595a0f0e8cfacea))
+* name a worktree's branch when the chat starts ([f3c34ce](https://github.com/cgund98/robi/commit/f3c34ce4e53ffcef41fc8f98a2c36e3e1628521f))
+* name a worktree's branch when the chat starts ([d56d567](https://github.com/cgund98/robi/commit/d56d56783bdd9c5358ea8c860236c55626083902))
+* push a worktree's branch and open its pull request ([2d54232](https://github.com/cgund98/robi/commit/2d54232cf65c062a26993de62c780e5c12c20402))
+* push a worktree's branch and open its pull request ([fd729f1](https://github.com/cgund98/robi/commit/fd729f1cec9cda934162977dce11ad57549372d3))
+* slim the environment menu and add an environment panel ([65fd63a](https://github.com/cgund98/robi/commit/65fd63ac8524b4238ef02ef718a4bdca2ddacc4e))
+* stream live shell output to the shell card ([e517b74](https://github.com/cgund98/robi/commit/e517b748559008796dd2bcf1644793f27701c6fb))
+* stream live shell output to the shell card ([775a439](https://github.com/cgund98/robi/commit/775a43984f220c86361178cfe67c9688cb6dbbe0))
+* user-defined sandbox denies and per-workspace paths ([44e15ae](https://github.com/cgund98/robi/commit/44e15aebc7188589a48c8e807cdb79aeca464018))
+* user-defined sandbox denies and per-workspace paths ([1f8a146](https://github.com/cgund98/robi/commit/1f8a14659f128dc4cbb5a4799a9bc116810c2a38))
+
+
+### Bug Fixes
+
+* delete sessions and remove worktrees in the background ([37708c8](https://github.com/cgund98/robi/commit/37708c8f8ad9cb21f79d1bacab099454c11a2b9b))
+* delete sessions and remove worktrees in the background ([3c6a1d3](https://github.com/cgund98/robi/commit/3c6a1d3c165412e43372448fb7bb36ae54a326e7))
+
 ## [0.1.15](https://github.com/cgund98/robi/compare/v0.1.14...v0.1.15) (2026-12-10)
 
 
