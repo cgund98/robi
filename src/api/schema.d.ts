@@ -171,9 +171,41 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["preview_commit"];
         put?: never;
         post: operations["commit_worktree"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/worktree/commit/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ask_agent_to_fix_hooks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/worktree/commit/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["draft_commit_message"];
         delete?: never;
         options?: never;
         head?: never;
@@ -270,6 +302,54 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["remove_worktree"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/worktree/squash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["squash_worktree"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/worktree/squash/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["undo_squash"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/worktree/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["sync_worktree"];
         delete?: never;
         options?: never;
         head?: never;
@@ -595,6 +675,11 @@ export interface components {
             /** @description `resolve` (conflict markers) or `fix` (a failed merge check). */
             ask: string;
         };
+        /** @description One commit on the branch. */
+        BranchCommitBody: {
+            sha: string;
+            subject: string;
+        };
         CatalogModel: {
             /**
              * Format: int64
@@ -603,6 +688,12 @@ export interface components {
             context_window: number;
             display_name: string;
             id: string;
+        };
+        /** @description One uncommitted path. */
+        ChangedFileBody: {
+            path: string;
+            /** @description `modified`, `added`, `deleted`, `renamed`, or `untracked`. */
+            status: string;
         };
         /**
          * @description One text file a user attached. Metadata for the `filename (1-10)` chip; the
@@ -727,9 +818,54 @@ export interface components {
             /** Format: int64 */
             output: number;
         };
-        /** @description A commit message for every change in the tree. */
-        CommitWorktree: {
+        CommitDraftBody: {
             message: string;
+        };
+        /** @description What the commit and squash dialogs show. */
+        CommitPreviewBody: {
+            /** @description Why nothing can be committed right now. */
+            blocked?: string | null;
+            branch: string;
+            /** @description `single` or `stack`. */
+            commit_style: string;
+            /** @description The branch's commits beyond its base, oldest first. */
+            commits: components["schemas"]["BranchCommitBody"][];
+            deletions: number;
+            files: components["schemas"]["ChangedFileBody"][];
+            /** @description The last commit's message, when the branch has a commit. */
+            head_message?: string | null;
+            /** @description The hook files a commit runs, such as `pre-commit`. */
+            hooks: string[];
+            hooks_approved: boolean;
+            insertions: number;
+            undo_available: boolean;
+        };
+        /** @description How a commit or squash ended. */
+        CommitResultBody: {
+            /** @description For `committed`: the new commit. */
+            commit?: string | null;
+            /** @description For `hooks_need_approval`: the hook files to approve. */
+            hooks: string[];
+            /** @description For `refused`: git's or the hook's output. */
+            output?: string | null;
+            /** @description `committed`, `hooks_need_approval`, or `refused`. */
+            status: string;
+            worktree: components["schemas"]["WorktreeDetail"];
+        };
+        /** @description What to commit. */
+        CommitWorktree: {
+            /**
+             * @description Fold into the branch's last commit. Absent lets the commit style
+             *     decide: `single` folds once the branch has a commit, `stack` never does.
+             */
+            amend?: boolean | null;
+            /** @description Approve the current hook files before running them. */
+            approve_hooks?: boolean | null;
+            /** @description `run` or `skip` the repository's commit hooks. Absent means `skip`. */
+            hooks?: string | null;
+            message: string;
+            /** @description The paths to commit, relative to the tree. Absent commits every change. */
+            paths?: string[] | null;
         };
         CompactingAgent: {
             status: string;
@@ -788,6 +924,17 @@ export interface components {
             decision: string;
             /** @description Shown to the model when `decision` is `reject`. Omitted uses a default. */
             reason?: string | null;
+        };
+        /** @description Which message to draft. */
+        DraftCommitMessage: {
+            /** @description For `commit`: as in the commit request. */
+            amend?: boolean | null;
+            /** @description For `squash`: whether the uncommitted changes fold in too. */
+            include_uncommitted?: boolean | null;
+            /** @description `commit` (default) or `squash`. */
+            kind?: string | null;
+            /** @description For `commit`: the paths it would take. Absent means every change. */
+            paths?: string[] | null;
         };
         /** @description One editor robi knows. */
         EditorEntry: {
@@ -905,6 +1052,8 @@ export interface components {
         };
         /** @description Where a merge stands. */
         MergeStatusBody: {
+            /** @description For `synced`: the branch already had the base's tip, so nothing moved. */
+            already?: boolean | null;
             commit?: string | null;
             /** @description Conflicting paths, or the host's uncommitted paths that block landing. */
             files: string[];
@@ -917,7 +1066,11 @@ export interface components {
             rebase_total?: number | null;
             /** @description For `merged`: whether the tree was removed. */
             removed?: boolean | null;
-            /** @description `idle`, `conflicted`, `check_failed`, `host_blocked`, `integrated`, or `merged`. */
+            /**
+             * @description `idle`, `conflicted`, `check_failed`, `host_blocked`, `integrated`,
+             *     `synced`, or `merged`. For `synced`, `target` is the base the branch
+             *     now sits on.
+             */
             status: string;
             /** @description For `merged`: the target branch and the commit it now points at. */
             target?: string | null;
@@ -1034,6 +1187,15 @@ export interface components {
             /** @description `user` or `project`. */
             scope: string;
         };
+        /** @description What to squash. */
+        SquashWorktree: {
+            approve_hooks?: boolean | null;
+            /** @description `run` (default) or `skip` the repository's commit hooks. */
+            hooks?: string | null;
+            /** @description Fold the uncommitted changes into the commit too. Default `false`. */
+            include_uncommitted?: boolean | null;
+            message: string;
+        };
         /** @description The merge dialog's choices. */
         StartMerge: {
             /** @description For a new target: `host` (default) or `base`. */
@@ -1142,6 +1304,11 @@ export interface components {
              *     session; never renamed or deleted by robi).
              */
             branch_source: string;
+            /**
+             * @description The running request is a **Sync with base**, not a merge:
+             *     `merge_target` is the base it rebases onto, and nothing lands.
+             */
+            merge_sync: boolean;
             /** @description The branch a merge that is running lands on. Null when none runs. */
             merge_target?: string | null;
             /**
@@ -1215,6 +1382,8 @@ export interface components {
              */
             state: string;
             uncommitted: number;
+            /** @description Whether **Undo squash** would put an older branch tip back. */
+            undo_available: boolean;
         };
         /** @description One session's worktree in the list. */
         WorktreeEntryBody: {
@@ -1733,6 +1902,36 @@ export interface operations {
             };
         };
     };
+    preview_commit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the commit and squash dialogs show */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitPreviewBody"];
+                };
+            };
+            /** @description The tree is not ready */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     commit_worktree: {
         parameters: {
             query?: never;
@@ -1749,16 +1948,85 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Every change in the tree was committed */
+            /** @description Committed, or stopped for hook approval or a refusal */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorktreeDetail"];
+                    "application/json": components["schemas"]["CommitResultBody"];
                 };
             };
-            /** @description A turn is running, or git is mid-merge */
+            /** @description No message, or a path with no change */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A turn, merge, or sync is running, or there is nothing to commit */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ask_agent_to_fix_hooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hook output was sent to the session as a user message */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No hook has failed, or a turn is running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    draft_commit_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftCommitMessage"];
+            };
+        };
+        responses: {
+            /** @description A suggested message. Nothing is written to the chat */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitDraftBody"];
+                };
+            };
+            /** @description Nothing to describe, or the model gave no draft in time */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2005,6 +2273,100 @@ export interface operations {
                 };
             };
             /** @description A turn, a setup, a merge, or a delete is running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    squash_worktree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SquashWorktree"];
+            };
+        };
+        responses: {
+            /** @description Squashed, or stopped for hook approval or a refusal */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitResultBody"];
+                };
+            };
+            /** @description Fewer than two commits, or a turn, merge, or sync is running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    undo_squash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The branch is back on its tip from before the squash */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorktreeDetail"];
+                };
+            };
+            /** @description Nothing to undo, or the branch has moved since */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sync_worktree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Synced, or stopped on a conflict like a merge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeStatusBody"];
+                };
+            };
+            /** @description Uncommitted changes, a merge already running, or the fetch failed */
             409: {
                 headers: {
                     [name: string]: unknown;

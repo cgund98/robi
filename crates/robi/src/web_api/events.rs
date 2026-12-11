@@ -462,6 +462,7 @@ mod tests {
             image_source: Arc::new(crate::adapters::chat_image_store::MemoryImageStore::new()),
             locks: Arc::new(crate::domain::chat_session::lease::MemoryLocks::new()),
             worktrees: None,
+            commit_drafter: None,
         }
     }
 

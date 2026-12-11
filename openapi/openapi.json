@@ -586,6 +586,38 @@
       }
     },
     "/api/v1/chat_sessions/{id}/worktree/commit": {
+      "get": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "preview_commit",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the commit and squash dialogs show",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitPreviewBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tree is not ready"
+          }
+        }
+      },
       "post": {
         "tags": [
           "worktree"
@@ -614,17 +646,91 @@
         },
         "responses": {
           "200": {
-            "description": "Every change in the tree was committed",
+            "description": "Committed, or stopped for hook approval or a refusal",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WorktreeDetail"
+                  "$ref": "#/components/schemas/CommitResultBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No message, or a path with no change"
+          },
+          "409": {
+            "description": "A turn, merge, or sync is running, or there is nothing to commit"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/worktree/commit/ask": {
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "ask_agent_to_fix_hooks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The hook output was sent to the session as a user message"
+          },
+          "409": {
+            "description": "No hook has failed, or a turn is running"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/worktree/commit/draft": {
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "draft_commit_message",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftCommitMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A suggested message. Nothing is written to the chat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitDraftBody"
                 }
               }
             }
           },
           "409": {
-            "description": "A turn is running, or git is mid-merge"
+            "description": "Nothing to describe, or the model gave no draft in time"
           }
         }
       }
@@ -924,6 +1030,118 @@
           },
           "409": {
             "description": "A turn, a setup, a merge, or a delete is running"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/worktree/squash": {
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "squash_worktree",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SquashWorktree"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Squashed, or stopped for hook approval or a refusal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitResultBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Fewer than two commits, or a turn, merge, or sync is running"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/worktree/squash/undo": {
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "undo_squash",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The branch is back on its tip from before the squash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorktreeDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing to undo, or the branch has moved since"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/worktree/sync": {
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "sync_worktree",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Synced, or stopped on a conflict like a merge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeStatusBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Uncommitted changes, a merge already running, or the fetch failed"
           }
         }
       }
@@ -1772,6 +1990,22 @@
           }
         }
       },
+      "BranchCommitBody": {
+        "type": "object",
+        "description": "One commit on the branch.",
+        "required": [
+          "sha",
+          "subject"
+        ],
+        "properties": {
+          "sha": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        }
+      },
       "CatalogModel": {
         "type": "object",
         "required": [
@@ -1791,6 +2025,23 @@
           },
           "id": {
             "type": "string"
+          }
+        }
+      },
+      "ChangedFileBody": {
+        "type": "object",
+        "description": "One uncommitted path.",
+        "required": [
+          "path",
+          "status"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`modified`, `added`, `deleted`, `renamed`, or `untracked`."
           }
         }
       },
@@ -2185,15 +2436,168 @@
           }
         }
       },
-      "CommitWorktree": {
+      "CommitDraftBody": {
         "type": "object",
-        "description": "A commit message for every change in the tree.",
         "required": [
           "message"
         ],
         "properties": {
           "message": {
             "type": "string"
+          }
+        }
+      },
+      "CommitPreviewBody": {
+        "type": "object",
+        "description": "What the commit and squash dialogs show.",
+        "required": [
+          "branch",
+          "files",
+          "insertions",
+          "deletions",
+          "commit_style",
+          "commits",
+          "hooks",
+          "hooks_approved",
+          "undo_available"
+        ],
+        "properties": {
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why nothing can be committed right now."
+          },
+          "branch": {
+            "type": "string"
+          },
+          "commit_style": {
+            "type": "string",
+            "description": "`single` or `stack`."
+          },
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BranchCommitBody"
+            },
+            "description": "The branch's commits beyond its base, oldest first."
+          },
+          "deletions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangedFileBody"
+            }
+          },
+          "head_message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last commit's message, when the branch has a commit."
+          },
+          "hooks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The hook files a commit runs, such as `pre-commit`."
+          },
+          "hooks_approved": {
+            "type": "boolean"
+          },
+          "insertions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "undo_available": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CommitResultBody": {
+        "type": "object",
+        "description": "How a commit or squash ended.",
+        "required": [
+          "status",
+          "hooks",
+          "worktree"
+        ],
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `committed`: the new commit."
+          },
+          "hooks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For `hooks_need_approval`: the hook files to approve."
+          },
+          "output": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `refused`: git's or the hook's output."
+          },
+          "status": {
+            "type": "string",
+            "description": "`committed`, `hooks_need_approval`, or `refused`."
+          },
+          "worktree": {
+            "$ref": "#/components/schemas/WorktreeDetail"
+          }
+        }
+      },
+      "CommitWorktree": {
+        "type": "object",
+        "description": "What to commit.",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "amend": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Fold into the branch's last commit. Absent lets the commit style\ndecide: `single` folds once the branch has a commit, `stack` never does."
+          },
+          "approve_hooks": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Approve the current hook files before running them."
+          },
+          "hooks": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`run` or `skip` the repository's commit hooks. Absent means `skip`."
+          },
+          "message": {
+            "type": "string"
+          },
+          "paths": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The paths to commit, relative to the tree. Absent commits every change."
           }
         }
       },
@@ -2305,6 +2709,43 @@
               "null"
             ],
             "description": "Shown to the model when `decision` is `reject`. Omitted uses a default."
+          }
+        }
+      },
+      "DraftCommitMessage": {
+        "type": "object",
+        "description": "Which message to draft.",
+        "properties": {
+          "amend": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "For `commit`: as in the commit request."
+          },
+          "include_uncommitted": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "For `squash`: whether the uncommitted changes fold in too."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`commit` (default) or `squash`."
+          },
+          "paths": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "For `commit`: the paths it would take. Absent means every change."
           }
         }
       },
@@ -2639,6 +3080,13 @@
           "files"
         ],
         "properties": {
+          "already": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "For `synced`: the branch already had the base's tip, so nothing moved."
+          },
           "commit": {
             "type": [
               "string",
@@ -2690,7 +3138,7 @@
           },
           "status": {
             "type": "string",
-            "description": "`idle`, `conflicted`, `check_failed`, `host_blocked`, `integrated`, or `merged`."
+            "description": "`idle`, `conflicted`, `check_failed`, `host_blocked`, `integrated`,\n`synced`, or `merged`. For `synced`, `target` is the base the branch\nnow sits on."
           },
           "target": {
             "type": [
@@ -3023,6 +3471,38 @@
           }
         }
       },
+      "SquashWorktree": {
+        "type": "object",
+        "description": "What to squash.",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "approve_hooks": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hooks": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`run` (default) or `skip` the repository's commit hooks."
+          },
+          "include_uncommitted": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Fold the uncommitted changes into the commit too. Default `false`."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
       "StartMerge": {
         "type": "object",
         "description": "The merge dialog's choices.",
@@ -3327,6 +3807,7 @@
           "base",
           "base_ref",
           "state",
+          "merge_sync",
           "branch_source"
         ],
         "properties": {
@@ -3345,6 +3826,10 @@
           "branch_source": {
             "type": "string",
             "description": "Where the branch name came from: `generated` (robi named it and renames\nit once from the first title), `user` (typed at create or renamed; never\nrenamed by robi), or `existing` (the branch was there before the\nsession; never renamed or deleted by robi)."
+          },
+          "merge_sync": {
+            "type": "boolean",
+            "description": "The running request is a **Sync with base**, not a merge:\n`merge_target` is the base it rebases onto, and nothing lands."
           },
           "merge_target": {
             "type": [
@@ -3415,7 +3900,8 @@
           "sandbox_commands",
           "approved",
           "uncommitted",
-          "commits"
+          "commits",
+          "undo_available"
         ],
         "properties": {
           "approved": {
@@ -3530,6 +4016,10 @@
           "uncommitted": {
             "type": "integer",
             "minimum": 0
+          },
+          "undo_available": {
+            "type": "boolean",
+            "description": "Whether **Undo squash** would put an older branch tip back."
           }
         }
       },

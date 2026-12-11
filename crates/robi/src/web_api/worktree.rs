@@ -17,6 +17,9 @@ use axum::{
 use robi_core::ids::SessionId;
 use serde::{Deserialize, Serialize};
 
+use crate::agent::worktree::history::{
+    CommitOutcome, CommitRequest, DraftKind, HistoryPreview, Hooks, SquashRequest,
+};
 use crate::agent::worktree::merge::{
     Ask, MergeOptions, MergePreview, MergeStatus, Side, StartPoint,
 };
@@ -42,7 +45,27 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/chat_sessions/{id}/worktree/commit",
-            post(commit_worktree),
+            get(preview_commit).post(commit_worktree),
+        )
+        .route(
+            "/api/v1/chat_sessions/{id}/worktree/commit/draft",
+            post(draft_commit_message),
+        )
+        .route(
+            "/api/v1/chat_sessions/{id}/worktree/commit/ask",
+            post(ask_agent_to_fix_hooks),
+        )
+        .route(
+            "/api/v1/chat_sessions/{id}/worktree/squash",
+            post(squash_worktree),
+        )
+        .route(
+            "/api/v1/chat_sessions/{id}/worktree/squash/undo",
+            post(undo_squash),
+        )
+        .route(
+            "/api/v1/chat_sessions/{id}/worktree/sync",
+            post(sync_worktree),
         )
         .route(
             "/api/v1/chat_sessions/{id}/worktree/branch",
@@ -176,27 +199,199 @@ pub async fn remove_worktree(
 
 #[axum::debug_handler]
 #[utoipa::path(
+    get,
+    path = "/api/v1/chat_sessions/{id}/worktree/commit",
+    params(("id" = String, Path, description = "Chat session id")),
+    responses(
+        (status = 200, description = "What the commit and squash dialogs show", body = CommitPreviewBody),
+        (status = 409, description = "The tree is not ready")
+    )
+)]
+pub async fn preview_commit(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<CommitPreviewBody>, ServiceError> {
+    let session = parse_chat_session_id(&id)?;
+    let preview = harness(&state)?.history_preview(session).await?;
+    Ok(Json(CommitPreviewBody::from(preview)))
+}
+
+#[axum::debug_handler]
+#[utoipa::path(
     post,
     path = "/api/v1/chat_sessions/{id}/worktree/commit",
     params(("id" = String, Path, description = "Chat session id")),
     request_body = CommitWorktree,
     responses(
-        (status = 200, description = "Every change in the tree was committed", body = WorktreeDetail),
-        (status = 409, description = "A turn is running, or git is mid-merge")
+        (status = 200, description = "Committed, or stopped for hook approval or a refusal", body = CommitResultBody),
+        (status = 400, description = "No message, or a path with no change"),
+        (status = 409, description = "A turn, merge, or sync is running, or there is nothing to commit")
     )
 )]
 pub async fn commit_worktree(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(body): Json<CommitWorktree>,
+) -> Result<Json<CommitResultBody>, ServiceError> {
+    let session = parse_chat_session_id(&id)?;
+    idle(&state, session).await?;
+    let request = CommitRequest {
+        message: body.message,
+        paths: body.paths,
+        amend: body.amend,
+        hooks: parse_hooks(body.hooks.as_deref())?,
+        approve_hooks: body.approve_hooks.unwrap_or(false),
+    };
+    let worktrees = Arc::clone(harness(&state)?);
+    let committer = Arc::clone(&worktrees);
+    let outcome =
+        to_completion(async move { committer.commit_changes(session, request).await }).await?;
+    CommitResultBody::new(outcome, &worktrees, session).await
+}
+
+#[axum::debug_handler]
+#[utoipa::path(
+    post,
+    path = "/api/v1/chat_sessions/{id}/worktree/commit/draft",
+    params(("id" = String, Path, description = "Chat session id")),
+    request_body = DraftCommitMessage,
+    responses(
+        (status = 200, description = "A suggested message. Nothing is written to the chat", body = CommitDraftBody),
+        (status = 409, description = "Nothing to describe, or the model gave no draft in time")
+    )
+)]
+pub async fn draft_commit_message(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<DraftCommitMessage>,
+) -> Result<Json<CommitDraftBody>, ServiceError> {
+    let session = parse_chat_session_id(&id)?;
+    let drafter = state
+        .commit_drafter
+        .as_ref()
+        .ok_or_else(|| ServiceError::NotFound("commit drafts are not available".into()))?;
+    let kind = match body.kind.as_deref().unwrap_or("commit") {
+        "commit" => DraftKind::Commit {
+            paths: body.paths,
+            amend: body.amend,
+        },
+        "squash" => DraftKind::Squash {
+            include_uncommitted: body.include_uncommitted.unwrap_or(false),
+        },
+        other => {
+            return Err(ServiceError::BadRequest(format!(
+                "unknown draft kind: {other}. Use commit or squash"
+            )))
+        }
+    };
+    let message = drafter.draft(session, kind).await?;
+    Ok(Json(CommitDraftBody { message }))
+}
+
+#[axum::debug_handler]
+#[utoipa::path(
+    post,
+    path = "/api/v1/chat_sessions/{id}/worktree/commit/ask",
+    params(("id" = String, Path, description = "Chat session id")),
+    responses(
+        (status = 202, description = "The hook output was sent to the session as a user message"),
+        (status = 409, description = "No hook has failed, or a turn is running")
+    )
+)]
+pub async fn ask_agent_to_fix_hooks(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<axum::http::StatusCode, ServiceError> {
+    let session = parse_chat_session_id(&id)?;
+    idle(&state, session).await?;
+    let instruction = harness(&state)?.hook_instruction(session)?;
+    state
+        .chat_message_service
+        .runtime
+        .submit(session, instruction, Vec::new(), Vec::new())
+        .await?;
+    Ok(axum::http::StatusCode::ACCEPTED)
+}
+
+#[axum::debug_handler]
+#[utoipa::path(
+    post,
+    path = "/api/v1/chat_sessions/{id}/worktree/squash",
+    params(("id" = String, Path, description = "Chat session id")),
+    request_body = SquashWorktree,
+    responses(
+        (status = 200, description = "Squashed, or stopped for hook approval or a refusal", body = CommitResultBody),
+        (status = 409, description = "Fewer than two commits, or a turn, merge, or sync is running")
+    )
+)]
+pub async fn squash_worktree(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<SquashWorktree>,
+) -> Result<Json<CommitResultBody>, ServiceError> {
+    let session = parse_chat_session_id(&id)?;
+    idle(&state, session).await?;
+    let request = SquashRequest {
+        message: body.message,
+        include_uncommitted: body.include_uncommitted.unwrap_or(false),
+        hooks: parse_hooks(body.hooks.as_deref().or(Some("run")))?,
+        approve_hooks: body.approve_hooks.unwrap_or(false),
+    };
+    let worktrees = Arc::clone(harness(&state)?);
+    let squasher = Arc::clone(&worktrees);
+    let outcome = to_completion(async move { squasher.squash(session, request).await }).await?;
+    CommitResultBody::new(outcome, &worktrees, session).await
+}
+
+#[axum::debug_handler]
+#[utoipa::path(
+    post,
+    path = "/api/v1/chat_sessions/{id}/worktree/squash/undo",
+    params(("id" = String, Path, description = "Chat session id")),
+    responses(
+        (status = 200, description = "The branch is back on its tip from before the squash", body = WorktreeDetail),
+        (status = 409, description = "Nothing to undo, or the branch has moved since")
+    )
+)]
+pub async fn undo_squash(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
 ) -> Result<Json<WorktreeDetail>, ServiceError> {
     let session = parse_chat_session_id(&id)?;
     idle(&state, session).await?;
     let worktrees = Arc::clone(harness(&state)?);
-    let committer = Arc::clone(&worktrees);
-    to_completion(async move { committer.commit_tree_changes(session, &body.message).await })
-        .await?;
+    let undoer = Arc::clone(&worktrees);
+    to_completion(async move { undoer.undo_squash(session).await }).await?;
     Ok(Json(WorktreeDetail::from(worktrees.detail(session).await?)))
+}
+
+#[axum::debug_handler]
+#[utoipa::path(
+    post,
+    path = "/api/v1/chat_sessions/{id}/worktree/sync",
+    params(("id" = String, Path, description = "Chat session id")),
+    responses(
+        (status = 200, description = "Synced, or stopped on a conflict like a merge", body = MergeStatusBody),
+        (status = 409, description = "Uncommitted changes, a merge already running, or the fetch failed")
+    )
+)]
+pub async fn sync_worktree(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<MergeStatusBody>, ServiceError> {
+    let session = parse_chat_session_id(&id)?;
+    idle(&state, session).await?;
+    let worktrees = Arc::clone(harness(&state)?);
+    let status = to_completion(async move { worktrees.sync_start(session).await }).await?;
+    Ok(Json(MergeStatusBody::from(status)))
+}
+
+/// `run` or `skip`. Absent means `skip`, the merge dialog's quick commit.
+fn parse_hooks(value: Option<&str>) -> Result<Hooks, ServiceError> {
+    match value {
+        None => Ok(Hooks::Skip),
+        Some(value) => Hooks::parse(value).map_err(ServiceError::BadRequest),
+    }
 }
 
 #[axum::debug_handler]
@@ -453,10 +648,164 @@ pub struct OrphanBody {
     pub missing: bool,
 }
 
-/// A commit message for every change in the tree.
+/// What to commit.
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CommitWorktree {
     pub message: String,
+    /// The paths to commit, relative to the tree. Absent commits every change.
+    pub paths: Option<Vec<String>>,
+    /// Fold into the branch's last commit. Absent lets the commit style
+    /// decide: `single` folds once the branch has a commit, `stack` never does.
+    pub amend: Option<bool>,
+    /// `run` or `skip` the repository's commit hooks. Absent means `skip`.
+    pub hooks: Option<String>,
+    /// Approve the current hook files before running them.
+    pub approve_hooks: Option<bool>,
+}
+
+/// Which message to draft.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct DraftCommitMessage {
+    /// `commit` (default) or `squash`.
+    pub kind: Option<String>,
+    /// For `commit`: the paths it would take. Absent means every change.
+    pub paths: Option<Vec<String>>,
+    /// For `commit`: as in the commit request.
+    pub amend: Option<bool>,
+    /// For `squash`: whether the uncommitted changes fold in too.
+    pub include_uncommitted: Option<bool>,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CommitDraftBody {
+    pub message: String,
+}
+
+/// What to squash.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct SquashWorktree {
+    pub message: String,
+    /// Fold the uncommitted changes into the commit too. Default `false`.
+    pub include_uncommitted: Option<bool>,
+    /// `run` (default) or `skip` the repository's commit hooks.
+    pub hooks: Option<String>,
+    pub approve_hooks: Option<bool>,
+}
+
+/// One uncommitted path.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ChangedFileBody {
+    pub path: String,
+    /// `modified`, `added`, `deleted`, `renamed`, or `untracked`.
+    pub status: String,
+}
+
+/// One commit on the branch.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct BranchCommitBody {
+    pub sha: String,
+    pub subject: String,
+}
+
+/// What the commit and squash dialogs show.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CommitPreviewBody {
+    pub branch: String,
+    pub files: Vec<ChangedFileBody>,
+    pub insertions: usize,
+    pub deletions: usize,
+    /// `single` or `stack`.
+    pub commit_style: String,
+    /// The branch's commits beyond its base, oldest first.
+    pub commits: Vec<BranchCommitBody>,
+    /// The last commit's message, when the branch has a commit.
+    pub head_message: Option<String>,
+    /// The hook files a commit runs, such as `pre-commit`.
+    pub hooks: Vec<String>,
+    pub hooks_approved: bool,
+    pub undo_available: bool,
+    /// Why nothing can be committed right now.
+    pub blocked: Option<String>,
+}
+
+impl From<HistoryPreview> for CommitPreviewBody {
+    fn from(preview: HistoryPreview) -> Self {
+        Self {
+            branch: preview.branch,
+            files: preview
+                .files
+                .into_iter()
+                .map(|file| ChangedFileBody {
+                    path: file.path,
+                    status: file.status.to_owned(),
+                })
+                .collect(),
+            insertions: preview.insertions,
+            deletions: preview.deletions,
+            commit_style: preview.style.as_str().to_owned(),
+            commits: preview
+                .commits
+                .into_iter()
+                .map(|commit| BranchCommitBody {
+                    sha: commit.sha,
+                    subject: commit.subject,
+                })
+                .collect(),
+            head_message: preview.head_message,
+            hooks: preview.hooks,
+            hooks_approved: preview.hooks_approved,
+            undo_available: preview.undo,
+            blocked: preview.blocked,
+        }
+    }
+}
+
+/// How a commit or squash ended.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CommitResultBody {
+    /// `committed`, `hooks_need_approval`, or `refused`.
+    pub status: String,
+    /// For `committed`: the new commit.
+    pub commit: Option<String>,
+    /// For `hooks_need_approval`: the hook files to approve.
+    pub hooks: Vec<String>,
+    /// For `refused`: git's or the hook's output.
+    pub output: Option<String>,
+    pub worktree: WorktreeDetail,
+}
+
+impl CommitResultBody {
+    async fn new(
+        outcome: CommitOutcome,
+        worktrees: &Worktrees,
+        session: SessionId,
+    ) -> Result<Json<Self>, ServiceError> {
+        let worktree = WorktreeDetail::from(worktrees.detail(session).await?);
+        let body = match outcome {
+            CommitOutcome::Committed { commit } => Self {
+                status: "committed".into(),
+                commit: Some(commit),
+                hooks: Vec::new(),
+                output: None,
+                worktree,
+            },
+            CommitOutcome::HooksNeedApproval { hooks } => Self {
+                status: "hooks_need_approval".into(),
+                commit: None,
+                hooks,
+                output: None,
+                worktree,
+            },
+            CommitOutcome::Refused { output } => Self {
+                status: "refused".into(),
+                commit: None,
+                hooks: Vec::new(),
+                output: Some(output),
+                worktree,
+            },
+        };
+        Ok(Json(body))
+    }
 }
 
 /// A new name for the session's branch, used as typed.
@@ -514,7 +863,9 @@ pub struct AskAgent {
 /// Where a merge stands.
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct MergeStatusBody {
-    /// `idle`, `conflicted`, `check_failed`, `host_blocked`, `integrated`, or `merged`.
+    /// `idle`, `conflicted`, `check_failed`, `host_blocked`, `integrated`,
+    /// `synced`, or `merged`. For `synced`, `target` is the base the branch
+    /// now sits on.
     pub status: String,
     /// Conflicting paths, or the host's uncommitted paths that block landing.
     pub files: Vec<String>,
@@ -530,6 +881,8 @@ pub struct MergeStatusBody {
     pub push_command: Option<String>,
     /// For `merged`: whether the tree was removed.
     pub removed: Option<bool>,
+    /// For `synced`: the branch already had the base's tip, so nothing moved.
+    pub already: Option<bool>,
 }
 
 impl From<MergeStatus> for MergeStatusBody {
@@ -544,6 +897,7 @@ impl From<MergeStatus> for MergeStatusBody {
             commit: None,
             push_command: None,
             removed: None,
+            already: None,
         };
         match status {
             MergeStatus::Idle | MergeStatus::Integrated => {}
@@ -558,6 +912,15 @@ impl From<MergeStatus> for MergeStatusBody {
             MergeStatus::HostBlocked { message, files } => {
                 body.message = Some(message);
                 body.files = files;
+            }
+            MergeStatus::Synced {
+                onto,
+                commit,
+                already,
+            } => {
+                body.target = Some(onto);
+                body.commit = Some(commit);
+                body.already = Some(already);
             }
             MergeStatus::Merged {
                 target,

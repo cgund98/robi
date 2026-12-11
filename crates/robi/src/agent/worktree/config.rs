@@ -55,6 +55,9 @@ pub struct WorktreesTable {
     /// Overrides `worktree_branch_pattern` for this repository. An empty
     /// string turns the check off here even when the setting has one.
     pub branch_pattern: Option<String>,
+    /// Overrides `worktree_commit_style` for this repository: `single` or
+    /// `stack`.
+    pub commit_style: Option<String>,
     /// The ref the branch starts from, resolved in the main checkout.
     pub base: Option<String>,
     /// Secret-named variables passed to both setups. Names only.
@@ -163,6 +166,8 @@ pub enum WorktreeConfigError {
     Prefix(String),
     #[error("[worktrees] `branch_pattern` {0}")]
     BranchPattern(String),
+    #[error("[worktrees] `commit_style` must be single or stack, got `{0}`")]
+    CommitStyle(String),
     #[error("[worktrees] `base` `{0}` must be a ref name, not an option")]
     Base(String),
     #[error("[worktrees] `pass_env` entry `{0}` is not a variable name")]
@@ -189,6 +194,9 @@ pub struct Resolved {
     /// Not part of the digest: it decides which names a user may type, and
     /// changing it runs nothing.
     pub branch_pattern: Option<String>,
+    /// Not part of the digest either: it changes how robi commits, and runs
+    /// nothing.
+    pub commit_style: Option<String>,
     /// `HEAD` when the table says nothing.
     pub base: String,
     pub pass_env: Vec<String>,
@@ -374,6 +382,10 @@ fn resolve(workspace: &Path, table: WorktreesTable) -> Result<Resolved, Worktree
             )
         })?;
     }
+    if let Some(style) = &table.commit_style {
+        keys::validate_commit_style(style)
+            .map_err(|_| WorktreeConfigError::CommitStyle(style.clone()))?;
+    }
     let base = table.base.unwrap_or_else(|| "HEAD".to_owned());
     if base.trim().is_empty() || base.starts_with('-') {
         return Err(WorktreeConfigError::Base(base));
@@ -451,6 +463,7 @@ fn resolve(workspace: &Path, table: WorktreesTable) -> Result<Resolved, Worktree
         include: table.include,
         branch_prefix: table.branch_prefix,
         branch_pattern: table.branch_pattern,
+        commit_style: table.commit_style,
         base,
         pass_env: table.pass_env,
         host,

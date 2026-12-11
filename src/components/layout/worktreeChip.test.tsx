@@ -26,11 +26,13 @@ vi.mock('../../api/editors', async (importOriginal) => ({
 
 vi.mock('../../api/worktrees', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/worktrees')>()),
-  renameWorktreeBranch: vi.fn()
+  renameWorktreeBranch: vi.fn(),
+  syncWorktree: vi.fn(),
+  undoSquash: vi.fn()
 }))
 
 import { openInEditor } from '../../api/editors'
-import { renameWorktreeBranch } from '../../api/worktrees'
+import { renameWorktreeBranch, syncWorktree, undoSquash } from '../../api/worktrees'
 import { getWorktree } from '../../api/sessions'
 import { editors } from '../../state/editorStore'
 import { patchWorkspaces } from '../../state/workspaceStore'
@@ -44,6 +46,7 @@ function worktree(patch: Partial<Worktree> = {}): Worktree {
     base: 'abcdef0123456789abcdef0123456789abcdef01',
     base_ref: 'origin/main',
     branch_source: 'generated',
+    merge_sync: false,
     state: 'ready',
     setup_phase: null,
     message: null,
@@ -58,6 +61,7 @@ const detail: WorktreeDetail = {
   base_ref: 'origin/main',
   branch: 'robi/fix-login-0193ab12',
   commits: 2,
+  undo_available: false,
   host_commands: [],
   host_setup: false,
   host_setup_enabled: true,
@@ -111,6 +115,15 @@ function choose(item: HTMLElement) {
     new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' })
   )
   item.click()
+}
+
+/** Open the Git submenu and return it. */
+async function openGit(menu: HTMLElement): Promise<HTMLElement> {
+  const trigger = menu.querySelector<HTMLElement>('[data-testid="worktree-git"]')!
+  trigger.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }))
+  trigger.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }))
+  await settle()
+  return document.querySelector<HTMLElement>('[data-testid="worktree-git-menu"]')!
 }
 
 function menuItem(menu: HTMLElement, label: string): HTMLElement | undefined {
@@ -189,13 +202,55 @@ describe('WorktreeChip', () => {
     expect(worktrees.mergeSessionId).toBe('s1')
   })
 
+  it('offers commit, squash, and sync, and undo only when there is one', async () => {
+    vi.mocked(getWorktree).mockResolvedValue(detail)
+    const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
+    const menu = openMenu(container)
+    await settle()
+    // Merge stays on the top level; the rest sit under Git.
+    expect(menuItem(menu, 'Merge')).toBeDefined()
+    expect(menuItem(menu, 'Commit (1)')).toBeUndefined()
+    const git = await openGit(menu)
+    expect(menuItem(git, 'Commit (1)')).toBeDefined()
+    expect(menuItem(git, 'Squash')).toBeDefined()
+    expect(menuItem(git, 'Sync with base')).toBeDefined()
+    expect(menuItem(git, 'Rename branch')).toBeDefined()
+    expect(menuItem(git, 'Undo squash')).toBeUndefined()
+  })
+
+  it('syncs and undoes from the menu, then asks for the row again', async () => {
+    vi.mocked(getWorktree).mockResolvedValue({ ...detail, undo_available: true })
+    vi.mocked(syncWorktree).mockResolvedValue({
+      status: 'synced',
+      files: [],
+      target: 'origin/main',
+      commit: 'abc'
+    })
+    vi.mocked(undoSquash).mockResolvedValue(detail)
+    const changed: string[] = []
+    const container = mount(() => (
+      <WorktreeChip sessionId="s1" worktree={worktree()} onChanged={(id) => changed.push(id)} />
+    ))
+    let menu = openMenu(container)
+    await settle()
+    choose(menuItem(await openGit(menu), 'Undo squash')!)
+    await settle()
+    expect(undoSquash).toHaveBeenCalledWith('s1')
+    menu = openMenu(container)
+    await settle()
+    choose(menuItem(await openGit(menu), 'Sync with base')!)
+    await settle()
+    expect(syncWorktree).toHaveBeenCalledWith('s1')
+    expect(changed).toEqual(['s1', 's1'])
+  })
+
   it('renames the branch from the menu', async () => {
     vi.mocked(getWorktree).mockResolvedValue(detail)
     vi.mocked(renameWorktreeBranch).mockResolvedValue(detail)
     const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
     const menu = openMenu(container)
     await settle()
-    choose(menuItem(menu, 'Rename branch')!)
+    choose(menuItem(await openGit(menu), 'Rename branch')!)
     await settle()
     const input = document.querySelector<HTMLInputElement>('[data-testid="rename-branch-input"]')!
     expect(input.value).toBe('robi/fix-login-0193ab12')
@@ -218,7 +273,7 @@ describe('WorktreeChip', () => {
     const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
     const menu = openMenu(container)
     await settle()
-    choose(menuItem(menu, 'Rename branch')!)
+    choose(menuItem(await openGit(menu), 'Rename branch')!)
     await settle()
     const input = document.querySelector<HTMLInputElement>('[data-testid="rename-branch-input"]')!
     input.value = 'ENG-9'
@@ -239,7 +294,9 @@ describe('WorktreeChip', () => {
     const menu = openMenu(container)
     await settle()
     expect(menuItem(menu, 'Merge')).toBeDefined()
-    expect(menuItem(menu, 'Rename branch')).toBeUndefined()
+    const git = await openGit(menu)
+    expect(menuItem(git, 'Sync with base')).toBeDefined()
+    expect(menuItem(git, 'Rename branch')).toBeUndefined()
   })
 
   it('dims a removed tree and explains it in the tooltip', async () => {

@@ -177,6 +177,14 @@ impl SettingsService {
                 keys::WORKTREE_IDLE_DAYS_LIMIT
             )));
         }
+        if key == keys::WORKTREE_COMMIT_STYLE {
+            keys::validate_commit_style(&value).map_err(ServiceError::BadRequest)?;
+        }
+        if key == keys::COMMIT_COAUTHOR_TRAILER && !matches!(value.as_str(), "on" | "off") {
+            return Err(ServiceError::BadRequest(format!(
+                "{key} must be on or off, got {value}"
+            )));
+        }
         if key == keys::WORKTREE_MERGE_STRATEGY {
             crate::domain::chat_session::model::MergeStrategy::parse(&value)
                 .map_err(ServiceError::BadRequest)?;

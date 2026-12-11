@@ -70,6 +70,7 @@ describe('TopBar', () => {
         base: '',
         base_ref: '',
         branch_source: 'generated',
+        merge_sync: false,
         state: 'root',
         setup_phase: null,
         message: null,

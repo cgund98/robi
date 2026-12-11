@@ -1,0 +1,235 @@
+import { render } from 'solid-js/web'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('../../api/worktrees', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/worktrees')>()),
+  previewCommit: vi.fn(),
+  draftCommitMessage: vi.fn(),
+  commitChanges: vi.fn(),
+  squashWorktree: vi.fn(),
+  askAgentToFixHooks: vi.fn()
+}))
+
+import {
+  askAgentToFixHooks,
+  commitChanges,
+  draftCommitMessage,
+  previewCommit,
+  squashWorktree,
+  type CommitPreview,
+  type CommitResult
+} from '../../api/worktrees'
+import type { WorktreeDetail } from '../../api/sessions'
+import { CommitDialog, commitLabel } from './CommitDialog'
+
+function preview(patch: Partial<CommitPreview> = {}): CommitPreview {
+  return {
+    branch: 'robi/fix-login',
+    files: [
+      { path: 'src/a.ts', status: 'modified' },
+      { path: 'src/b.ts', status: 'untracked' }
+    ],
+    insertions: 4,
+    deletions: 1,
+    commit_style: 'stack',
+    commits: [],
+    head_message: null,
+    hooks: [],
+    hooks_approved: true,
+    undo_available: false,
+    blocked: null,
+    ...patch
+  }
+}
+
+function result(patch: Partial<CommitResult>): CommitResult {
+  return {
+    status: 'committed',
+    commit: 'abc1234',
+    hooks: [],
+    output: null,
+    worktree: {} as WorktreeDetail,
+    ...patch
+  }
+}
+
+const mounted: (() => void)[] = []
+
+function mount(view: () => unknown) {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  mounted.push(render(view as never, container))
+}
+
+async function settle() {
+  for (let i = 0; i < 12; i += 1) {
+    await Promise.resolve()
+  }
+}
+
+function byTestId<T extends HTMLElement>(id: string): T | null {
+  return document.querySelector<T>(`[data-testid="${id}"]`)
+}
+
+afterEach(() => {
+  mounted.splice(0).forEach((dispose) => dispose())
+  document.body.innerHTML = ''
+  vi.mocked(previewCommit).mockReset()
+  vi.mocked(draftCommitMessage).mockReset()
+  vi.mocked(commitChanges).mockReset()
+  vi.mocked(squashWorktree).mockReset()
+  vi.mocked(askAgentToFixHooks).mockReset()
+})
+
+describe('commitLabel', () => {
+  it('counts files, and says when the commit folds in', () => {
+    expect(commitLabel(preview(), 'commit', 2)).toBe('Commit 2 files')
+    expect(
+      commitLabel(
+        preview({ commit_style: 'single', commits: [{ sha: 'a', subject: 'One' }] }),
+        'commit',
+        1
+      )
+    ).toBe('Fold 1 file into the commit')
+    expect(
+      commitLabel(
+        preview({
+          commits: [
+            { sha: 'a', subject: 'One' },
+            { sha: 'b', subject: 'Two' }
+          ]
+        }),
+        'squash',
+        0
+      )
+    ).toBe('Squash 2 commits')
+  })
+})
+
+describe('CommitDialog', () => {
+  it('fills the draft, commits only the checked files, and closes', async () => {
+    vi.mocked(previewCommit).mockResolvedValue(preview())
+    vi.mocked(draftCommitMessage).mockResolvedValue('Fix the login form')
+    vi.mocked(commitChanges).mockResolvedValue(result({}))
+    const closed: string[] = []
+    const changed: string[] = []
+    mount(() => (
+      <CommitDialog
+        sessionId="s1"
+        mode="commit"
+        onClose={() => closed.push('closed')}
+        onChanged={(id) => changed.push(id)}
+      />
+    ))
+    await settle()
+    const message = byTestId<HTMLTextAreaElement>('commit-message')!
+    expect(message.value).toBe('Fix the login form')
+
+    const box = document.querySelector<HTMLInputElement>('input[aria-label="src/b.ts"]')!
+    box.click()
+    await settle()
+    byTestId<HTMLButtonElement>('commit-submit')!.click()
+    await settle()
+    expect(commitChanges).toHaveBeenCalledWith('s1', {
+      message: 'Fix the login form',
+      paths: ['src/a.ts'],
+      hooks: 'run',
+      approveHooks: false
+    })
+    expect(changed).toEqual(['s1'])
+    expect(closed).toEqual(['closed'])
+  })
+
+  it('keeps what the user typed when the draft arrives late', async () => {
+    vi.mocked(previewCommit).mockResolvedValue(preview())
+    let answer: (text: string) => void = () => {}
+    vi.mocked(draftCommitMessage).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve
+      })
+    )
+    mount(() => (
+      <CommitDialog sessionId="s1" mode="commit" onClose={() => {}} onChanged={() => {}} />
+    ))
+    await settle()
+    const message = byTestId<HTMLTextAreaElement>('commit-message')!
+    message.value = 'My own words'
+    message.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    answer('A model draft')
+    await settle()
+    expect(message.value).toBe('My own words')
+  })
+
+  it('asks to approve hooks, then approves and commits', async () => {
+    vi.mocked(previewCommit).mockResolvedValue(
+      preview({ hooks: ['pre-commit'], hooks_approved: false })
+    )
+    vi.mocked(draftCommitMessage).mockResolvedValue('Fix it')
+    vi.mocked(commitChanges)
+      .mockResolvedValueOnce(result({ status: 'hooks_need_approval', hooks: ['pre-commit'] }))
+      .mockResolvedValueOnce(result({}))
+    mount(() => (
+      <CommitDialog sessionId="s1" mode="commit" onClose={() => {}} onChanged={() => {}} />
+    ))
+    await settle()
+    byTestId<HTMLButtonElement>('commit-submit')!.click()
+    await settle()
+    expect(byTestId('commit-approve-hooks')?.textContent).toContain('pre-commit')
+    byTestId<HTMLButtonElement>('commit-approve')!.click()
+    await settle()
+    expect(vi.mocked(commitChanges).mock.calls[1][1]).toMatchObject({
+      hooks: 'run',
+      approveHooks: true
+    })
+  })
+
+  it('shows a hook refusal with the ways forward', async () => {
+    vi.mocked(previewCommit).mockResolvedValue(preview({ hooks: ['pre-commit'] }))
+    vi.mocked(draftCommitMessage).mockResolvedValue('Fix it')
+    vi.mocked(commitChanges)
+      .mockResolvedValueOnce(result({ status: 'refused', output: 'lint: a.ts is wrong' }))
+      .mockResolvedValueOnce(result({}))
+    vi.mocked(askAgentToFixHooks).mockResolvedValue(undefined)
+    mount(() => (
+      <CommitDialog sessionId="s1" mode="commit" onClose={() => {}} onChanged={() => {}} />
+    ))
+    await settle()
+    byTestId<HTMLButtonElement>('commit-submit')!.click()
+    await settle()
+    expect(byTestId('commit-refused')?.textContent).toContain('lint: a.ts is wrong')
+    byTestId<HTMLButtonElement>('commit-ask-agent')!.click()
+    await settle()
+    expect(askAgentToFixHooks).toHaveBeenCalledWith('s1')
+    byTestId<HTMLButtonElement>('commit-skip-hooks')!.click()
+    await settle()
+    expect(vi.mocked(commitChanges).mock.calls[1][1]).toMatchObject({ hooks: 'skip' })
+  })
+
+  it('squashes the listed commits, optionally with the uncommitted files', async () => {
+    vi.mocked(previewCommit).mockResolvedValue(
+      preview({
+        commits: [
+          { sha: 'aaaaaaa1', subject: 'One' },
+          { sha: 'bbbbbbb2', subject: 'Two' }
+        ]
+      })
+    )
+    vi.mocked(draftCommitMessage).mockResolvedValue('Both')
+    vi.mocked(squashWorktree).mockResolvedValue(result({}))
+    mount(() => (
+      <CommitDialog sessionId="s1" mode="squash" onClose={() => {}} onChanged={() => {}} />
+    ))
+    await settle()
+    expect(byTestId('squash-commits')?.textContent).toContain('aaaaaaa One')
+    byTestId<HTMLInputElement>('squash-include')!.click()
+    await settle()
+    byTestId<HTMLButtonElement>('commit-submit')!.click()
+    await settle()
+    expect(squashWorktree).toHaveBeenCalledWith('s1', {
+      message: 'Both',
+      includeUncommitted: true,
+      hooks: 'run',
+      approveHooks: false
+    })
+  })
+})

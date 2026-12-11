@@ -33,4 +33,7 @@ pub struct AppState {
     pub locks: Arc<dyn Locks>,
     /// The `[worktrees]` harness. Absent in tests that never open a table.
     pub worktrees: Option<Arc<crate::agent::worktree::Worktrees>>,
+    /// Drafts commit messages for the commit and squash dialogs. Absent where
+    /// there are no worktrees.
+    pub commit_drafter: Option<Arc<crate::adapters::commit_message::CommitDrafter>>,
 }

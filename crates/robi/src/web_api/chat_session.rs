@@ -371,6 +371,8 @@ pub struct WorktreeDetail {
     pub mechanism_reason: Option<String>,
     pub uncommitted: usize,
     pub commits: usize,
+    /// Whether **Undo squash** would put an older branch tip back.
+    pub undo_available: bool,
 }
 
 impl From<crate::agent::worktree::Detail> for WorktreeDetail {
@@ -404,6 +406,7 @@ impl From<crate::agent::worktree::Detail> for WorktreeDetail {
             mechanism_reason: detail.mechanism_reason,
             uncommitted: detail.uncommitted,
             commits: detail.commits,
+            undo_available: detail.undo_available,
         }
     }
 }
@@ -741,6 +744,9 @@ pub struct WorktreeBody {
     pub phase_started_at: Option<String>,
     /// The branch a merge that is running lands on. Null when none runs.
     pub merge_target: Option<String>,
+    /// The running request is a **Sync with base**, not a merge:
+    /// `merge_target` is the base it rebases onto, and nothing lands.
+    pub merge_sync: bool,
     /// Where the branch name came from: `generated` (robi named it and renames
     /// it once from the first title), `user` (typed at create or renamed; never
     /// renamed by robi), or `existing` (the branch was there before the
@@ -759,6 +765,7 @@ impl From<crate::domain::chat_session::model::Worktree> for WorktreeBody {
             setup_phase: worktree.setup_phase.map(|phase| phase.as_str().to_owned()),
             message: worktree.message,
             phase_started_at: worktree.phase_started_at.map(|time| time.to_rfc3339()),
+            merge_sync: worktree.merge.as_ref().is_some_and(|merge| merge.is_sync()),
             merge_target: worktree.merge.map(|merge| merge.target),
             branch_source: worktree.branch_source.as_str().to_owned(),
         }
@@ -917,6 +924,7 @@ pub(crate) mod tests {
             image_source: Arc::new(crate::adapters::chat_image_store::MemoryImageStore::new()),
             locks: Arc::new(crate::domain::chat_session::lease::MemoryLocks::new()),
             worktrees: None,
+            commit_drafter: None,
         }
     }
 

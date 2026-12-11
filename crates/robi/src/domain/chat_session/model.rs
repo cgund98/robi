@@ -467,6 +467,18 @@ pub struct MergeRequest {
     /// passes or the user lands anyway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_failed: Option<String>,
+    /// Set for **Sync with base**: the full ref the branch is rebased onto,
+    /// such as `refs/remotes/origin/main`. A sync never lands anywhere and runs
+    /// no check; `target` is its short name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_ref: Option<String>,
+}
+
+impl MergeRequest {
+    /// Whether this is a sync with the base rather than a merge.
+    pub fn is_sync(&self) -> bool {
+        self.sync_ref.is_some()
+    }
 }
 
 /// The message on a session that works in the workspace root, which is where a

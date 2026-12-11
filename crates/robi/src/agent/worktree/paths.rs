@@ -91,6 +91,18 @@ pub fn snapshot_ref(session: SessionId) -> String {
     format!("refs/robi/snapshots/{session}")
 }
 
+/// The branch tip before the last squash or amend, kept so **Undo squash**
+/// can put it back. Outside `refs/heads` like the snapshot.
+pub fn undo_before_ref(session: SessionId) -> String {
+    format!("refs/robi/undo/{session}/before")
+}
+
+/// The branch tip the last squash or amend made. Undo is offered only while
+/// the branch is still there.
+pub fn undo_after_ref(session: SessionId) -> String {
+    format!("refs/robi/undo/{session}/after")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

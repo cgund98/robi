@@ -30,6 +30,7 @@ function worktree(patch: Partial<Worktree> = {}): Worktree {
     base: '0'.repeat(40),
     base_ref: 'HEAD',
     branch_source: 'generated',
+    merge_sync: false,
     state: 'ready',
     setup_phase: null,
     message: null,

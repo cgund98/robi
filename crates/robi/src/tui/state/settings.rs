@@ -137,6 +137,18 @@ const NETWORK: Choice = Choice {
 };
 
 /// How the merge dialog lands a branch by default.
+const COMMIT_STYLE: Choice = Choice {
+    optional: false,
+    unset: "\u{2014}",
+    options: &[("stack", "Stack"), ("single", "Single")],
+};
+
+const TRAILER: Choice = Choice {
+    optional: false,
+    unset: "Off",
+    options: &[("off", "Off"), ("on", "On")],
+};
+
 const MERGE_STRATEGY: Choice = Choice {
     optional: false,
     unset: "\u{2014}",
@@ -635,6 +647,18 @@ static SANDBOX: &[Field] = &[
         "Merge strategy",
         Kind::Choice(MERGE_STRATEGY),
     ),
+    field(
+        keys::WORKTREE_COMMIT_STYLE,
+        "Commit style",
+        Kind::Choice(COMMIT_STYLE),
+    ),
+    // A choice rather than a toggle: the toggle treats an unset key as on,
+    // and this one defaults to off.
+    field(
+        keys::COMMIT_COAUTHOR_TRAILER,
+        "Co-author trailer",
+        Kind::Choice(TRAILER),
+    ),
 ];
 
 #[cfg(test)]
@@ -693,6 +717,8 @@ mod tests {
                     keys::WORKTREE_MERGE_STRATEGY => {
                         crate::domain::chat_session::model::MergeStrategy::parse(value).is_ok()
                     }
+                    keys::WORKTREE_COMMIT_STYLE => keys::validate_commit_style(value).is_ok(),
+                    keys::COMMIT_COAUTHOR_TRAILER => *value == "on" || *value == "off",
                     keys::EDITOR => editor::validate(value).is_ok(),
                     _ => matches!(*value, "low" | "medium" | "high"),
                 };
@@ -749,7 +775,7 @@ mod tests {
         // The two appended pages read from app state and write nothing.
         assert!(Section::Mcp.fields().is_empty());
         assert!(Section::Audit.fields().is_empty());
-        assert_eq!(Section::Sandbox.fields().len(), 15);
+        assert_eq!(Section::Sandbox.fields().len(), 17);
     }
 
     #[test]

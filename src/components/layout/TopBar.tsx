@@ -20,6 +20,8 @@ export type TopBarProps = {
   sessionId?: string | null
   /** The sandbox the open session runs in, or null while it has no value yet. */
   sandbox?: { mechanism: string | null; source: string } | null
+  /** Called after a branch action, so the session row is read again. */
+  onWorktreeChanged?: (sessionId: string) => void
 }
 
 /**
@@ -52,6 +54,7 @@ export function TopBar(props: TopBarProps) {
           sessionId={props.sessionId ?? null}
           worktree={props.worktree}
           onDetails={() => setDetails(true)}
+          onChanged={props.onWorktreeChanged}
         />
         <Show when={props.sandbox ? props.sandbox : null}>
           {(sandbox) => (

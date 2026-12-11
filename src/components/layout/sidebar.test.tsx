@@ -273,7 +273,8 @@ describe('Sidebar', () => {
       base: '0'.repeat(40),
       base_ref: 'HEAD',
       state: 'ready',
-      branch_source: 'generated'
+      branch_source: 'generated',
+      merge_sync: false
     }
     const { container, dispose } = mount({
       sessions: [

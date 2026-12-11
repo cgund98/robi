@@ -44,6 +44,17 @@ pub async fn run_raw(
     args: &[&str],
     extra: &[(&str, &str)],
 ) -> Result<CommandOutput, String> {
+    run_raw_within(cwd, args, extra, TIMEOUT).await
+}
+
+/// [`run_raw`] with its own time limit, for a commit that runs the
+/// repository's hooks.
+pub async fn run_raw_within(
+    cwd: &Path,
+    args: &[&str],
+    extra: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<CommandOutput, String> {
     let parent_path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned());
     let home = std::env::var("HOME").unwrap_or_default();
     let mut env = vec![
@@ -67,7 +78,7 @@ pub async fn run_raw(
         argv,
         cwd: cwd.to_path_buf(),
         env,
-        timeout: TIMEOUT,
+        timeout,
         output_limit: OUTPUT_LIMIT,
         cancel: CancellationToken::new(),
     })
@@ -941,6 +952,333 @@ pub async fn land_in_checkout(
 /// `git reset --hard <commit>` in the tree.
 pub async fn reset_hard(worktree: &Path, commit: &str) -> Result<(), String> {
     run(worktree, &["reset", "--hard", "-q", commit])
+        .await
+        .map(|_| ())
+}
+
+// ---------------------------------------------------------------------------
+// Commit, squash, and the hooks they run. See `history.rs`.
+
+/// How long a commit that runs the repository's hooks may take. A `pre-commit`
+/// that lints a large tree needs more than the plain git limit.
+pub const HOOK_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The hooks `git commit` runs, in the order it runs them.
+pub const COMMIT_HOOKS: [&str; 4] = [
+    "pre-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+];
+
+/// One changed path in the tree, as `git status` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedPath {
+    pub path: String,
+    /// `added`, `modified`, `deleted`, `renamed`, or `untracked`.
+    pub status: &'static str,
+}
+
+/// Every changed path in the tree, staged or not, untracked files one by one.
+pub async fn changed_paths(worktree: &Path) -> Result<Vec<ChangedPath>, String> {
+    let out = run(
+        worktree,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+    )
+    .await?;
+    let mut paths = Vec::new();
+    let mut fields = out.split('\0').filter(|field| !field.is_empty());
+    while let Some(entry) = fields.next() {
+        if entry.len() < 4 {
+            continue;
+        }
+        let (code, path) = entry.split_at(3);
+        let code = code.trim_end();
+        let status = if code == "??" {
+            "untracked"
+        } else if code.contains('R') {
+            // `-z` puts the old name in the next field.
+            let _ = fields.next();
+            "renamed"
+        } else if code.contains('D') {
+            "deleted"
+        } else if code.contains('A') {
+            "added"
+        } else {
+            "modified"
+        };
+        paths.push(ChangedPath {
+            path: path.to_owned(),
+            status,
+        });
+    }
+    paths.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(paths)
+}
+
+/// A pathspec that git reads literally: no globs, no magic.
+fn literal(path: &str) -> String {
+    format!(":(literal){path}")
+}
+
+/// What a commit of `paths` would change against `HEAD`, without touching the
+/// real index: `(numstat, patch)`. `None` takes every change.
+///
+/// A temporary index, like [`snapshot`], so untracked files count.
+pub async fn pending_diff(
+    worktree: &Path,
+    paths: Option<&[String]>,
+    from: &str,
+) -> Result<(String, String), String> {
+    let index = std::env::temp_dir().join(format!(
+        "robi-pending-{}-{}.index",
+        std::process::id(),
+        uuid::Uuid::now_v7().simple()
+    ));
+    let index_text = index.to_string_lossy().into_owned();
+    let env = [("GIT_INDEX_FILE", index_text.as_str())];
+    let result = async {
+        run_env(worktree, &["read-tree", "HEAD"], &env).await?;
+        let mut add = vec!["add".to_owned(), "-A".to_owned(), "--".to_owned()];
+        match paths {
+            Some(paths) => add.extend(paths.iter().map(|path| literal(path))),
+            None => add.push(".".to_owned()),
+        }
+        let add: Vec<&str> = add.iter().map(String::as_str).collect();
+        run_env(worktree, &add, &env).await?;
+        let numstat = run_env(worktree, &["diff", "--cached", "--numstat", from], &env).await?;
+        let patch = run_env(worktree, &["diff", "--cached", "--no-color", from], &env).await?;
+        Ok((numstat, patch))
+    }
+    .await;
+    let _ = std::fs::remove_file(&index);
+    result
+}
+
+/// Total lines added and removed in a `--numstat` listing. Binary files count
+/// as neither.
+pub fn numstat_totals(numstat: &str) -> (usize, usize) {
+    numstat
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\t');
+            let added = parts.next()?.parse::<usize>().ok()?;
+            let removed = parts.next()?.parse::<usize>().ok()?;
+            Some((added, removed))
+        })
+        .fold((0, 0), |(a, r), (added, removed)| (a + added, r + removed))
+}
+
+/// The hook files `git commit` would run in this tree, by name, with their
+/// contents. `core.hooksPath` is honoured; a file that is not executable is
+/// skipped, as git skips it.
+pub async fn commit_hooks(worktree: &Path) -> Vec<(String, Vec<u8>)> {
+    let Ok(dir) = run(worktree, &["rev-parse", "--git-path", "hooks"]).await else {
+        return Vec::new();
+    };
+    let dir = dir.trim();
+    let dir = if Path::new(dir).is_absolute() {
+        PathBuf::from(dir)
+    } else {
+        worktree.join(dir)
+    };
+    let mut found = Vec::new();
+    for name in COMMIT_HOOKS {
+        let path = dir.join(name);
+        if !is_executable(&path) {
+            continue;
+        }
+        if let Ok(content) = std::fs::read(&path) {
+            found.push((name.to_owned(), content));
+        }
+    }
+    found
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}
+
+/// One digest for a set of hooks: their names and contents. A changed hook is
+/// a new digest, so it needs approving again.
+pub fn hooks_digest(hooks: &[(String, Vec<u8>)]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"robi-commit-hooks\0");
+    for (name, content) in hooks {
+        hasher.update(name.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(content);
+        hasher.update(b"\0");
+    }
+    format!("hooks-{:x}", hasher.finalize())
+}
+
+/// How a commit ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Committed {
+    /// The new commit.
+    Done(String),
+    /// Git refused, with its output: a hook failed, or nothing was staged.
+    Refused(String),
+}
+
+/// Stage `paths` (every change when `None`) and commit only those, with the
+/// user's identity. `verify` runs the repository's hooks; `amend` folds the
+/// change into `HEAD`.
+pub async fn commit_paths(
+    worktree: &Path,
+    paths: Option<&[String]>,
+    message: &str,
+    amend: bool,
+    verify: bool,
+) -> Result<Committed, String> {
+    let mut add = vec!["add".to_owned(), "-A".to_owned(), "--".to_owned()];
+    let mut only: Vec<String> = Vec::new();
+    match paths {
+        Some(paths) => {
+            add.extend(paths.iter().map(|path| literal(path)));
+            only.extend(paths.iter().map(|path| literal(path)));
+        }
+        None => add.push(".".to_owned()),
+    }
+    let add: Vec<&str> = add.iter().map(String::as_str).collect();
+    run(worktree, &add).await?;
+    let mut args = vec!["commit", "-q", "-m", message];
+    if amend {
+        args.push("--amend");
+    }
+    if !verify {
+        args.push("--no-verify");
+    }
+    if !only.is_empty() {
+        // `--only` with paths: whatever else is staged stays staged and out
+        // of this commit.
+        args.push("--only");
+        args.push("--");
+        args.extend(only.iter().map(String::as_str));
+    }
+    let output = run_raw_within(worktree, &args, &[], HOOK_TIMEOUT).await?;
+    if output.exit_code != 0 {
+        let mut text = String::new();
+        for part in [output.stdout.trim(), output.stderr.trim()] {
+            if !part.is_empty() {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(part);
+            }
+        }
+        if output.killed {
+            text.push_str(&format!(
+                "\nThe commit was stopped after {} seconds.",
+                HOOK_TIMEOUT.as_secs()
+            ));
+        }
+        if text.is_empty() {
+            text = "git commit failed".to_owned();
+        }
+        return Ok(Committed::Refused(text));
+    }
+    let head = rev_parse(worktree, "HEAD")
+        .await
+        .ok_or_else(|| "the commit left no HEAD".to_owned())?;
+    Ok(Committed::Done(head))
+}
+
+/// Drop a session's **Undo squash** refs. Called wherever the tree goes away,
+/// so the refs never outlive their use.
+pub async fn forget_undo(cwd: &Path, session: robi_core::ids::SessionId) {
+    delete_ref(cwd, &super::paths::undo_before_ref(session)).await;
+    delete_ref(cwd, &super::paths::undo_after_ref(session)).await;
+}
+
+/// `git reset --soft <commit>`: move the branch, keep the index and the files.
+pub async fn reset_soft(worktree: &Path, commit: &str) -> Result<(), String> {
+    run(worktree, &["reset", "--soft", "-q", commit])
+        .await
+        .map(|_| ())
+}
+
+/// Point `reference` at `commit`.
+pub async fn set_ref(cwd: &Path, reference: &str, commit: &str) -> Result<(), String> {
+    run(cwd, &["update-ref", reference, commit])
+        .await
+        .map(|_| ())
+}
+
+/// The commits on `HEAD` that `base` does not have, oldest first:
+/// `(sha, subject)`.
+pub async fn commits_since(worktree: &Path, base: &str) -> Result<Vec<(String, String)>, String> {
+    let range = format!("{base}..HEAD");
+    let out = run(worktree, &["log", "--reverse", "--format=%H%x00%s", &range]).await?;
+    Ok(out
+        .lines()
+        .filter_map(|line| {
+            let (sha, subject) = line.split_once('\0')?;
+            Some((sha.to_owned(), subject.to_owned()))
+        })
+        .collect())
+}
+
+/// The full message of `HEAD`.
+pub async fn head_message(worktree: &Path) -> Option<String> {
+    run(worktree, &["log", "-1", "--format=%B"])
+        .await
+        .ok()
+        .map(|text| text.trim_end().to_owned())
+}
+
+/// The subjects of the last `count` commits, newest first, for the drafter to
+/// copy the repository's style from.
+pub async fn recent_subjects(worktree: &Path, count: usize) -> Vec<String> {
+    let count = count.to_string();
+    run(worktree, &["log", "--format=%s", "-n", &count])
+        .await
+        .map(|out| out.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// The patch between two commits.
+pub async fn diff_between(cwd: &Path, from: &str, to: &str) -> Result<(String, String), String> {
+    let numstat = run(cwd, &["diff", "--numstat", from, to]).await?;
+    let patch = run(cwd, &["diff", "--no-color", from, to]).await?;
+    Ok((numstat, patch))
+}
+
+/// The remote-tracking branch `branch` follows, such as `origin/main`.
+pub async fn upstream_of(cwd: &Path, branch: &str) -> Option<String> {
+    let spec = format!("{branch}@{{upstream}}");
+    run(
+        cwd,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", &spec],
+    )
+    .await
+    .ok()
+    .map(|out| out.trim().to_owned())
+    .filter(|name| !name.is_empty())
+}
+
+/// The repository's remotes.
+pub async fn remotes(cwd: &Path) -> Vec<String> {
+    run(cwd, &["remote"])
+        .await
+        .map(|out| out.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// `git fetch <remote> <branch>`, so `refs/remotes/<remote>/<branch>` is
+/// current. Never prompts: a remote that wants a password fails instead.
+pub async fn fetch(cwd: &Path, remote: &str, branch: &str) -> Result<(), String> {
+    run(cwd, &["fetch", "--quiet", "--no-tags", remote, branch])
         .await
         .map(|_| ())
 }
