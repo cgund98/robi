@@ -6,21 +6,21 @@ approvals, modes) stays Robi's.
 
 This page is the design doc for the **look**: tokens, shell layout, and the
 visual treatment of chat chrome. Interaction details — the draft session,
-activity line, and composer lock — live in [chat-ui.md](chat-ui.md). Streaming
-caret and tool-card expand defaults are still open there.
+activity line, and composer lock — live in [chat-ui.md](chat-ui.md). The streaming
+caret is not built yet.
 
 ## What this doc does not cover
 
 | Topic | Where it belongs |
 |---|---|
-| Streaming render, scroll-lock, message list mechanics, tool-card state | `docs/src/design/shell/chat-ui.md` (M2) |
+| Streaming render, scroll-lock, message list mechanics, tool-card state | `docs/src/design/shell/chat-ui.md` |
 | IPC, event ordering, window lifecycle | [events-sse.md](events-sse.md) |
 | Approval policy and grant UX copy | [approvals](../../concepts/approvals.md) |
-| Mode names and transitions | `docs/src/design/core/agent-modes.md` (M5) |
+| Mode names and transitions | `docs/src/design/core/agent-modes.md` |
 
 ## Problem
 
-M2 ships a chat window before Robi has a visual identity. Without a written
+Robi needs a visual identity for its chat window. Without a written
 palette and shell layout, every screen invents its own grays, and the UI drifts
 toward either a generic dark dashboard or a light marketing shell.
 
@@ -33,7 +33,7 @@ Do not steal Claude product features that Robi has not decided to ship.
 ## Decision
 
 **Adopt Claude Code-view color and shell layout as Robi's default (and only)
-theme for M2.** Dark-only. No light mode until product schedules one.
+theme.** Dark-only. No light mode until product schedules one.
 
 | Steal | Defer | Reject for now |
 |---|---|---|
@@ -389,8 +389,7 @@ navigation: back and forward are in the strip above it. The session title is
 centred over the transcript as plain 13px `--ink` text, with no chevron and no
 menu behind it. At the trailing edge sits the overflow,
 if anything lives in it: one row per MCP server, and a row for a failing API
-health check. The index pill used to sit here while the workspace index was not
-ready; S3 removed it with the index. The transcript starts on the next row.
+health check. The transcript starts on the next row.
 Every icon-only control carries an accessible name and a title, and tab order
 runs strip, centre, trailing. The
 first time a session is opened, the main column shows a spinner and “Loading
@@ -441,9 +440,8 @@ when one is already selected.
 
 ### Edited-file strip — removed
 
-The line above the composer that read `N files edited` with a **Review** button is
-gone with the review screen (streamlining S2). Reviewing a change means `git diff`
-([Reviewing changes with git](../../guides/code-review.md)).
+There is no review screen and no edited-files strip above the composer. Reviewing
+a change means `git diff` ([Reviewing changes with git](../../guides/code-review.md)).
 
 Do not paste diffs into the transcript instead. The inline file peek from a tool
 card is the one in-app diff, and it shows a single file on demand.
@@ -460,7 +458,7 @@ Interface icons come from [Lucide](https://lucide.dev) (`lucide-react`). Pick an
 - Do not add Tailwind or a component kit. Tokens + modules only. Icons are Lucide, not a second icon set.
 - Delete a module when its component goes away.
 
-## Open decisions
+## Decisions
 
 | # | Decision | Notes |
 |---|---|---|
@@ -468,8 +466,6 @@ Interface icons come from [Lucide](https://lucide.dev) (`lucide-react`). Pick an
 | V2 | Sidebar width and whether it is resizable | Fixed at `--sidebar-width` (260px). No drag handle, no collapse |
 | V3 | Whether assistant ever gets a bubble | Default no; revisit only if contrast testing fails |
 | V4 | Brand mark in the sidebar | No mark. The workspace dropdown leads the column |
-| V5 | File-row chevron: expand inline snippet vs. jump to that file in review | The inline file peek is the destination. No surface lists edited files |
-| V6 | Aggregate counts: lines changed vs. files touched | Reference uses line counts (`+123 -42`); keep that unless editing tools report only file-level stats |
 
 ## Failure modes
 

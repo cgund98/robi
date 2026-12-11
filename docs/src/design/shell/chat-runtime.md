@@ -1,18 +1,16 @@
 # Chat runtime
 
 This page defines how a submitted instruction becomes one turn of the agent
-loop, and how a newer instruction interrupts the one already running. It is
-the design doc for the chat-instruction half of **M2** in the
-[roadmap](../../roadmap.md). Read it before writing code in
+loop, and how a newer instruction interrupts the one already running. Read it before writing code in
 `crates/robi::domain::chat_message` or `crates/robi::adapters::chat_runtime`.
 
 ## What this page does not cover
 
 | Topic | Where it belongs |
 |---|---|
-| The turn state machine, cancellation inside a model turn, and how a tool call is settled | [agent-loop.md](../core/agent-loop.md) (M0) |
-| Schema, migrations, chat-session CRUD, and the message route table | [persistence.md](../persistence/persistence.md) (M2) |
-| Provider wire format, retries, and the delta stream | [providers-streaming.md](../providers/providers-streaming.md) (M1) |
+| The turn state machine, cancellation inside a model turn, and how a tool call is settled | [agent-loop.md](../core/agent-loop.md) |
+| Schema, migrations, chat-session CRUD, and the message route table | [persistence.md](../persistence/persistence.md) |
+| Provider wire format, retries, and the delta stream | [providers-streaming.md](../providers/providers-streaming.md) |
 | Streaming those deltas to the window | [events-sse.md](events-sse.md) and [chat-ui.md](chat-ui.md). This slice has no SSE |
 | Which tools need approval | [path-rules.md](../tools/path-rules.md), [approvals](../../concepts/approvals.md) |
 | Naming a chat session from its first message, and the post-turn fallback | [Session title](#session-title) on this page |

@@ -23,10 +23,8 @@ and Plan the schema has no `write_paths` and no `unsandboxed`, and `network` is
 restricted to `deny`. Build and test commands write to `target/`, so they fail
 there too: verify in Agent mode.
 
-There are no dedicated read, search, or edit tools. `read_file`, `list_dir`,
-`find`, `grep`, `write_file`, `edit_file`, and `delete_file` were removed in S1,
-and the semantic index, `semantic_search`, the five language-server tools, and
-`read_code` in S3 and S4. The shell does all of those jobs.
+There are no dedicated read, search, or edit tools, and no semantic search or
+language-server tools. The shell does all of those jobs.
 
 ## Read and search
 
@@ -126,9 +124,8 @@ only the checklist. `.robi/plans/.gitignore` holds a single `*`, which ignores
 the whole directory including itself: nothing in it is tracked, and deleting
 that file is the opt-in to committing a plan.
 
-Because `.robi` is hidden and git-ignored, `git status`, `rg`, and the
-`find`/`grep` tools skip it; only `ls` and `cat` see it. See
-[S9](../streamlining.md#s9--no-built-in-todos) for why the tools went.
+Because `.robi` is hidden and git-ignored, `git status` and `rg` skip it; `ls`
+and `cat` see it.
 
 ## Delegate
 

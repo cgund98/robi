@@ -9,6 +9,7 @@ use robi_core::ids::SessionId;
 use crate::agent::sandbox::project_files;
 use crate::agent::workspace::{resolve_path, user_home, PathFilter, ResolvedPath};
 use crate::domain::chat_session::service::ChatSessionService;
+use crate::domain::settings::hide::{self, HidePattern};
 use crate::domain::settings::store::SettingsStore;
 
 /// The workspace and the session whose path rules a tool call reloads.
@@ -47,8 +48,60 @@ impl ToolContext {
                 .allow_read
                 .push(crate::agent::skills::read_allow(&relative));
         }
-        self.append_configured_allows(&mut rules).await;
+        self.append_configured_allows(&mut rules, true).await;
+        // The user's hide patterns join the floor, which a session in its own
+        // worktree does not have.
+        if !self.in_worktree() {
+            for pattern in self.hide_patterns().await {
+                let regex = pattern.relative_regex();
+                rules.deny_read.push(regex.clone());
+                rules.deny_write.push(regex);
+            }
+        }
         PathFilter::for_session(&rules, !self.in_worktree()).map_err(ToolError::Failed)
+    }
+
+    /// The user's additions to the secret-file floor: the pattern lines of
+    /// `path_deny`, then the workspace's `[files].hide` patterns. The literal
+    /// path lines are deny rules instead: see [`Self::append_configured_allows`].
+    pub async fn hide_patterns(&self) -> Vec<HidePattern> {
+        let mut patterns = hide::parse_deny_lines_lenient(
+            &self
+                .setting_value(crate::domain::settings::keys::PATH_DENY)
+                .await,
+        )
+        .patterns;
+        if let Some(resolved) = self.workspace_files().await.resolved {
+            for pattern in resolved.hide_patterns {
+                if !patterns.contains(&pattern) {
+                    patterns.push(pattern);
+                }
+            }
+        }
+        patterns
+    }
+
+    /// `path_entries`, then the workspace's approved `[paths].entries`, as one
+    /// newline-separated value.
+    pub async fn path_entries(&self) -> String {
+        let mut entries = self
+            .setting_value(crate::domain::settings::keys::PATH_ENTRIES)
+            .await;
+        let files = self.workspace_files().await;
+        if let (Some(resolved), true) = (&files.resolved, files.granted) {
+            for entry in &resolved.paths.entries {
+                if !entries.is_empty() {
+                    entries.push('\n');
+                }
+                // Relative to the workspace, not to Robi's working directory.
+                if entry.starts_with('~') || std::path::Path::new(entry).is_absolute() {
+                    entries.push_str(entry);
+                } else {
+                    entries.push_str(&self.root.join(entry).display().to_string());
+                }
+            }
+        }
+        entries
     }
 
     /// Whether the session runs in its own worktree rather than the workspace
@@ -60,11 +113,18 @@ impl ToolContext {
 
     /// Settings paths, with `~/` expanded, appended to the session allow lists.
     ///
+    /// `host_paths` is false for a container or microVM session. Then
+    /// `path_allow_read`, `path_allow_write`, `path_entries`, and the workspace's
+    /// `[paths]` table are skipped: they name host toolchains and caches that
+    /// belong to the OS sandbox, and mean nothing inside an image. The denies and
+    /// `[files]` apply either way.
+    ///
     /// Reads the store on this call. A write that landed after this agent was
     /// built is included.
     pub async fn append_configured_allows(
         &self,
         rules: &mut crate::domain::chat_session::model::PathRules,
+        host_paths: bool,
     ) {
         let Some(settings) = &self.settings else {
             return;
@@ -72,18 +132,30 @@ impl ToolContext {
         let Ok(home) = user_home() else {
             return;
         };
-        let read = setting_text(settings, crate::domain::settings::keys::PATH_ALLOW_READ).await;
-        let write = setting_text(settings, crate::domain::settings::keys::PATH_ALLOW_WRITE).await;
-        let entries = setting_text(settings, crate::domain::settings::keys::PATH_ENTRIES).await;
-        rules
-            .allow_read
-            .extend(super::grant::allows_from_setting(&self.root, &home, &read));
-        rules.allow_read.extend(super::grant::allows_from_setting(
-            &self.root, &home, &entries,
-        ));
-        rules
-            .allow_write
-            .extend(super::grant::allows_from_setting(&self.root, &home, &write));
+        if host_paths {
+            let read = setting_text(settings, crate::domain::settings::keys::PATH_ALLOW_READ).await;
+            let write =
+                setting_text(settings, crate::domain::settings::keys::PATH_ALLOW_WRITE).await;
+            let entries = setting_text(settings, crate::domain::settings::keys::PATH_ENTRIES).await;
+            rules
+                .allow_read
+                .extend(super::grant::allows_from_setting(&self.root, &home, &read));
+            rules.allow_read.extend(super::grant::allows_from_setting(
+                &self.root, &home, &entries,
+            ));
+            rules
+                .allow_write
+                .extend(super::grant::allows_from_setting(&self.root, &home, &write));
+        }
+        // `path_deny`'s literal paths, denied for read and write in every
+        // session, a worktree included, like a session deny. A path becomes the
+        // same rule an allow of it would be.
+        let deny = setting_text(settings, crate::domain::settings::keys::PATH_DENY).await;
+        let deny_paths = hide::parse_deny_lines_lenient(&deny).paths.join("\n");
+        for pattern in super::grant::allows_from_setting(&self.root, &home, &deny_paths) {
+            rules.deny_read.push(pattern.clone());
+            rules.deny_write.push(pattern);
+        }
         // The workspace's `[files]` table. `hide` applies once project files are
         // on; the allow lists also need the user's approval of this exact list.
         let files = self.workspace_files().await;
@@ -103,10 +175,29 @@ impl ToolContext {
                     .allow_write
                     .extend(resolved.allow_write.iter().map(|entry| entry.pattern()));
             }
+            // `[paths]`, read like the global settings it adds to, and only for
+            // the OS sandbox, like them.
+            if files.granted && host_paths {
+                let paths = &resolved.paths;
+                let lines = project_files::PathsTable::lines;
+                for value in [&paths.allow_read, &paths.entries] {
+                    rules.allow_read.extend(super::grant::allows_from_setting(
+                        &self.root,
+                        &home,
+                        &lines(value),
+                    ));
+                }
+                rules.allow_write.extend(super::grant::allows_from_setting(
+                    &self.root,
+                    &home,
+                    &lines(&paths.allow_write),
+                ));
+            }
         }
     }
 
-    /// The workspace's `[files]` table and whether its allow lists are approved.
+    /// The workspace's `[files]` and `[paths]` tables, and whether what they
+    /// widen is approved.
     ///
     /// Empty unless `sandbox_project_files` is on. Reads the file on every call,
     /// so an edit applies to the next command.
@@ -138,7 +229,7 @@ impl ToolContext {
             }
         };
         let digest = resolved.digest(&canonical);
-        let granted = !resolved.opens_files()
+        let granted = !resolved.widens()
             || project_files::granted(
                 &self.setting_value(keys::SANDBOX_FILE_GRANTS).await,
                 &digest,

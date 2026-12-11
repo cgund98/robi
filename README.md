@@ -33,9 +33,14 @@ is one less schema in the prompt and one less way to pick the wrong tool.
 - **Transparency.** Each tool call shows the exact command and its output. An
   approval shows the arguments it is asking about. Changes land in your working
   tree, so you review them with git, the same way you review anyone else's.
+- **Safe, hands-off execution.** Every command runs sandboxed, so the agent can
+  build and test without an approval on each step. Choose the sandbox that fits
+  the work: the OS sandbox (Seatbelt or bubblewrap), a container, or a microVM
+  with its own Docker. Hide your own secret files, and tune each workspace with a
+  [`.robi/sandbox.toml`](https://cgund98.github.io/robi/reference/sandbox-toml.html).
 
 Minimal does not mean bare. Robi builds in the features a shell cannot provide
-safely on its own, and picks one way to do each: an OS sandbox around every
+safely on its own, and picks one way to do each: a sandbox around every
 command, approval when a call reaches past it, and credentials that never reach
 the model.
 
@@ -71,7 +76,8 @@ It is published with every release as a tarball; see
 ## Highlights
 
 - **Sandboxed shell** — commands run under Seatbelt on macOS and bubblewrap on
-  Linux. If the sandbox cannot be applied, the command is refused.
+  Linux by default, or in a container or microVM. If the sandbox cannot be
+  applied, the command is refused.
 - **Approval per call** — a protected path, an `unsandboxed` command, or a fetch
   to a new host pauses for one approval. The bar shows the exact arguments, not a
   summary.

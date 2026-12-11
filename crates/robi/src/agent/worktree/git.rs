@@ -331,16 +331,21 @@ pub async fn counts(worktree: &Path, base: &str) -> Result<Counts, String> {
     })
 }
 
-/// Tracked files whose name is on the sandbox floor.
+/// Tracked files whose name is on the sandbox floor, or that one of the user's
+/// `hide` patterns names.
 ///
 /// A repository that committed a `.env` has it in every worktree, readable. The
 /// harness cannot hide it and does not pretend to: it names it once in the setup
 /// log so the user sees it.
-pub async fn tracked_floor_files(worktree: &Path) -> Result<Vec<String>, String> {
+pub async fn tracked_floor_files(
+    worktree: &Path,
+    hide: &[crate::domain::settings::hide::HidePattern],
+) -> Result<Vec<String>, String> {
     let out = run(worktree, &["ls-files", "-z"]).await?;
+    let matcher = crate::agent::sandbox::HideMatcher::new(hide.iter());
     let mut found = Vec::new();
     for path in out.split('\0').filter(|path| !path.is_empty()) {
-        if floor_file_name(Path::new(path)) {
+        if floor_file_name(Path::new(path)) || matcher.matches(Path::new(path), worktree) {
             found.push(path.to_owned());
         }
     }
@@ -1518,8 +1523,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&path);
         add(&root, &path, "robi/0193ab13", &base).await.unwrap();
         assert_eq!(
-            tracked_floor_files(&path).await.unwrap(),
+            tracked_floor_files(&path, &[]).await.unwrap(),
             vec!["server.pem"]
+        );
+        let pattern = crate::domain::settings::hide::HidePattern::parse("?.txt")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            tracked_floor_files(&path, &[pattern]).await.unwrap(),
+            vec!["a.txt", "server.pem"]
         );
         remove(&root, &path, true).await.unwrap();
         delete_branch(&root, "robi/0193ab13").await.unwrap();

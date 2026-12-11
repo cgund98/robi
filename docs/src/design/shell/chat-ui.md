@@ -287,7 +287,7 @@ the body: numbered file text, match lines, paths, or the error. The row stays
 closed until that click. Every opened body is a bordered panel, the same shape as a shell card: the header sits
 on the panel, and a rule divides it from the body — numbered file text, match lines, paths, or the error.
 
-There is no plan card and no todo rail. Since S9 a plan is a file the agent
+There is no plan card and no todo rail. A plan is a file the agent
 writes with the shell — `.robi/plans/<name>/PLAN.md` plus `TODO.md` — so a plan
 turn streams ordinary `shell` cards and the checklist is read in the user's
 editor. See [tools.md](../../reference/tools.md).

@@ -18,8 +18,10 @@ that offers the workspace's own `mechanism` is shown only before that first
 command, and switching a chat from `container` to `microvm` means a new chat. The
 VM's disks and network grant belong to one mechanism, which is why.
 
-The tool contract is in [shell-tool.md](shell-tool.md). The container mechanism
-this page is compared against is [container-sandbox.md](container-sandbox.md).
+What every mechanism shares (the profile, the floor, the network rule, and
+`.robi/sandbox.toml`) is in [Sandboxing](sandbox.md). The tool contract is in
+[shell-tool.md](shell-tool.md). The container mechanism this page is compared
+against is [container-sandbox.md](container-sandbox.md).
 
 ## What this page does not cover
 
@@ -40,7 +42,7 @@ agent can undo**:
 - a guest tmpfs over `.robi/worktrees` is removed the same way;
 - a guest `mount -o ro` is reversed with `mount -o remount,rw`;
 - the virtio-fs tag behind `/workspace` can be mounted a second time at `/mnt`,
-  where none of the guest's overlays apply (spike S4 confirmed this);
+  where none of the guest's overlays apply (a spike confirmed this);
 - a privileged inner container (`docker run --privileged`) has the same powers.
 
 The container mechanism does not face this: its commands run as the host UID with
@@ -49,7 +51,7 @@ only boundaries that hold are the ones the **host** enforces:
 
 1. **The share table**: which host directories the virtio-fs server exports, and
    whether each is read-only. Read-only holds against a guest `remount,rw`
-   (spike S3).
+   (confirmed by a spike).
 2. **The network policy**, enforced by microsandbox's network stack on the host.
 3. **The process environment and arguments** the host hands the VM.
 4. **The VM's own disks**, which belong to that VM alone.
@@ -86,7 +88,7 @@ config, so callers run it on the blocking pool.
 
 Every workspace share sets `HostPermissions::Mirror`, so `chmod` and the executable
 bit reach the host. The default keeps guest modes in an overlay, which left
-`node_modules/.bin` unrunnable on the host (spike S8).
+`node_modules/.bin` unrunnable on the host.
 
 The refusals, each with its own message and its own test:
 
@@ -145,7 +147,7 @@ calls is not. The container mechanism has the same window.
 ## Environment
 
 - `msb` inherits the environment of the process that spawns it, provider keys
-  included, and the SDK has no option to clear it (spike S5). Robi points the SDK
+  included, and the SDK has no option to clear it. Robi points the SDK
   at a generated wrapper, `runtime/msb-robi`, that runs the real `msb` under
   `env -i` with an allowlist: `MSB_HOME`, `MSB_LIBKRUNFW_PATH`, `MSB_AGENTD_PATH`,
   `MSB_PATH`, and a fixed `PATH`. The wrapper is tested against a stand-in `msb`. It names
@@ -332,7 +334,7 @@ credential directory, so check 2 can never export it.
   specified one `home.img` per workspace; two live sessions would then share an
   image, so `/root` is seeded the same way as the docker disk.
 - **`MSB_HOME` is `~/.robi/microvm/msb`**, and the preflight checks its length
-  (64 bytes) rather than letting `create` fail on a 104-byte socket path (S9).
+  (64 bytes) rather than letting `create` fail on a 104-byte socket path.
 - **Session delete** removes the VM, `sessions/<id>/`, and
   `msb/sandboxes/<name>/`, which holds `exec.log` (every command's output) and the
   writable `guest-state`. The workspace seeds stay.
@@ -351,7 +353,7 @@ These are denied in **every** row, as explicit rules ahead of the allow (first m
 wins): the host (the gateway, so `robi-api` on `127.0.0.1:1431`), loopback, private
 ranges, link-local, and cloud metadata. A sandbox that can reach the API can approve
 its own escalations. `policy.rs` only ever uses `none` or `public`: microsandbox's
-`host` and `all` postures reach a listener bound to the host's loopback (S6).
+`host` and `all` postures reach a listener bound to the host's loopback.
 
 One rule sits ahead of those denies: `udp/tcp` port `53` to the `host` group. The
 guest's resolver is the sandbox gateway, so a deny-by-default policy that blocks the
@@ -389,7 +391,7 @@ the images.
   shared), and on a clean exit. Every stop asks `dockerd` to finish and runs
   `sync` first, so the disk is consistent when it is promoted.
 - VMs are created attached, never detached. The SDK then gives `msb` a watchdog pipe
-  that closes when Robi dies, `SIGKILL` included (S7). `run.pid` and a startup sweep
+  that closes when Robi dies, `SIGKILL` included. `run.pid` and a startup sweep
   are the backstop: a VM whose Robi pid is gone is killed.
 - The preflight (`runtime.rs`) refuses, with the setting to change, on an Intel Mac,
   on Linux without a usable `/dev/kvm`, on a missing runtime, on a runtime whose
@@ -398,7 +400,7 @@ the images.
   preflight never falls back to `os` or to the host.
 - `microsandbox` is pinned to `=0.8.4` with `default-features = false` and
   `features = ["local", "net"]`. With that, `cargo build -p robi` needs neither
-  libkrun nor `msb` (spike S1, confirmed by a build with no runtime present), and CI
+  libkrun nor `msb` (confirmed by a build with no runtime present), and CI
   builds without them. The SDK spawns a separate `msb` process. Robi never calls
   `setup::ensure_runtime()`. `make microvm-runtime` fetches the pinned release,
   checks it against the release's own `checksums.sha256`, and writes
@@ -460,10 +462,10 @@ To see only these lines, `RUST_LOG=robi::agent::sandbox::microvm=info`.
 The share table, policy, disks, preflight, wrapper, and builder are covered by unit
 tests. The boot path itself, `dockerd` start-up, the exec stream, the stop and
 promote sequence, and the whole leak suite need a machine with the runtime, and have
-**not** been run against this code. Spikes S2 through S9 were run on an M2 Max with
-the `msb` CLI (microsandbox 0.8.4); the SDK calls here are checked by the compiler,
-not by a boot. Still open: the Linux/KVM half of S2 through S9, notarisation of the
-bundled `msb` (S10), and bundling the runtime into the Tauri app.
+**not** been run against this code. The behaviour it relies on was checked by hand on an
+Apple silicon Mac with the `msb` CLI (microsandbox 0.8.4); the SDK calls here are checked by the compiler,
+not by a boot. Not yet done: the same checks on Linux with KVM, notarisation of the
+bundled `msb`, and bundling the runtime into the Tauri app.
 
 ## Rejected alternatives
 

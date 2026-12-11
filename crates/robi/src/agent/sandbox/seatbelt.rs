@@ -12,6 +12,10 @@ pub fn seatbelt_policy(profile: &Profile) -> String {
     // worktree opens the floor inside that tree only, so each floor deny carries
     // the exemption rather than a later allow that would also undo the deny lists.
     let exempt = (!profile.workspace_floor).then_some(profile.workspace.as_path());
+    let floor = floor_regexes(profile, true);
+    // A directory opened by name opens its contents: the re-close after it
+    // leaves out the patterns that hide a directory's contents.
+    let reclose = floor_regexes(profile, false);
     let mut out = String::new();
     out.push_str("(version 1)\n");
     out.push_str("(deny default)\n");
@@ -67,8 +71,8 @@ pub fn seatbelt_policy(profile: &Profile) -> String {
         allow_read_write(&mut out, path);
         allow_metadata_ancestors(&mut out, path);
     }
-    for pattern in floor_regexes() {
-        deny_floor(&mut out, &pattern, exempt);
+    for pattern in &floor {
+        deny_floor(&mut out, pattern, exempt);
     }
     for path in git_write_denies(&profile.workspace) {
         deny_write_subpath(&mut out, &path);
@@ -81,8 +85,8 @@ pub fn seatbelt_policy(profile: &Profile) -> String {
     }
     for path in &profile.protected_read_dirs {
         allow_read(&mut out, path);
-        for pattern in floor_regexes() {
-            deny_read_floor(&mut out, &pattern, exempt);
+        for pattern in &reclose {
+            deny_read_floor(&mut out, pattern, exempt);
         }
     }
     for path in &profile.protected_write_dirs {
@@ -91,8 +95,8 @@ pub fn seatbelt_policy(profile: &Profile) -> String {
         } else {
             allow_read_write(&mut out, path);
         }
-        for pattern in floor_regexes() {
-            deny_floor(&mut out, &pattern, exempt);
+        for pattern in &reclose {
+            deny_floor(&mut out, pattern, exempt);
         }
         if !is_git_path(path, &profile.workspace) {
             for path in git_write_denies(&profile.workspace) {
@@ -148,7 +152,27 @@ fn is_git_path(path: &Path, workspace: &Path) -> bool {
     path == git || path.starts_with(&git)
 }
 
-fn floor_regexes() -> Vec<String> {
+/// The built-in floor, then the profile's hide patterns. `contents` keeps the
+/// patterns that hide a directory's contents.
+///
+/// A pattern anchored to the workspace is left out when the workspace's floor
+/// is open: every path it names is inside the exempt tree.
+fn floor_regexes(profile: &Profile, contents: bool) -> Vec<String> {
+    let mut regexes = builtin_floor_regexes();
+    for pattern in &profile.hide_patterns {
+        if (pattern.anchored && !profile.workspace_floor) || (pattern.contents && !contents) {
+            continue;
+        }
+        for regex in pattern.seatbelt_regexes(&profile.workspace) {
+            if !regexes.contains(&regex) {
+                regexes.push(regex);
+            }
+        }
+    }
+    regexes
+}
+
+fn builtin_floor_regexes() -> Vec<String> {
     [
         r#".*/\.[Ee][Nn][Vv]$"#,
         r#".*/\.[Ee][Nn][Vv]\.[^/]+"#,
@@ -245,6 +269,7 @@ mod tests {
 
     use super::*;
     use crate::agent::sandbox::profile::Profile;
+    use crate::domain::settings::hide::HidePattern;
 
     fn profile() -> Profile {
         Profile {
@@ -267,6 +292,7 @@ mod tests {
             protected_write_dirs: Vec::new(),
             deny_reads: vec![PathBuf::from("/work/app/build")],
             deny_writes: Vec::new(),
+            hide_patterns: Vec::new(),
         }
     }
 
@@ -353,6 +379,74 @@ mod tests {
             .rfind("(deny file-read* (regex \".*/[Ii][Dd]_[Rr][Ss][Aa]$\"))")
             .unwrap();
         assert!(open < again);
+    }
+
+    #[test]
+    fn hide_patterns_join_the_floor_and_a_file_grant_still_wins() {
+        let mut profile = profile();
+        profile.hide_patterns = ["*.secret", "config/prod.yml"]
+            .into_iter()
+            .map(|raw| HidePattern::parse(raw).unwrap().unwrap())
+            .collect();
+        profile.protected_read_files = vec![PathBuf::from("/work/app/a.secret")];
+        let policy = seatbelt_policy(&profile);
+        let name = policy
+            .find("(deny file-read* (regex \".*/[^/]*\\.[Ss][Ee][Cc][Rr][Ee][Tt]$\"))")
+            .expect("the name pattern is denied");
+        assert!(policy.contains(
+            "(deny file-write* (regex \"^/work/app/[Cc][Oo][Nn][Ff][Ii][Gg]/[Pp][Rr][Oo][Dd]\\.[Yy][Mm][Ll]$\"))"
+        ));
+        let builtin = policy
+            .find("(deny file-read* (regex \".*/\\.[Ee][Nn][Vv]$\"))")
+            .unwrap();
+        let grant = policy
+            .find("(allow file-read* (subpath \"/work/app/a.secret\"))")
+            .unwrap();
+        assert!(builtin < name);
+        assert!(name < grant);
+    }
+
+    #[test]
+    fn a_worktree_profile_exempts_its_tree_from_hide_patterns() {
+        let mut profile = profile();
+        profile.workspace = PathBuf::from("/work/app/.robi/worktrees/0193ab12");
+        profile.workspace_floor = false;
+        profile.hide_patterns = ["*.secret", "config/prod.yml"]
+            .into_iter()
+            .map(|raw| HidePattern::parse(raw).unwrap().unwrap())
+            .collect();
+        let policy = seatbelt_policy(&profile);
+        assert!(policy.contains(
+            "(deny file-read* (require-all (regex \".*/[^/]*\\.[Ss][Ee][Cc][Rr][Ee][Tt]$\") \
+             (require-not (subpath \"/work/app/.robi/worktrees/0193ab12\"))))"
+        ));
+        // Anchored to the tree, so nothing is left to deny.
+        assert!(!policy.contains("[Pp][Rr][Oo][Dd]"));
+    }
+
+    #[test]
+    fn a_directory_opened_by_name_is_not_reclosed_by_a_contents_pattern() {
+        let mut profile = profile();
+        profile.hide_patterns = vec![HidePattern::parse("vault/").unwrap().unwrap()];
+        profile.protected_read_dirs = vec![PathBuf::from("/work/app/conf/vault")];
+        let policy = seatbelt_policy(&profile);
+        let contents = "(deny file-read* (regex \"^/work/app/([^/]+/)*[Vv][Aa][Uu][Ll][Tt]/\"))";
+        let deny = policy.find(contents).expect("the contents are denied");
+        let open = policy
+            .find("(allow file-read* (subpath \"/work/app/conf/vault\"))")
+            .unwrap();
+        assert!(deny < open);
+        assert_eq!(policy.rfind(contents), Some(deny), "re-closed:\n{policy}");
+    }
+
+    #[test]
+    fn a_profile_without_hide_patterns_emits_only_the_builtin_floor() {
+        let policy = seatbelt_policy(&profile());
+        assert_eq!(
+            policy.matches("(deny file-read* (regex").count(),
+            builtin_floor_regexes().len() * 2,
+            "the floor and the protected directory's re-close"
+        );
     }
 
     #[test]

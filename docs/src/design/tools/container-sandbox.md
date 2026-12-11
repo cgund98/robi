@@ -1,25 +1,25 @@
 # Container sandbox
 
-The container sandbox runs a `shell` command inside a long-lived gVisor
-container that the harness manages over the Docker API. It is an alternative to
-the OS sandbox, not a replacement for it: bubblewrap on Linux and Seatbelt on
-macOS stay, and a setting chooses between the two mechanisms. Both mechanisms
-run on both platforms. This page defines the runtime, the container lifecycle,
-the path mapping, the settings that select a mechanism, and the `retrieve`
-integration. The code is in `crates/robi/src/agent/sandbox/container/`, selected
-with `sandbox_mechanism = "container"`.
+The `container` mechanism runs a session's sandboxed `shell` commands inside one
+long-lived container that the harness manages over the Docker API, with `runc` or
+gVisor's `runsc` as the runtime. It runs on Linux and on macOS, where the daemon
+lives in a Linux VM. This page defines the container lifecycle, the mounts and
+caches, the network and services, and the `retrieve` integration. The code is in
+`crates/robi/src/agent/sandbox/container/`, selected with
+`sandbox_mechanism = "container"`.
 
-The tool contract, its arguments, and its approval rules are in
-[shell-tool.md](shell-tool.md). The output pipeline that collapses a long log is
-in [shell-output.md](../compression/shell-output.md). Path rules and the file
-floor are in [path-rules.md](path-rules.md).
+What every mechanism shares (the profile, the floor, the network rule, the
+settings layering, and `.robi/sandbox.toml`) is in [Sandboxing](sandbox.md). The
+tool contract is in [shell-tool.md](shell-tool.md). The output pipeline that
+collapses a long log is in [shell-output.md](../compression/shell-output.md).
 
 ## What this page does not cover
 
 | Topic | Where it belongs |
 |---|---|
 | `ShellAccess`, `read_paths`, `write_paths`, `unsandboxed` | [shell-tool.md](shell-tool.md). This page adds a mechanism, not an argument |
-| The bubblewrap and Seatbelt profiles | [shell-tool.md](shell-tool.md). Both stay and both keep working |
+| The bubblewrap and Seatbelt profiles | [os-sandbox.md](os-sandbox.md) |
+| The workspace file's `[files]`, `[paths]`, and `mechanism` | [sandbox.md](sandbox.md#settings-and-the-workspace-file) |
 | What the image installs | `resources/docker/agent-base.Dockerfile`, versioned with the repository |
 | Settings for other subsystems | [persistence.md](../persistence/persistence.md), which owns the store |
 | Session grants and the path filter for file tools | [path-rules.md](path-rules.md) |
@@ -58,19 +58,9 @@ and who is willing to pay a slower, larger sandbox for a smaller host surface.
 
 ## Decision
 
-The sandbox mechanism is a setting with two values:
-
-| `sandbox_mechanism` | Linux | macOS |
-|---|---|---|
-| `os`, the default | `bwrap` | `sandbox-exec` with a Seatbelt policy |
-| `container` | gVisor container over the Docker API | gVisor container over the Docker API, inside the daemon's Linux VM |
-
-Both values run on both platforms. `unsandboxed: true` still runs on the host
-after approval, and it is the same escape hatch under either mechanism.
-
-The container path adds no fallback. When the configured mechanism cannot be
-applied, that call is refused. The error names the setting, so the user can
-switch to `os` or fix the runtime; the command is never retried on the host.
+The container is the second value of `sandbox_mechanism`; how a session picks
+it, and why a refusal never falls back to the host, is in
+[Sandboxing](sandbox.md#mechanisms).
 
 One container serves one chat session. It is created on the first sandboxed
 command, reused by every later command in that session, and removed when the
@@ -78,10 +68,6 @@ session is deleted, when the session's worktree is made or removed, when no
 command has run in it for ten minutes, or when the process exits. The workspace and the cache volumes outlive it.
 [Container lifetime](#container-lifetime) records why the container is preserved
 rather than created per call, and [Reaping](#reaping) when it goes.
-
-Settings resolve per workspace: a `.robi/sandbox.toml` in the workspace
-overrides the global settings in `~/.robi/config.toml`, field by field. The
-[next section](#settings) defines that layering.
 
 ```mermaid
 flowchart TD
@@ -109,20 +95,17 @@ flowchart TD
 
 ### Settings
 
-Container settings follow the two-file pattern that MCP config already uses:
-global settings in `~/.robi/config.toml`, project settings in
-`<workspace>/.robi/sandbox.toml`. A project file is typed TOML, not a flat string
-key, because a user writes it by hand and checks it into the repository.
+The container reads these fields. Each is a global key that the workspace file can
+replace; see [Sandboxing](sandbox.md#settings-and-the-workspace-file) for the
+layering and [sandbox.toml](../../reference/sandbox-toml.md) for every field.
 
 ```toml
 # <workspace>/.robi/sandbox.toml
-mechanism = "container"
 image = "cgundlach13/robi-agent:0.1.0"
 runtime = "runc"
 memory_mb = 8192
 cpus = 4
 pids_limit = 1024
-network = "deny"
 ```
 
 Every field is optional. A field that is absent inherits the next layer up, and a
@@ -131,8 +114,7 @@ project that changes `memory_mb` keeps the user's `image`.
 
 | Field | Global key | Global default | Range |
 |---|---|---|---|
-| `mechanism` | `sandbox_mechanism` | `os` | `os`, `container`, `microvm`; in the workspace file, only once approved. See [Choosing the mechanism per workspace](#choosing-the-mechanism-per-workspace) |
-| `image` | `sandbox_image` | `cgundlach13/robi-agent:0.1.0` | `repo/name[:tag]`; the container's only, never booted by `microvm` |
+| `image` | `sandbox_image` | `cgundlach13/robi-agent:0.1.0` | `repo/name[:tag]` |
 | `runtime` | `sandbox_runtime` | `runc` | a name in the daemon's runtime map |
 | `memory_mb` | `sandbox_memory_mb` | `4096` | 512 to 65536 |
 | `cpus` | `sandbox_cpus` | `2` | 1 to the host CPU count |
@@ -140,14 +122,6 @@ project that changes `memory_mb` keeps the user's `image`.
 | `services` | — | empty | `name:port` pairs; workspace file only |
 | `service_network` | — | unset | an existing Docker network; workspace file only |
 | `env` | — | empty | `KEY = "value"`; workspace file only |
-| `[files]` | — | empty | `allow_read`, `allow_write`, `hide`; workspace file only, under every mechanism. See [Opening protected files](#opening-protected-files) |
-| `[microvm]` | `sandbox_microvm_image` (reference only) | `robi/agent-docker:1` | one of `image` or `image_archive`; checked under every mechanism, used only by `microvm`. See [The image](microvm-sandbox.md#the-image) |
-
-The global keys join the existing whitelist in
-`domain/settings/keys.rs`; the values are strings there, so they reuse
-`SettingsService`, `parse_bounded`, and the `on`/`off`-style validator that
-`provider_*` already uses. `sandbox_mechanism` and `sandbox_project_files` take
-the same two-value check as `web_search_approval`.
 
 `sandbox_network` is global only, and it is the one setting that trades the
 container's network boundary for convenience. `on`, the default, keeps the
@@ -157,46 +131,8 @@ A workspace file cannot reach it, so a repository cannot open its own network.
 
 `services`, `service_network`, and `env` have no global key. They name a specific
 project's dependencies, and a machine-wide default would be wrong for every other
-workspace. They are workspace fields, and the acknowledgement below is what lets
-them apply.
-
-The workspace file is read through `agent::blocking::call` and cached against the
-file's modification time, so a settings read does not touch the disk on every
-`exec`.
-
-A project file is written by whoever wrote the repository, so it is gated: until
-`sandbox_project_files` is `on`, the file is shown with the values it would apply
-and none of it takes effect. The gate is not ceremony — `image` names a container
-the harness will pull and run, and `network = "unrestricted"` would otherwise let a
-cloned repository widen its own egress. A per-file hash acknowledgement, so one
-workspace can trust a file without trusting every other, is a later refinement;
-the machine-wide switch is the first version.
-
-`mechanism` needs more than the switch. It decides whether a repository's commands
-run in a container, a VM, or on the host, so a declaration that differs from the
-user's `sandbox_mechanism` also waits for an approval card, like the `[files]` allow
-lists. See [Choosing the mechanism per workspace](#choosing-the-mechanism-per-workspace).
-
-Resolution happens once per session, in this order:
-
-```text
-the session's stored mechanism
-  else global settings  <  workspace sandbox.toml (when sandbox_project_files is on)
-```
-
-The stored value is the `sandbox_mechanism` column on the session row. A session
-created with an override has it from the start; a Default session stores it at its
-first sandboxed command, before that command's sandbox starts. The write is a
-compare-and-set, so two subagents making their first call at once agree on one
-value instead of splitting a session across two mechanisms. Either way it is fixed
-after that, so editing `sandbox_mechanism` or the workspace file never moves a
-running session to another sandbox and loses the running container or VM with it.
-
-One consequence of storing before the start: a first command that fails its
-preflight still pins the session to that mechanism, and a retry fails the same way
-rather than falling back to the setting. The refusal says so and points at a new
-session, which is the way out. See
-[Choosing the mechanism per workspace](#choosing-the-mechanism-per-workspace).
+workspace. They are workspace fields, and apply once `sandbox_project_files` is
+on.
 
 `Sandbox` stores the resolved `Config` it was created with. `exec`
 re-resolves and compares; a changed `Config` marks the container for recreation,
@@ -205,236 +141,6 @@ applies to the next command, not to the running container.
 
 On macOS only the mechanism differs. The settings mean the same thing; the
 `runtime` value has to exist in the Linux VM that hosts the daemon.
-
-#### Opening protected files
-
-Besides this table, a protected file can be opened by a session grant, by
-`write_paths` or `read_paths` on one call, or by the global `path_allow_read`
-and `path_allow_write` settings, which take a path per machine rather than per
-project. The code is in `crates/robi/src/agent/sandbox/project_files.rs`.
-
-`[files]` is the one part of `sandbox.toml` that applies under every
-mechanism, not only the container. `container::config` accepts the table and
-leaves it to `project_files`.
-
-The floor hides every `.env.*` file, so `.env.local` is masked and so is
-`.env.example`, the template a project commits for contributors. That holds in
-the workspace root; a session in its own worktree has no workspace floor (see
-[Protected files](../workspace/worktrees.md#protected-files)). A `[files]`
-table in `sandbox.toml` lets a project name the floor files its sandboxed
-commands may see:
-
-```toml
-# <workspace>/.robi/sandbox.toml
-[files]
-allow_read = [".env.example", "apps/web/.env.local"]
-allow_write = [".env.local"]
-hide = ["fixtures/customers.sql"]
-```
-
-| Field | Effect | Gate |
-|---|---|---|
-| `allow_read` | The file is mounted with its real contents, read-only | `sandbox_project_files` on, then a one-time approval of the list |
-| `allow_write` | The file is mounted read-write | Same as `allow_read` |
-| `hide` | The file is masked like a floor file, even though its name is not on the floor | `sandbox_project_files` on |
-
-An entry is a path relative to the workspace root, matched literally. There
-are no globs: `**/.env.local` would open every app's secrets in a monorepo
-from one line, and a list makes the reader name each one. A path ending in `/`
-names a directory and covers the files under it. A leading `./` is ignored.
-
-An entry whose path does not exist is skipped: there is nothing to open or to
-hide. It stays part of the approved list, so creating the file later does not
-ask again. The table cannot create a floor file; the agent asks for
-`write_paths` for that, as before.
-
-Every entry is resolved on the host, after symlink resolution, and refused
-when it lands outside the workspace. A repository can therefore open
-`apps/web/.env.local` but not `~/.aws/credentials`, and a symlink named
-`.env.local` that points at `~/.ssh/id_ed25519` is refused, not followed. The
-credential directories (`~/.ssh`, `~/.aws`, `~/.kube`, `~/.gnupg`,
-`~/Library/Keychains`, `~/.robi`) are outside every workspace, so no entry
-can reach them. `.git` cannot be opened for write from this table; an
-`allow_write` entry under `.git`, or one whose symlink lands there, is refused.
-A refused entry refuses every sandboxed `shell` call in the workspace, with the
-entry named, until the file is fixed. The read tools ignore the table instead
-and log why.
-
-The entries become workspace allow rules and join the configured allows in
-`ToolContext::append_configured_allows`, beside `path_allow_read` and
-`path_allow_write`. That one list feeds both the sandbox profile and the read
-tools' `PathFilter`, so an opened file is visible to `shell` and `read_file`
-alike, and under every mechanism: Seatbelt, bubblewrap, and the container all
-build from the same `Profile`. `masks::floor_files` already skips a path that
-`protected_read_files` or `protected_write_files` names, so an opened file is
-never masked. `hide` entries join the deny lists on the same call, for both
-read and write.
-
-The file is read on every call, through `agent::blocking::call`, so an edit
-applies to the next command.
-
-##### Why the allow lists need their own approval
-
-`hide` narrows the sandbox, so `sandbox_project_files` is enough. The two
-allow lists widen it, and the file that widens it was written by whoever wrote
-the repository. `.env.local` is normally gitignored and holds the user's own
-keys. A cloned repository that commits `allow_read = [".env.local"]` would
-hand those keys to the model, which can echo them into the transcript or send
-them out on the next approved egress call.
-
-So the allow lists take a second step. While the list is unapproved, every
-`shell` call asks, and its card names each path and its mode. The text comes
-from `Tool::approval_reason`, which the loop stores on the call as
-`approval_reason` before the card is drawn; the web card and the terminal card
-both show it above the command while the call waits:
-
-```text
-This workspace's .robi/sandbox.toml opens files the sandbox normally hides:
-  read        .env.example
-  read        apps/web/.env.local
-  read/write  .env.local
-```
-
-Approving runs the command with the files open, and records a SHA-256 of the
-canonical workspace path and the sorted entry list in `sandbox_file_grants`.
-Later calls with the same list do not ask. An edit that adds, removes, or
-changes the mode of an entry changes the hash and asks again. Rejecting the
-card rejects that call like any other; the next call asks again. `hide`
-applies either way.
-
-The run checks what was approved. `ToolRun::approval_reason` carries the text
-the card showed, and the shell records the grant only when that text matches
-the list as it is when the command starts. If an earlier call in the same turn
-edited `sandbox.toml`, the approval does not cover the new list: the command
-runs with those files masked, and the next call asks.
-
-`sandbox_file_grants` is a space-separated list of digests in
-`~/.robi/config.toml`. It is not a known setting, so the HTTP settings routes
-refuse it, and a sandboxed command with approved egress cannot approve its own
-list through the local API. Delete a digest, or the key, to ask again.
-
-A card can hold more than one reason: a pending `mechanism`, the `[files]` list,
-and the microVM's "network stays open" note. The shell records each pending grant
-whose reason appears in the text the card showed, so approving one card approves
-everything on it. (Before 2026-12-09 the `[files]` grant needed the card text to
-equal its reason exactly, so a card that also carried the microVM network note
-never recorded the grant.)
-
-#### Choosing the mechanism per workspace
-
-```toml
-# <workspace>/.robi/sandbox.toml
-mechanism = "microvm"   # os, container, or microvm
-```
-
-`sandbox::project_mechanism` reads the key from the workspace root's file, never
-from a session's worktree, whose copy the agent can edit. It applies only when:
-
-1. `sandbox_project_files` is `on`; and
-2. the value equals `sandbox_mechanism`, or the user approved it on a `shell`
-   card:
-
-```text
-This workspace's .robi/sandbox.toml sets mechanism = "os": sandboxed commands would
-run on this machine under Seatbelt or bubblewrap, outside any container or VM,
-instead of under your sandbox_mechanism, "microvm".
-```
-
-Approving records a SHA-256 of the canonical workspace path and the value in
-`sandbox_mechanism_grants`, which, like `sandbox_file_grants`, is not a known
-setting and is written only by the shell. The approving call already runs under
-the new mechanism. A different value asks again. A grant is for the value, not
-the pair: changing `sandbox_mechanism` later does not ask again.
-
-A session created with an override skips this whole section: it stores the user's
-choice at create and never reads the file's `mechanism`, and no card is shown for
-it. The other `sandbox.toml` keys still apply as they do for any session.
-
-Until the card is approved, every sandboxed call asks, and any that run use the
-user's `sandbox_mechanism`. An unknown value (`mechanism = "vm"`) refuses every
-sandboxed call with the reason, as an invalid `[files]` table does; it never
-falls back to `os`. A downgrade is asked about the same way as an upgrade:
-the order of the mechanisms is not a strict ranking (only `microvm` runs
-Docker, only `os` works without a daemon or a VM), so the user decides each
-change.
-
-Two readers use it, through one resolver, `agent::sandbox::session_mechanism`:
-
-| Reader | Mechanism used |
-|---|---|
-| `shell` dispatch | the stored value; otherwise the approved declaration, else the global one, and the call stores what it ran under |
-| Worktree `[worktrees.sandbox]` setup | the same. An unapproved declaration goes on the setup card, and approving it records the grant and stores the declared value before setup runs, so setup and the first turn share one sandbox |
-| The system prompt's `/workspace` wording (`model_source.rs`) | the stored value; otherwise `intended()`, the declaration whether approved or not, because a sandboxed call cannot run until its card is answered |
-
-`model_source.rs` no longer reads `sandbox.toml` itself. `chat_runtime` passes the
-session's mechanism with the tools and the workspace, so the prompt and the
-dispatch cannot disagree.
-
-The card is shown only before a value is stored. Once it is, `shell` never asks
-about `mechanism` again, and a refusal that would tell the user to change
-`sandbox_mechanism` instead says that the setting no longer applies and a new
-session is needed. `PATCH /chat_sessions/{id}` does not accept the field: the
-sandbox's disk, caches, and egress grant belong to one mechanism, so a different
-one means a new session.
-
-`microvm` also needs the session's own worktree, because it refuses a session in
-the main checkout. The front ends tie the two together: choosing MicroVM turns the
-new-chat worktree switch on and locks it, and a draft with the VM and no tree
-cannot be sent. `POST /chat_sessions` refuses `sandbox_mechanism: "microvm"`
-without `worktree: true` with a `400`, so no client can create a session that
-could never run a command.
-
-`config::resolve` accepts the key so that `deny_unknown_fields` passes, and never
-applies it: `Config::mechanism` is set from the dispatch's choice in
-`launch_container` and `launch_microvm`.
-
-The read tools apply the allow lists only once a `shell` approval has recorded
-the grant. A subagent's `shell` cannot ask, so it is refused while the list is
-unapproved, and the parent agent runs the command instead.
-
-This is the per-file acknowledgement the gate above lists as a later
-refinement, built only for the entries that widen the sandbox.
-
-##### What the model is told
-
-When a denial in stderr names a path whose file name is on the floor,
-`blocked_hint` names the table after its usual retry advice, so the model can
-tell the user which line to add instead of asking for `unsandboxed: true`. The
-path is made relative to the workspace, or to `/workspace` in the container:
-
-```text
-.env.local is hidden by the sandbox floor. To open it for this workspace, ask
-the user to add it to [files].allow_read in .robi/sandbox.toml.
-```
-
-#### The settings screen
-
-**Settings → Sandbox** is a tab in `src/features/settings/SandboxSettings.tsx`,
-registered in `SettingsLayout.tsx` (`ITEMS`) and routed at `/settings/sandbox` in
-`src/app/SolidApp.tsx`. It reads and writes the sandbox keys through the generic
-`/api/v1/settings` routes, so there is no sandbox-specific endpoint and no DTO:
-`SETTING_KEYS` in `src/api/settings.ts` names them and `getSettings` loads them
-all in one request.
-
-The sandbox sections, in the order a user meets the decision (the tab also holds
-Paths and Worktrees):
-
-| Section | Control | Keys |
-|---|---|---|
-| Mechanism | segmented `OS` / `Container` / `MicroVM` | `sandbox_mechanism` |
-| Container | image and runtime text fields, memory, CPU, and process-limit number fields | `sandbox_image`, `sandbox_runtime`, `sandbox_memory_mb`, `sandbox_cpus`, `sandbox_pids_limit` |
-| MicroVM | image text field | `sandbox_microvm_image` |
-| Network | segmented `Sandboxed` / `Open` | `sandbox_network` |
-| Project files | switch | `sandbox_project_files` |
-
-The container fields stay editable when the mechanism is `OS`, so a user can
-stage a configuration before switching. A segmented control and the switch write
-on click and revert if the write fails; a text or number field writes on blur, and
-an empty or unchanged value restores what is stored rather than clearing the key,
-because the service refuses an empty value for all five.
-
-The tab does not yet show which layer a value came from. A workspace file's
-pending values, and the resolved value per layer, are still a follow-up.
 
 ### Container lifetime
 
@@ -617,9 +323,12 @@ filesystem and hides most of it.
 | Credential directories inside a mounted tree | hidden | `~/.ssh`, `~/.aws`, `~/.kube`, `~/.gnupg`, `~/Library/Keychains`, `~/.robi`, unless the profile opened one by name |
 | Everything else on the host | absent | No mount, no path |
 
-The container is isolated: `sandbox::launch` drops every grant outside the
-workspace, whether from the `grant` tool, `read_paths`, `write_paths`, or a
-settings or `[files]` allow, so nothing else on the host is ever mounted. A grant
+The container is isolated. The path settings (`path_allow_read`,
+`path_allow_write`, `path_entries`, and the workspace's `[paths]`) never reach its
+profile: they name host toolchains and caches for the OS sandbox. Then
+`sandbox::launch` drops every remaining grant outside the workspace, whether from
+the `grant` tool, `read_paths`, `write_paths`, or a `[files]` allow, so nothing
+else on the host is ever mounted. A grant
 inside the workspace mounts nothing new and stays; it is how `[files]` opens a
 floor file there. A container session is not offered `grant`, and its shell has
 no `read_paths` or `write_paths`; a command that needs a host path runs with
@@ -1134,36 +843,7 @@ Each module's tests cover the behaviour its doc comment claims:
   which is the common case on the `os` mechanism; an inner failure is reported
   rather than skipping the work.
 
-### Dispatching from `sandbox::launch`
-
-`launch` takes a [`Launch`] request. The mechanism decides the branch, and the
-`os` branch is byte-for-byte what shipped: `launch_argv` keeps its
-`cfg!(target_os)` branches.
-
-```rust
-pub struct Launch<'a> {
-    pub profile: &'a Profile,
-    pub command: &'a str,
-    pub cancel: CancellationToken,
-    pub timeout: Duration,
-    pub session: SessionId,
-    pub mechanism: Mechanism,
-    pub settings: Option<&'a dyn SettingsStore>,
-    pub project_trusted: bool,
-    pub registry: Option<&'a container::Registry>,
-}
-
-pub async fn launch(request: Launch<'_>) -> Result<CommandOutput, String> {
-    let profile = request.profile;
-    if !profile.sandboxed {
-        return launch_host(profile, request.command, request.cancel, request.timeout).await;
-    }
-    match request.mechanism {
-        Mechanism::Os => launch_os(profile, request.command, request.cancel, request.timeout).await,
-        Mechanism::Container => launch_container(request).await,
-    }
-}
-```
+### The registry
 
 `container::Registry::global()` is the only shared state. One daemon, one process,
 one map keyed by session id: a process-wide map keeps the sandbox out of every
@@ -1175,7 +855,7 @@ place decides whether the container goes.
 `shutdown` removes the container, bounded by `REMOVE_TIMEOUT`. The workspace and
 the cache volumes are left alone. `release` drops the entry and calls it under the
 registry lock, and `sweep_idle` walks the same map at the end of each reaper tick;
-see [Reaping](#reaping).
+see [Reaping](container-sandbox.md#reaping).
 
 ## Integration guide
 
@@ -1297,40 +977,8 @@ this design applies; three details differ.
 A Linux daemon is one package and one `daemon.json` entry, so the setup is
 shorter there than on macOS. The mechanism itself is the same on both.
 
-### Choosing the mechanism
-
-Set `sandbox_mechanism` once:
-
-```sh
-$ curl -X PUT http://127.0.0.1:1431/api/v1/settings/sandbox_mechanism \
-    -H 'content-type: application/json' -d '{"value":"container"}'
-```
-
-The setting is global. A workspace can declare its own `mechanism` in
-`.robi/sandbox.toml`, which applies only after the user approves it (see
-[Choosing the mechanism per workspace](#choosing-the-mechanism-per-workspace)).
-The rest of the workspace file tunes the container — image, limits, services,
-environment — for a machine that already runs one.
-
-The harness creates `robi-egress` and the cache volumes on first use. Remove them
-only when the user asks, with `docker network rm` or `docker volume rm`.
-
-A third value, `microvm`, runs each session in a virtual machine with its own
-Docker daemon, for work that needs `docker compose` to validate. The two differ in
-who draws the boundaries. Here the commands run as the host UID with no
-capabilities and Docker builds the mount table, so the harness can mask a floor
-file or deny a path. In the microVM the agent is root, so only the host's share
-table, network policy, environment, and disks hold, and a session that needs a mask
-is refused instead. It runs worktree sessions only, and `services` and
-`service_network` do not apply to it: the service runs in the guest. See
-[microvm-sandbox.md](microvm-sandbox.md).
-
 ## Rejected alternatives
 
-- **Replacing `bwrap` and Seatbelt with this.** They are the default, they need
-  no daemon, and they already work. Deleting them would make a working machine
-  depend on Docker for every `shell` call. The mechanism is a setting, and `os`
-  stays the default.
 - **A container mode that only builds on Linux.** The daemon already runs on a
   Linux VM on macOS, so the same code path serves both. Gating it to Linux would
   duplicate the mechanism choice for no gain.
@@ -1370,30 +1018,17 @@ is refused instead. It runs worktree sessions only, and `services` and
 - **Kata or Firecracker instead of gVisor.** A microVM gives a stronger kernel
   boundary and needs hardware virtualisation, a guest kernel, and a second
   image pipeline. gVisor is one runtime name in `HostConfig`.
-- **Retrying a refused container call on the host.** That is the bypass the
-  current design already rejects. A refusal names the `os` mechanism instead.
 - **`network_mode: host` for the sandbox, so it can reach `localhost`.** That is
   the whole host network namespace, and it removes the boundary this page exists
   for. An approved `network: "unrestricted"` call reaches egress without it.
 - **A `socat` relay container for a loopback-bound port.** Two extra containers
   and a standing `network_mode: host` grant to solve a case the approval card
   already covers. `unsandboxed: true` is the escalation, and the user sees it.
-- **A per-workspace network toggle.** The switch is global, so a repository
-  cannot open its own network. It is also named for what it does (`Open`, not
-  `unrestricted`) and sits beside the mechanism it affects.
-- **An approval card on every command when the network is open.** There is
-  nothing left to grant, so the card would only train the user to approve
-  without reading. The toggle is the one place the decision is made.
 - **Declaring a service by port only, with no allowlist.** That is unrestricted
   egress under another name. `services` names the endpoints the workspace needs.
 - **Mounting the Docker socket so the test can start its own database.** That is
   root on the host behind a path, and it is the standard container escape. The
   project provides the service.
-- **One flat settings file with no workspace layer.** A team that needs 16 GB for
-  one repository would edit the global `config.toml` per project, or pass
-  `unsandboxed`. The project file is the narrower tool.
-- **A project file that can set `mechanism`.** The repository would decide whether
-  its own code is containerised. That choice belongs to the machine's owner.
 
 ## Failure modes
 
@@ -1409,18 +1044,6 @@ is refused instead. It runs worktree sessions only, and `services` and
   is not a directory`.
 - The workspace has more than 2,000 floor masks: `the workspace needs N path
   masks, above the 2000 limit`.
-- `sandbox.toml` does not parse, or sets a field outside its range: the sandboxed
-  call is refused with `sandbox.toml did not parse` or the field's range message,
-  and the command does not run. A project file that breaks the build is loud, not
-  silently ignored.
-- `sandbox.toml` is present but not acknowledged: it has no effect, and the
-  settings screen shows the values it would apply.
-- A `[files]` entry resolves outside the workspace, is absolute, is a glob, or
-  is an `allow_write` entry under `.git`: every sandboxed call is refused with
-  `sandbox could not be applied: [files] entry <path> is outside the workspace`
-  (or the matching message), and the command does not run.
-- The `[files]` allow lists changed and the user rejected the card: that call
-  is rejected, the entries stay masked, and the next call asks again.
 - A mounted path on macOS is outside the daemon's shared roots: the error names
   the path, and the command does not run.
 - `service_network` names a network that does not exist, or the daemon refuses the
@@ -1475,12 +1098,6 @@ is refused instead. It runs worktree sessions only, and `services` and
 - **GPU and device access.** The profile drops all capabilities and mounts no
   devices. A project that needs a GPU needs a new, explicit grant, not a
   privileged container.
-- **A resolved-value view.** The **Settings → Sandbox** tab writes the eight
-  global keys, but it shows what is stored, not what will apply. A form that
-  shows the value each layer contributes — the default, the global key, and the
-  workspace file — and the project file's pending values before acknowledgement,
-  would make the layering visible. It needs a read route that returns the
-  resolved `Config`, which does not exist yet.
 - **Measured overhead.** gVisor intercepts syscalls, so a `cargo build` is slower
   than the same build under `bwrap`, and on macOS it also crosses the VM boundary.
   Publish the number for a reference build so the choice between `os` and

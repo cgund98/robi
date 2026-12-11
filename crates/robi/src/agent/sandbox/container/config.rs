@@ -186,6 +186,11 @@ struct ProjectFile {
     #[serde(default)]
     #[allow(dead_code)]
     files: Option<toml::Value>,
+    /// `[paths]` is read by `sandbox::project_files` too, under every
+    /// mechanism. Named here only so `deny_unknown_fields` accepts it.
+    #[serde(default)]
+    #[allow(dead_code)]
+    paths: Option<toml::Value>,
     /// The workspace's own mechanism. `sandbox::project_mechanism` reads it and
     /// applies it only once the user approves it, so it is named here only so
     /// that `deny_unknown_fields` accepts it.
@@ -760,6 +765,24 @@ mod tests {
         let config = resolve(None, &root, true).await.unwrap();
         assert_eq!(config.mechanism, Mechanism::Os);
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn the_tables_other_modules_own_parse_here() {
+        // `[files]`, `[paths]`, `[worktrees]`, and `[microvm]` are read
+        // elsewhere, but a container session parses the whole file, so each must
+        // pass `deny_unknown_fields` here.
+        let root = scratch_dir("cfg-tables");
+        std::fs::write(
+            root.join(PROJECT_FILE),
+            "[files]\nallow_read = [\".env.example\"]\n\
+             [paths]\nallow_read = [\"~/.m2\"]\nentries = [\"tools/bin\"]\n\
+             [worktrees]\ninclude = [\".env\"]\n\
+             [microvm]\nimage = \"robi/agent-docker:1\"\n",
+        )
+        .unwrap();
+        resolve(None, &root, true).await.unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 

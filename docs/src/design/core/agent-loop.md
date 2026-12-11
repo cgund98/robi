@@ -5,18 +5,17 @@ transcript: it streams a model turn, executes the tools the model asked for,
 pauses for approval when a tool needs it, and stops.
 
 This page defines that loop: its state machine, its traits, its stop conditions,
-and its failure modes. It is the design doc for **M0** in the
-[roadmap](../../roadmap.md). Read it before writing code in `robi-core`.
+and its failure modes. Read it before writing code in `robi-core`.
 
 ## What this doc does not cover
 
 | Topic | Where it belongs |
 |---|---|
-| Provider wire formats, SSE parsing, retries, the delta enum's full definition | `docs/src/design/providers/providers-streaming.md` (M1) |
+| Provider wire formats, SSE parsing, retries, the delta enum's full definition | `docs/src/design/providers/providers-streaming.md` |
 | Which paths need approval, grants, the policy floor | [path-rules.md](../tools/path-rules.md), [approvals](../../concepts/approvals.md) |
-| Store schema, migrations, how a session is listed and resumed | `docs/src/design/persistence/persistence.md` (M2) |
-| Who may call `user_input`, and how a newer instruction interrupts a running one | [chat-runtime.md](../shell/chat-runtime.md) (M2) |
-| UI event stream: CloudEvents envelope, fan-out, SSE | [events-sse.md](../shell/events-sse.md) (M2) |
+| Store schema, migrations, how a session is listed and resumed | `docs/src/design/persistence/persistence.md` |
+| Who may call `user_input`, and how a newer instruction interrupts a running one | [chat-runtime.md](../shell/chat-runtime.md) |
+| UI event stream: CloudEvents envelope, fan-out, SSE | [events-sse.md](../shell/events-sse.md) |
 | Process model and command IPC | [events-sse.md](../shell/events-sse.md), [how Robi works](../../concepts/how-robi-works.md) |
 
 This page defines the *shape* of the delta and the seams that persistence and the
@@ -188,12 +187,12 @@ pub trait Model: Send + Sync {
 }
 ```
 
-The loop consumes a stream in M0 even though M0 has no UI and ships only a stub.
-Making the call blocking and changing it at M1 would touch every call site;
-draining a one-item stream costs nothing. See **Rejected alternative 1**.
+The loop consumes a stream even from a stub model that yields one item. A
+blocking call would have to change at every call site once a real provider
+streams; draining a one-item stream costs nothing. See **Rejected alternative 1**.
 
-`Delta` in M0 carries what the loop needs to act on. This is the vocabulary from
-M0 onward: M1 adds emitters, not variants.
+`Delta` carries what the loop needs to act on. The vocabulary is fixed: a
+provider adapter adds emitters, not variants.
 
 ```rust
 pub enum Delta {
@@ -208,9 +207,9 @@ pub enum Delta {
 }
 ```
 
-`Reasoning` is part of the M0 vocabulary, so the loop forwards it to the sink like
+`Reasoning` is part of that vocabulary, so the loop forwards it to the sink like
 text from the start. Whether a UI renders, collapses, or drops traces is a
-presentation decision, owned by `docs/src/design/shell/chat-ui.md` (M2); the protocol carries
+presentation decision, owned by `docs/src/design/shell/chat-ui.md`; the protocol carries
 them either way.
 
 `index` is stream-local. Assembling fragments by index, and mapping an index to a
@@ -289,7 +288,7 @@ it from the transcript, and hands the stored text back on `ToolRun` when the
 approved call runs. A tool compares that text with the reason it would give
 now, so an approval of one thing cannot run another. The `shell` tool uses it
 for a workspace's `[files]` table; see
-[container-sandbox.md](../tools/container-sandbox.md#opening-protected-files).
+[sandbox.md](../tools/sandbox.md#opening-protected-files).
 
 `ToolRun.report` is how a tool publishes UI state before it returns. The loop's
 reporter writes a `SubagentSnapshot` onto that call and emits `ToolCallUpdated`.
@@ -307,7 +306,7 @@ result is still the only record of what it printed.
 The `shell` tool is the one caller; see
 [shell-tool.md](../tools/shell-tool.md#live-output).
 
-A tool cannot return `Decision::Deny`. A denial is a *policy* outcome (M3), and
+A tool cannot return `Decision::Deny`. A denial is a *policy* outcome, and
 policy can only ever escalate `AllowImmediately` to `NeedsApproval`, never the
 reverse. Keeping the two concepts apart is what makes the security floor
 auditable in one place.
@@ -337,8 +336,8 @@ pub trait MessageStore: Send + Sync {
 
 Incremental `append`/`update` rather than one snapshot write per turn. A
 snapshot-per-turn store cannot express approving one call while another is still
-pending, and it rewrites the whole transcript on every tool completion. The M0
-implementation is a `Vec<Message>` behind a mutex. M2's SQLite implementation
+pending, and it rewrites the whole transcript on every tool completion. The test
+implementation is a `Vec<Message>` behind a mutex. The SQLite implementation
 is the same trait: `messages` reads the transcript in order, and `message`
 reads one row by primary key. `insert_after` is only for the repair in
 [A settled call with no result message](#a-settled-call-with-no-result-message).
@@ -364,17 +363,16 @@ pub enum Event {
 }
 ```
 
-The loop emits every variant from M0, including `MessageDelta`, whenever a model
-produces a delta. M0's stub model streams a single `Finished` item, so no partial
-fires in practice, but the emitter exists and the tests exercise it with a stub
-that streams `Text` and `Reasoning`. M1 adds emitters for the provider-shaped
-deltas rather than changing the type.
+The loop emits every variant, including `MessageDelta`, whenever a model
+produces a delta. The tests exercise it with a stub that streams `Text` and
+`Reasoning`; the provider adapters emit the provider-shaped deltas without
+changing the type.
 
 **Emit after persisting.** The store write happens before its event. The two
 live previews, `MessageDelta` and `ToolOutput`, describe no write and are the
 exceptions. A consumer
 of the event stream must never see a message the store cannot produce, which is
-the property that lets M2's UI reload from disk and get the same view.
+the property that lets the UI reload from disk and get the same view.
 
 ### Agent
 
@@ -407,7 +405,7 @@ only the parallelism goes away. A session running in it should say so, because i
 execution semantics differ from a normal run.
 
 All four are defaults. A settings layer overrides them per session or globally, and
-`docs/src/design/persistence/persistence.md` (M2) owns where that configuration lives.
+`docs/src/design/persistence/persistence.md` owns where that configuration lives.
 
 ```rust
 impl Agent {
@@ -625,7 +623,7 @@ async fn process_tool_calls(&self, session, assistant: &Message) -> Result<Phase
     for call in &assistant.tool_calls {
         let tool = self.registry.get(&call.name);        // unknown tool: see below
         let decision = tool.requires_approval(&call.args).await;
-        let decision = self.policy.escalate(decision);   // M3; can only escalate
+        let decision = self.policy.escalate(decision);   // can only escalate
         if decision == NeedsApproval && call.approval_status == Pending {
             return Ok(Phase::Paused);                    // whole turn pauses
         }
@@ -804,16 +802,16 @@ The loop owns a `tokio_util::sync::CancellationToken`, passed by reference into
 The model-turn call site selects on the token around `generate` itself, so a cancel
 that fires while the request is in flight returns `Cancelled` without waiting for
 response headers. The adapter cannot express cancellation through `ModelError`, so
-without that select a user-stopped turn would surface as a connection failure. M1
-added it; see [providers-streaming.md](../providers/providers-streaming.md).
+without that select a user-stopped turn would surface as a connection failure. See [providers-streaming.md](../providers/providers-streaming.md).
 
 Decide per cancellation point what the transcript looks like, and assert it in a
-test. M5's subagents inherit whatever this doc decides.
+test. Subagents inherit whatever this doc decides.
 
 ## Rejected alternatives
 
 1. **Blocking `generate(transcript) -> Message`, as gogent does.** Rejected: the
-   delta stream is the UI's contract, so the loop would be rewritten at M1, and
+   delta stream is the UI's contract, so the loop would be rewritten for the first
+   streaming provider, and
    partial tool arguments are what let the UI show what the model is about to do
    before it does it.
 2. **An explicit persisted state machine, one row per turn.** Rejected: derived
@@ -841,8 +839,8 @@ test. M5's subagents inherit whatever this doc decides.
 
 ## Testing
 
-M0 has no UI and no network, so its tests are the deliverable. Port gogent's
-`agent_test.go` scenarios; they are already the right list.
+`robi-core` has no UI and no network, so its tests are how it is checked. They
+port gogent's `agent_test.go` scenarios.
 
 Fakes to build first:
 
@@ -895,7 +893,7 @@ Required cases:
   Tool`, and `dyn MessageStore`, and async fn in trait is not dyn-compatible
   without workarounds. `#[async_trait]` boxes each call; at one model call and a
   handful of tool calls per turn that allocation is irrelevant.
-- **Inject the clock.** Timeouts, retries (M1), and subagent deadlines need a
+- **Inject the clock.** Timeouts, provider retries, and subagent deadlines need a
   time source a test can advance. Passing one now costs a parameter; adding one
   later touches every test.
 - **Ids: UUIDv7 or ULID**, so transcript order and id order agree and a store can
@@ -920,14 +918,11 @@ Settled:
 | Iteration cap | 50 |
 | In-flight tool limit | 5 |
 | Serial debug mode | Every call alone, in model order |
-| `Reasoning` deltas | In the M0 vocabulary; rendering is M2's call |
+| `Reasoning` deltas | In the vocabulary; rendering is the UI's call |
 | Tool result ceiling | 256 KiB, enforced by the core as a backstop |
 
-Still open:
-
-1. Does a settings layer let a session override the limits, or are they global? The
-   settings model in `docs/src/design/persistence/persistence.md` (M2) owns the answer.
-2. Whether turn records are persisted alongside the transcript. Deriving turn
-   structure from the transcript stays the default, because the transcript is
-   authoritative; `docs/src/design/persistence/persistence.md` (M2) owns whether an observations
-   record joins it.
+The iteration cap is a global setting (`max_iterations`, and
+`subagent_max_iterations` for a child), not a per-session one. Turn structure is
+derived from the transcript, which is authoritative; the store keeps only the
+session's turn state for the UI (`turn_display`, `turn_settled`), not a separate
+turn record.

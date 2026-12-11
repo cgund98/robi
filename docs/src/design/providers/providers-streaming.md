@@ -2,7 +2,7 @@
 
 This page defines how Robi reaches a model provider: the request it builds, the
 delta protocol a response becomes, and how it retries, times out, cancels, and
-reports failure. It is the design doc for **M1** in the [roadmap](../../roadmap.md).
+reports failure.
 
 The first implementation is one OpenAI-compatible chat-completions client, wired
 to **OpenCode Go**. Read this page before writing code in `crates/robi::agent::providers`.
@@ -11,18 +11,18 @@ to **OpenCode Go**. Read this page before writing code in `crates/robi::agent::p
 
 | Topic | Where it belongs |
 |---|---|
-| The `Model` trait, the `Delta` enum, and the loop that consumes it | [agent-loop.md](../core/agent-loop.md) (M0) |
+| The `Model` trait, the `Delta` enum, and the loop that consumes it | [agent-loop.md](../core/agent-loop.md) |
 | The IPC encoding of a delta, and how the UI subscribes | [events-sse.md](../shell/events-sse.md) |
-| Where the API key lives, and the settings UI that produces it | `docs/src/design/persistence/persistence.md` (M2) |
-| Token accounting and compaction triggers | `docs/src/design/workspace/context-management.md` (M3) |
+| Where the API key lives, and the settings UI that produces it | `docs/src/design/persistence/persistence.md` |
+| Token accounting and compaction triggers | `docs/src/design/workspace/context-management.md` |
 
-This page fixes the in-process provider boundary. The delta *vocabulary* is already
-fixed by M0; M1 adds emitters, not variants.
+This page fixes the in-process provider boundary. The delta *vocabulary* is fixed
+by the loop; an adapter adds emitters, not variants.
 
 ## Problem
 
-The M0 loop is frozen: it drives an async, cancellable `Model` and consumes a
-stream of deltas. M1 makes that real, and every hard part sits in the adapter:
+The loop drives an async, cancellable `Model` and consumes a stream of deltas.
+A provider adapter makes that real, and every hard part sits in the adapter:
 
 - **A provider accepts one shape of transcript and no other.** Robi's transcript
   has no `system` role, and its tool-call ids are UUIDs the provider never issued.
@@ -82,7 +82,7 @@ subset the transcript needs.
   SDK" therefore means a third-party crate, today
   [`async-openai`](https://crates.io/crates/async-openai).
 - **An SDK does not remove the work that carries the risk.** The delta vocabulary
-  is Robi's and frozen from M0. An SDK returns its own types, so the transcript
+  is Robi's and fixed by the loop. An SDK returns its own types, so the transcript
   mapping, delta mapping, tool-call assembly, cancellation path, timeouts, and
   error classification are written either way. The SDK replaces HTTP and SSE
   plumbing: three files of the module tree below.
@@ -171,8 +171,8 @@ and `#[serde(default)]` keeps existing serialized transcripts deserializing.
 construction anywhere in the crate. The field follows the `args_error` precedent:
 an optional annotation an adapter sets.
 
-**What sets it.** `Delta::ToolCallStart` does not change. The vocabulary is fixed
-from M0, and no consumer needs the provider's internal id mid-stream. The adapter
+**What sets it.** `Delta::ToolCallStart` does not change. The vocabulary is fixed,
+and no consumer needs the provider's internal id mid-stream. The adapter
 keeps the provider id in per-index assembly state and stamps it on the `ToolCall`
 inside the `Finished` message, which the loop appends as it is.
 
@@ -201,13 +201,13 @@ it is identical on every turn of a conversation and identical after a restart.
 Send the header on `POST /chat/completions` and nowhere else: not on a model-list
 request, not on a catalog refresh, which is vendored (D9).
 
-**This is a deliberate change to a trait the M0 doc froze, and it is the right
+**This is a deliberate change to a trait the loop had frozen, and it is the right
 one.** Three reasons:
 
 - **It is not a new concept.** The id already reaches the call site. Deriving the
   key from the transcript's first message would invent a proxy for a value the loop
   is already holding.
-- **The proxy is fragile.** Compaction (M3) can drop the first message, which
+- **The proxy is fragile.** Compaction can drop the first message, which
   silently changes the key and loses the prompt cache the header exists to keep. A
   design whose own caveat is "the key may change" has the wrong key.
 - **The trait was incomplete, not merely inconvenient.** Per-session model
@@ -248,8 +248,7 @@ paragraph, and a 512-byte window used to end mid-sentence. A body that is empty
 falls back to the status reason.
 
 **Deferred:** a structured `ModelError::Http { status, retryable, body }`, when the
-M2 UI must render a rate limit differently from a rejected key. Recording the
-deferral keeps the loop frozen at M1.
+UI must render a rate limit differently from a rejected key.
 
 ### D6 — A hand-written SSE decoder
 
@@ -351,11 +350,11 @@ Two rules:
   an error naming the id, rather than discovering the problem on the first turn.
 - **`context_window` is the model's own advertised window**, with no plan-tier
   arithmetic. The vendor's tiered figures (Grok 4.7 at 200K, GPT 6 Luna at 272K)
-  are *pricing* boundaries. They belong in the price table M2 uses for cost, never
-  in the window M3's meter reads.
+  are *pricing* boundaries. They belong in a price table, never
+  in the window the context meter reads.
 
-M1 needs `id`, `display_name`, `context_window`, `max_output`, and
-`supports_reasoning`. Pricing rides along from the snapshot, unused until M2.
+The adapters need `id`, `display_name`, `context_window`, `max_output`, and
+`supports_reasoning`. Pricing rides along from the snapshot, unused.
 
 ### D10 — The transcript stores image references, never bytes
 
@@ -499,7 +498,7 @@ requests that can fail between them.
 
 ## Anthropic (A1–A12)
 
-M1 also adds Anthropic's native Messages API as a second provider family. The
+Anthropic's native Messages API is a second provider family. The
 constraints that shape it: **Haiku 4.5 does not accept the effort parameter**, the
 **user never picks a provider** (one flat model list), and **every model id carries
 a provider prefix** (`ocg_` for OpenCode Go, `ant_` for Anthropic).
@@ -684,13 +683,13 @@ crates/robi/src/adapters/session_blobs.rs     # per-session redb file
 crates/robi/src/web_api/chat_message.rs       # multipart ingestion + GET image route (D14)
 crates/robi/tests/provider.rs  # the fake SSE server and its cases, both providers
 
-M1 makes these edits to `robi-core`: the additive `provider_call_id` field (D3),
+The providers made these edits to `robi-core`: the additive `provider_call_id` field (D3),
 the `user_input_with_skills`/`Model::generate` signatures (D4), the new
 cancellation point at the call site, the additive `Message.images` field with
 `Message::user_with_images` (D10), and the additive `Message.reasoning` field with
 `ReasoningTrace` (A3). All are recorded in
 [agent-loop.md](../core/agent-loop.md), which owns the transcript types and the
-`Model` trait. Everything else in the core stays as M0 left it: the turn state
+`Model` trait. Everything else in the core is unchanged by them: the turn state
 machine, the approval path, the delta vocabulary, and the other three traits.
 
 ## Dependencies
@@ -763,7 +762,7 @@ pub struct ProviderSettings {
     pub session_key_override: Option<String>, // defaults to the SessionId the loop passes (D4)
 }
 
-// providers/factory.rs — the seam M2 fills
+// providers/factory.rs — the seam the app fills
 pub fn build_model(
     settings: ProviderSettings,
     tools: Arc<ToolRegistry>,   // the request carries the tool definitions, and
@@ -861,7 +860,7 @@ Quirks to handle, each with a test:
 - `choices` or `delta.tool_calls` may be JSON `null`. That is an empty list. DeepSeek sends `"tool_calls": null` on a text chunk.
 - `finish_reason: "length"` reports a truncated message. `Message` has nowhere to
   put that, so a truncated turn currently reads as `Complete`. See
-  [Known gaps](#known-gaps).
+  [Known gap](#known-gap).
 - A malformed line is skipped and logged at debug level. One bad keepalive must not
   kill a turn.
 
@@ -965,8 +964,8 @@ Recorded rather than papered over:
 - **A tool-call id can outlive the model that issued it.** `provider_call_id` is
   recorded from whichever model answered, so after a switch a stored id was issued
   by a different model. A stateless endpoint only needs internal consistency, so
-  this is normally fine; decide when the router lands whether to send the stored id
-  anyway or fall back to the local UUID, since M1 has one provider.
+  this is normally fine. If a switch ever breaks a turn, fall back to the local UUID
+  for ids another model issued.
 - **One provider family had been wired.** The OpenAI-compatible adapter generalizes
   to any chat-completions endpoint, but Kimi, DeepSeek, and OpenRouter need their
   own base URL, auth, and catalog entries. Anthropic now ships alongside it (A1–A12).
@@ -1058,9 +1057,7 @@ makes one, so a call that needed no approval keeps `Pending` for its whole life.
 The filter now also requires `needs_execution`, which is the same predicate the
 rest of the loop already used. Two `robi-core` tests cover it.
 
-**Still open.** An executed auto-approved call reads back as
-`approval_status: Pending`, which is now harmless but will render oddly in a UI.
-Decide in M3, when the first no-approval tools ship, whether the loop should mark
-an auto-approved call `Approved` at plan time instead.
+The loop now also marks a call that needed no approval `Approved` when it plans
+the turn, so an executed auto-approved call no longer reads back as `Pending`.
 
 

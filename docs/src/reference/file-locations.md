@@ -8,15 +8,16 @@ variable says otherwise. The directory is created mode `0700` on first use.
 | `~/.robi/` | The home directory. |
 | `~/.robi/config.toml` | Ordinary settings. See [Configuration](configuration.md). |
 | `~/.robi/secrets.toml` | Credentials. Mode `0600`, refused when readable by group or world. |
-| `~/.robi/plans/<session_id>/` | Legacy plan files from before S9. New plans are written to `<workspace>/.robi/plans/` and these are no longer read. |
+| `~/.robi/plans/<session_id>/` | Legacy plan files from an older build. New plans are written to `<workspace>/.robi/plans/` and these are no longer read. |
 | `~/.robi/sessions/<session_id>/blobs.redb` | Tool results, tool originals, and image bytes for one chat. It is also that chat's image index: an image id resolves only inside its own session file. |
 | `~/.robi/locks/sessions/<session_id>.lock` | Held while a process owns a chat. Contains the holder's pid and scope. |
 | `~/.robi/locks/paths/<sha256>.lock` | One workspace file, held across a read-modify-write. Removed after seven days if nothing holds it. |
 | `~/.robi/locks/startup.lock` | Held while a process runs migrations, the blob evacuation, the prune, and the turn-display repair. |
 | `~/.robi/locks/settings.lock` | Held across a `config.toml` or `secrets.toml` write. |
-| `~/.robi/index/<workspace_id>/` | A legacy semantic index from a build before M11. Nothing writes it now; deleting the workspace still removes the directory. |
+| `~/.robi/index/<workspace_id>/` | A legacy semantic index from an older build. Nothing writes it now; deleting the workspace still removes the directory. |
 | `~/.robi/mcp.json` | User-scoped MCP server config. |
 | `~/.robi/mcp-icons.json` | Cached MCP server icons (capped at 256 KiB). |
+| `<workspace>/.robi/sandbox.toml` | The workspace's own sandbox and worktree configuration. See [sandbox.toml](sandbox-toml.md). |
 | `<workspace>/.robi/worktrees/<short session id>/` | One session's git worktree, when the chat's worktree toggle is on. `<worktree>.json` (marker) and `<worktree>.log` (setup output) sit beside it. The repository's `info/exclude` lists the directory. See [Worktrees](../design/workspace/worktrees.md). |
 | `~/.robi/logs/` | Process logs. One file per start: `robi-api-<timestamp>.log`, `robi-dev-<timestamp>.log`, or `tui-<timestamp>.log`. Each prefix is pruned on its own; the newest prior file is kept, older than seven days is pruned. |
 | `~/.robi/logs/mcp/<server_id>/` | One MCP server's logs, one `mcp-<timestamp>.log` per connection. Mode `0600`. See [MCP servers](../guides/mcp-servers.md#logs). |

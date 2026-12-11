@@ -43,6 +43,7 @@ export function SandboxSettings() {
   const [readPaths, setReadPaths] = createSignal('')
   const [writePaths, setWritePaths] = createSignal('')
   const [pathEntries, setPathEntries] = createSignal('')
+  const [hidden, setHidden] = createSignal('')
   const [idleDays, setIdleDays] = createSignal('')
   const [branchPattern, setBranchPattern] = createSignal('')
   const [mergeStrategy, setMergeStrategy] = createSignal('rebase')
@@ -56,6 +57,7 @@ export function SandboxSettings() {
     read: '',
     write: '',
     entries: '',
+    hidden: '',
     image: '',
     microvmImage: '',
     runtime: '',
@@ -85,6 +87,7 @@ export function SandboxSettings() {
           readSetting,
           writeSetting,
           entriesSetting,
+          hiddenSetting,
           idleSetting,
           strategySetting,
           patternSetting,
@@ -106,6 +109,7 @@ export function SandboxSettings() {
           SETTING_KEYS.pathAllowRead,
           SETTING_KEYS.pathAllowWrite,
           SETTING_KEYS.pathEntries,
+          SETTING_KEYS.pathDeny,
           SETTING_KEYS.worktreeIdleDays,
           SETTING_KEYS.worktreeMergeStrategy,
           SETTING_KEYS.worktreeBranchPattern,
@@ -136,6 +140,8 @@ export function SandboxSettings() {
         saved.read = nextRead
         saved.write = nextWrite
         saved.entries = nextEntries
+        const nextHidden = hiddenSetting.value ?? ''
+        saved.hidden = nextHidden
         const nextIdle = idleSetting.value ?? ''
         saved.idleDays = nextIdle
         setIdleDays(nextIdle)
@@ -167,6 +173,7 @@ export function SandboxSettings() {
         setReadPaths(nextRead)
         setWritePaths(nextWrite)
         setPathEntries(nextEntries)
+        setHidden(nextHidden)
       } catch (err: unknown) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : 'Failed to load settings')
@@ -301,7 +308,7 @@ export function SandboxSettings() {
         <div class={styles.card}>
           <PathBlock
             label="Read paths"
-            hint="Added to the read allow list."
+            hint="Added to the read allow list of the OS sandbox. Container and microVM sessions ignore it."
             ariaLabel="Sandbox read paths"
             value={readPaths()}
             onInput={setReadPaths}
@@ -311,7 +318,7 @@ export function SandboxSettings() {
           />
           <PathBlock
             label="Write paths"
-            hint="Added to the write allow list."
+            hint="Added to the write allow list of the OS sandbox. Container and microVM sessions ignore it."
             ariaLabel="Sandbox write paths"
             value={writePaths()}
             onInput={setWritePaths}
@@ -321,13 +328,21 @@ export function SandboxSettings() {
           />
           <PathBlock
             label="PATH entries"
-            hint="Added to the sandbox PATH and to the read allow list."
+            hint="Added to the OS sandbox PATH and read allow list, and to an unsandboxed command's PATH. Container and microVM sessions use their image's PATH."
             ariaLabel="PATH entries"
             value={pathEntries()}
             onInput={setPathEntries}
             onBlur={() =>
               void savePaths(SETTING_KEYS.pathEntries, pathEntries(), 'entries', setPathEntries)
             }
+          />
+          <PathBlock
+            label="Denied paths"
+            hint="Never readable or writable by the sandbox or the read tools, in every workspace. A path starting with / or ~/ is that file or folder, in every chat. Anything else is a pattern hidden like `.env`: `*.secret` or `application.properties` matches in any folder, `config/prod.yml` is from the workspace root, and `secrets/` hides a folder; a chat in its own worktree sees its own tree."
+            ariaLabel="Sandbox denied paths"
+            value={hidden()}
+            onInput={setHidden}
+            onBlur={() => void savePaths(SETTING_KEYS.pathDeny, hidden(), 'hidden', setHidden)}
           />
         </div>
       </section>

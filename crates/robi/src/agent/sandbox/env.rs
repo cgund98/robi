@@ -1,6 +1,10 @@
-//! The environment a shell command receives. The parent environment is not copied.
+//! The environment a shell command receives. The parent environment is not
+//! copied, except `PATH` for an unsandboxed command: see [`host_path`].
 
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 pub struct EnvInput<'a> {
@@ -9,6 +13,9 @@ pub struct EnvInput<'a> {
     pub temp_dir: &'a Path,
     pub sandboxed: bool,
     pub parent_path: &'a str,
+    /// The login shell's `PATH` ([`login_path`]). An unsandboxed command gets
+    /// each of its entries the parent's lacks. Empty adds nothing.
+    pub login_path: &'a str,
     /// Newline-separated directories appended to `PATH`. A line may start with `~/`.
     pub extra_path: &'a str,
     /// Directory of absolute-argv wrappers for [`Self::extra_path`]. Empty when unset.
@@ -47,7 +54,12 @@ pub fn command_env(input: &EnvInput<'_>) -> Vec<(String, String)> {
 
 fn path_value(input: &EnvInput<'_>) -> String {
     if !input.sandboxed {
-        return append_path_extra(input.parent_path, input.home, input.extra_path);
+        return host_path(
+            input.parent_path,
+            input.login_path,
+            input.home,
+            input.extra_path,
+        );
     }
     let mut dirs = Vec::new();
     if !input.path_prefix.is_empty() {
@@ -85,25 +97,112 @@ fn path_value(input: &EnvInput<'_>) -> String {
         .join(":")
 }
 
-/// `parent` with the `extra_path` directories appended, `~` expanded against
-/// `home`. The unsandboxed base for the shell and the MCP host.
-fn append_path_extra(parent: &str, home: &Path, extra_path: &str) -> String {
-    let mut dirs: Vec<PathBuf> = parent
+/// The `PATH` of a command that runs on the host: an approved unsandboxed
+/// command, a worktree host step, an MCP stdio child.
+///
+/// The user's `PATH` is the base and is never rewritten: `parent`'s entries in
+/// order, each kept as written, then each `login` entry `parent` lacks (Robi
+/// started from Finder has the minimal system `PATH`, and the login shell's
+/// brings back Homebrew and the rest), then the `extra_path` directories, `~`
+/// expanded against `home`.
+pub fn host_path(parent: &str, login: &str, home: &Path, extra_path: &str) -> String {
+    // The parent's entries exactly as written, duplicates and all.
+    let mut entries: Vec<String> = parent
         .split(':')
         .filter(|entry| !entry.is_empty())
-        .map(PathBuf::from)
+        .map(str::to_owned)
         .collect();
+    for entry in login.split(':') {
+        if !entry.is_empty() && !entries.iter().any(|kept| kept == entry) {
+            entries.push(entry.to_owned());
+        }
+    }
     for line in extra_path.lines() {
         let line = line.trim();
         if line.is_empty() {
             continue;
         }
-        push_dir(&mut dirs, expand_tilde(line, home));
+        let path = expand_tilde(line, home);
+        if !path.is_dir() {
+            continue;
+        }
+        let entry = canonicalize_existing(&path)
+            .unwrap_or(path)
+            .display()
+            .to_string();
+        if !entries.iter().any(|kept| kept == &entry) {
+            entries.push(entry);
+        }
     }
-    dirs.iter()
-        .map(|path| path.display().to_string())
-        .collect::<Vec<_>>()
-        .join(":")
+    entries.join(":")
+}
+
+/// The `PATH` of the user's login shell, cached for the process.
+///
+/// A GUI launch (`Finder`, a desktop entry) starts Robi with the minimal system
+/// `PATH`, so `uvx`, `npm`, and `pyenv` are missing. Reading the login shell's
+/// `PATH` recovers the directories the terminal would have. Falls back to this
+/// process's `PATH` when the shell cannot be run. Blocking; call it through
+/// [`crate::agent::blocking::call`].
+pub fn login_path() -> String {
+    static CACHE: OnceLock<String> = OnceLock::new();
+    CACHE.get_or_init(resolve_login_path).clone()
+}
+
+fn resolve_login_path() -> String {
+    for shell in login_shells() {
+        if let Some(path) = shell_path(&shell) {
+            if !path.is_empty() {
+                return path;
+            }
+        }
+    }
+    std::env::var("PATH").unwrap_or_default()
+}
+
+fn login_shells() -> Vec<PathBuf> {
+    let mut shells = Vec::new();
+    if let Some(shell) = std::env::var_os("SHELL").filter(|shell| !shell.is_empty()) {
+        shells.push(PathBuf::from(shell));
+    }
+    shells.push(PathBuf::from("/bin/zsh"));
+    shells.push(PathBuf::from("/bin/sh"));
+    shells
+}
+
+/// Run `shell -ilc 'printf %s "$PATH"'` and read the value back. An interactive
+/// login shell sources the same files a terminal would. A slow shell is killed
+/// after five seconds.
+fn shell_path(shell: &Path) -> Option<String> {
+    if !shell.is_file() {
+        return None;
+    }
+    let mut child = Command::new(shell)
+        .arg("-ilc")
+        .arg("printf %s \"$PATH\"")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                return None;
+            }
+        }
+    }
+    let output = child.wait_with_output().ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    // A login shell may print a banner before the value. Take the last line.
+    text.lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .map(str::to_owned)
 }
 
 /// Wrappers so a `PATH` command starts with its absolute path as `argv[0]`.
@@ -280,6 +379,7 @@ mod tests {
             temp_dir: temp,
             sandboxed,
             parent_path,
+            login_path: "",
             extra_path: "",
             path_prefix: "",
             lang: Some("en_US.UTF-8"),
@@ -398,6 +498,50 @@ mod tests {
         assert_eq!(home_value, home.display().to_string());
         assert_eq!(env_value(&env, "GIT_CONFIG_GLOBAL"), None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_host_path_keeps_the_parent_and_adds_what_the_login_shell_has() {
+        let root = std::env::temp_dir().join(format!("robi-env-login-{}", std::process::id()));
+        let home = root.join("home");
+        let extra = home.join("tools");
+        std::fs::create_dir_all(&extra).unwrap();
+        let parent = ".:/work/app/node_modules/.bin:/usr/bin:/bin:/usr/bin";
+        let login = "/opt/homebrew/bin:/usr/bin:/Users/ada/.local/bin";
+        let path = host_path(parent, login, &home, "~/tools\n~/missing\n");
+        let canonical = extra.canonicalize().unwrap();
+        assert_eq!(
+            path,
+            format!(
+                ".:/work/app/node_modules/.bin:/usr/bin:/bin:/usr/bin:/opt/homebrew/bin:/Users/ada/.local/bin:{}",
+                canonical.display()
+            )
+        );
+        // Through `command_env`, an unsandboxed command gets the same value.
+        let workspace = root.join("work");
+        let temp = root.join("tmp");
+        let mut built = input(&home, &workspace, &temp, false, parent);
+        built.login_path = login;
+        let env = command_env(&built);
+        assert_eq!(
+            env_value(&env, "PATH"),
+            Some(host_path(parent, login, &home, "").as_str())
+        );
+        // A sandboxed command never takes the login shell's entries.
+        let mut sandboxed = input(&home, &workspace, &temp, true, "/usr/bin");
+        sandboxed.login_path = "/opt/robi-test-login-only/bin";
+        let env = command_env(&sandboxed);
+        assert!(!env_value(&env, "PATH")
+            .unwrap()
+            .contains("robi-test-login-only"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_login_path_is_not_empty() {
+        // Never the minimal empty string: either a shell answered or this
+        // process's own PATH did.
+        assert!(!login_path().is_empty());
     }
 
     #[test]

@@ -8,7 +8,7 @@ uses. The loop in `robi-core` does not know the mode.
 
 | Topic | Where it belongs |
 |---|---|
-| The plan directory and its checklist | [streamlining.md](../../streamlining.md#s9--no-built-in-todos) |
+| The plan directory and its checklist | [tools.md](../../reference/tools.md#plans) |
 | How search and fetch behave | [web-tools.md](../tools/web-tools.md) |
 | `delegate` | [subagents.md](subagents.md) |
 | How the prompt is assembled aside from the mode block | [instructions.md](instructions.md) |

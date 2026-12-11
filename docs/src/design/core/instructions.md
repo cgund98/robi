@@ -12,7 +12,7 @@ lives in `robi-core::prompt`. The sources that fill those blocks live in
 | How the request prepends the string | [providers-streaming.md](../providers/providers-streaming.md) |
 | Which tools exist | [reference/tools.md](../../reference/tools.md) |
 | Skills | [skills.md](../reach/skills.md) |
-| A trust decision before reading a project file | [roadmap](../../roadmap.md) M8 |
+| A trust decision before reading a project file | Not built; see the [roadmap](../../roadmap.md#what-remains) |
 | Mode prefixes | [agent-modes.md](agent-modes.md) |
 
 ## Problem
@@ -55,7 +55,7 @@ default chain, built by `assemble_session` when a session actor starts, is:
 8. **Mode.** The active mode, in `<mode>`. See
    [agent-modes.md](agent-modes.md).
 
-There is no plan-checklist source. Since S9 the plan and its `TODO.md` are files
+There is no plan-checklist source. The plan and its `TODO.md` are files
 in the workspace the shell reads, so nothing is injected from a stored path. See
 [agent-modes.md](agent-modes.md#plans).
 

@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::domain::settings::hide::HidePattern;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetworkMode {
     Deny,
@@ -75,9 +77,33 @@ pub struct Profile {
     pub protected_write_dirs: Vec<PathBuf>,
     pub deny_reads: Vec<PathBuf>,
     pub deny_writes: Vec<PathBuf>,
+    /// The user's additions to the floor: `path_deny` and the workspace's
+    /// `[files].hide` patterns. Hidden like `.env`, with the same exemption for
+    /// a session's own worktree, and opened the same way by an explicit grant.
+    pub hide_patterns: Vec<HidePattern>,
 }
 
 impl Profile {
+    /// [`classify_path`], with the profile's hide patterns on the floor too.
+    pub fn classify(&self, path: &Path, home: &Path) -> AccessClass {
+        match classify_path(path, home) {
+            AccessClass::Wide if self.hidden_by_pattern(path) => {
+                if path.is_dir() {
+                    AccessClass::ProtectedDir
+                } else {
+                    AccessClass::ProtectedFile
+                }
+            }
+            class => class,
+        }
+    }
+
+    /// Whether a hide pattern matches `path` or one of its parents. An anchored
+    /// pattern only matches inside the workspace.
+    pub fn hidden_by_pattern(&self, path: &Path) -> bool {
+        hidden_by(&self.hide_patterns, path, &self.workspace)
+    }
+
     /// The profile an isolated sandbox (a container or a microVM) runs: no
     /// grant outside the workspace. Those sandboxes mount only the session's
     /// tree, its git directory, and Plan mode's directory, so a grant of a host
@@ -218,8 +244,57 @@ pub fn floor_file_name(path: &Path) -> bool {
         || name == "secrets.json"
 }
 
+/// Whether one of `patterns` matches `path`, absolute or relative to
+/// `workspace`. Compiles each pattern: for a handful of paths. A walk builds a
+/// [`HideMatcher`] once instead.
+pub fn hidden_by(patterns: &[HidePattern], path: &Path, workspace: &Path) -> bool {
+    HideMatcher::new(patterns.iter()).matches(path, workspace)
+}
+
+/// Hide patterns compiled once, for checking many paths.
+#[derive(Debug, Default)]
+pub struct HideMatcher {
+    /// `(anchored, regex over the relative or absolute path)`.
+    rules: Vec<(bool, regex::Regex)>,
+}
+
+impl HideMatcher {
+    pub fn new<'a>(patterns: impl Iterator<Item = &'a HidePattern>) -> Self {
+        let rules = patterns
+            .filter_map(|pattern| {
+                // `relative_regex` is built from a validated pattern, so it compiles.
+                regex::Regex::new(&pattern.relative_regex())
+                    .ok()
+                    .map(|regex| (pattern.anchored, regex))
+            })
+            .collect();
+        Self { rules }
+    }
+
+    /// An anchored pattern matches only inside `workspace`; a name pattern
+    /// matches anywhere.
+    pub fn matches(&self, path: &Path, workspace: &Path) -> bool {
+        if self.rules.is_empty() {
+            return false;
+        }
+        let relative = if path.is_relative() {
+            Some(path)
+        } else {
+            path.strip_prefix(workspace).ok()
+        };
+        let relative = relative.map(|path| path.display().to_string());
+        let absolute = path.display().to_string();
+        self.rules.iter().any(|(anchored, regex)| match anchored {
+            true => relative
+                .as_deref()
+                .is_some_and(|relative| regex.is_match(relative)),
+            false => regex.is_match(&absolute),
+        })
+    }
+}
+
 pub fn push_classified(path: PathBuf, home: &Path, read: bool, profile: &mut Profile) {
-    match classify_path(&path, home) {
+    match profile.classify(&path, home) {
         AccessClass::Wide if read => push_unique(&mut profile.wide_reads, path),
         AccessClass::Wide => push_unique(&mut profile.wide_writes, path),
         AccessClass::ProtectedFile if read => push_unique(&mut profile.protected_read_files, path),
@@ -275,7 +350,7 @@ fn apply_allow(
             }
             if inside_workspace(&path, workspace) {
                 if matches!(
-                    classify_path(&path, home),
+                    profile.classify(&path, home),
                     AccessClass::ProtectedFile | AccessClass::ProtectedDir
                 ) {
                     push_classified(path, home, read, profile);
@@ -345,6 +420,7 @@ mod tests {
             protected_write_dirs: Vec::new(),
             deny_reads: Vec::new(),
             deny_writes: Vec::new(),
+            hide_patterns: Vec::new(),
         }
     }
 

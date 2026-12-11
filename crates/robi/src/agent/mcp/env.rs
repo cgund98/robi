@@ -1,80 +1,10 @@
 //! The environment an MCP stdio server receives. The parent environment is not copied.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::path::Path;
 
+pub use crate::agent::sandbox::login_path;
 use crate::agent::sandbox::{command_env, EnvInput};
-
-/// The `PATH` of the user's login shell, cached for the process.
-///
-/// A GUI launch (`Finder`, a desktop entry) starts Robi with the minimal system
-/// `PATH`, so `uvx`, `npm`, and `pyenv` are missing. Reading the login shell's
-/// `PATH` recovers the directories the terminal would have. Falls back to this
-/// process's `PATH` when the shell cannot be run. Blocking; call it through
-/// [`crate::agent::blocking::call`].
-pub fn login_path() -> String {
-    static CACHE: OnceLock<String> = OnceLock::new();
-    CACHE.get_or_init(resolve_login_path).clone()
-}
-
-fn resolve_login_path() -> String {
-    for shell in login_shells() {
-        if let Some(path) = shell_path(&shell) {
-            if !path.is_empty() {
-                return path;
-            }
-        }
-    }
-    std::env::var("PATH").unwrap_or_default()
-}
-
-fn login_shells() -> Vec<PathBuf> {
-    let mut shells = Vec::new();
-    if let Some(shell) = std::env::var_os("SHELL").filter(|shell| !shell.is_empty()) {
-        shells.push(PathBuf::from(shell));
-    }
-    shells.push(PathBuf::from("/bin/zsh"));
-    shells.push(PathBuf::from("/bin/sh"));
-    shells
-}
-
-/// Run `shell -ilc 'printf %s "$PATH"'` and read the value back. An interactive
-/// login shell sources the same files a terminal would. A slow shell is killed
-/// after five seconds.
-fn shell_path(shell: &Path) -> Option<String> {
-    if !shell.is_file() {
-        return None;
-    }
-    let mut child = Command::new(shell)
-        .arg("-ilc")
-        .arg("printf %s \"$PATH\"")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                return None;
-            }
-        }
-    }
-    let output = child.wait_with_output().ok()?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    // A login shell may print a banner before the value. Take the last line.
-    text.lines()
-        .map(str::trim)
-        .rfind(|line| !line.is_empty())
-        .map(str::to_owned)
-}
 
 /// The environment for one stdio child.
 ///
@@ -98,6 +28,8 @@ pub fn child_env(
         temp_dir: &temp,
         sandboxed: false,
         parent_path: base_path,
+        // `base_path` is the login shell's `PATH` already.
+        login_path: "",
         extra_path,
         path_prefix: "",
         lang: std::env::var("LANG").ok().as_deref(),
@@ -158,12 +90,5 @@ mod tests {
             .split(':')
             .any(|entry| Path::new(entry) == canonical.as_path()));
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn the_login_path_is_not_empty() {
-        // Never the minimal empty string: either a shell answered or this
-        // process's own PATH did.
-        assert!(!login_path().is_empty());
     }
 }

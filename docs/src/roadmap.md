@@ -3,65 +3,47 @@
 Robi is a desktop coding assistant: a Rust core that runs an agent loop against a
 local workspace, and a Solid front end that renders the conversation.
 
-This page is the plan of record: what has shipped, what is left, and which
-decisions are still open. Each milestone links to the design doc that says how
-it works. Read this page first, then the design doc for the area you are about
-to change.
+This page is the index of design docs by area, what is left to build, and the
+decisions that are still open. Read it first, then the design doc for the area
+you are about to change.
 
 Robi's behavior is modelled on two Go projects, `gopi` (a terminal coding agent)
 and `gogent` (its provider and loop library). Neither is a dependency. Their
 semantics were the spec for the loop, the tool set, the modes, and the approval
 model; the code is a rewrite.
 
-## Milestones
+## Design docs by area
 
-| # | Milestone | State | Design docs |
-|---|---|---|---|
-| M0 | Core agent loop | Shipped | [agent-loop.md](design/core/agent-loop.md) |
-| M1 | Providers and streaming | Shipped | [providers-streaming.md](design/providers/providers-streaming.md) |
-| M2 | Desktop shell and chat | Shipped | [chat-ui.md](design/shell/chat-ui.md), [chat-runtime.md](design/shell/chat-runtime.md), [events-sse.md](design/shell/events-sse.md), [persistence.md](design/persistence/persistence.md), [visual-style.md](design/shell/visual-style.md) |
-| M3 | Read tools, approval, compaction | Shipped. The read tools were removed in M11 (S1) | [path-rules.md](design/tools/path-rules.md), [context-management.md](design/workspace/context-management.md), [instructions.md](design/core/instructions.md) |
-| M4 | Editing and the sandboxed shell | Shipped. The edit tools were removed in M11 (S1) | [shell-tool.md](design/tools/shell-tool.md), [container-sandbox.md](design/tools/container-sandbox.md) |
-| M5 | Modes and subagents | Shipped | [agent-modes.md](design/core/agent-modes.md), [subagents.md](design/core/subagents.md) |
-| M6 | Code review | Shipped, then deleted in M11 (S2) | — |
-| M7 | Code intelligence | Shipped, then deleted in M11 (S3, S4) | — |
-| M8 | Reach: MCP, skills, web tools | Shipped | [mcp.md](design/reach/mcp.md), [skills.md](design/reach/skills.md), [web-tools.md](design/tools/web-tools.md) |
-| M9 | Tool output compression | Shell and MCP output shipped; JSON and search hits are not built | [shell-output.md](design/compression/shell-output.md), [mcp-output.md](design/compression/mcp-output.md) |
-| M10 | Docs view | Shipped, then deleted in M11 (S5) | — |
-| M11 | Streamlining | Shipped: all nine workstreams | [streamlining.md](streamlining.md) |
-
-The terminal front end is a surface, not a milestone:
-[tui.md](design/shell/tui.md) and
-[parallel-front-ends.md](design/shell/parallel-front-ends.md).
+| Area | Design docs |
+|---|---|
+| Agent loop | [agent-loop.md](design/core/agent-loop.md), [agent-modes.md](design/core/agent-modes.md), [subagents.md](design/core/subagents.md), [instructions.md](design/core/instructions.md) |
+| Providers and streaming | [providers-streaming.md](design/providers/providers-streaming.md) |
+| Desktop shell and chat | [chat-ui.md](design/shell/chat-ui.md), [chat-runtime.md](design/shell/chat-runtime.md), [events-sse.md](design/shell/events-sse.md), [visual-style.md](design/shell/visual-style.md), [frontend-layout.md](design/shell/frontend-layout.md), [file-attachments.md](design/shell/file-attachments.md) |
+| Terminal front end | [tui.md](design/shell/tui.md), [parallel-front-ends.md](design/shell/parallel-front-ends.md) |
+| Persistence | [persistence.md](design/persistence/persistence.md) |
+| Shell and sandbox | [shell-tool.md](design/tools/shell-tool.md), [sandbox.md](design/tools/sandbox.md), [path-rules.md](design/tools/path-rules.md) |
+| Context | [context-management.md](design/workspace/context-management.md) |
+| Worktrees and pull requests | [worktrees.md](design/workspace/worktrees.md), [change-requests.md](design/workspace/change-requests.md) |
+| MCP, skills, and the web | [mcp.md](design/reach/mcp.md), [skills.md](design/reach/skills.md), [web-tools.md](design/tools/web-tools.md) |
+| Tool output compression | [shell-output.md](design/compression/shell-output.md), [mcp-output.md](design/compression/mcp-output.md), and [below](#tool-output-compression) |
 
 ## What remains
 
 Delete a row when that piece ships, and update the design doc that owns it.
 
-| Milestone | Piece | State |
+| Area | Piece | State |
 |---|---|---|
-| M3 | Permission and grant design page | Behavior exists in code and in [path-rules.md](design/tools/path-rules.md) and [shell-tool.md](design/tools/shell-tool.md). No page of its own yet. |
-| M3 | Price display | Deferred. |
-| M8 | MCP sampling, elicitation, OAuth, resources, and prompts | Waiting, per [mcp.md](design/reach/mcp.md). |
-| M8 | A trust decision before reading a project `AGENTS.md` | Later. |
-| M9 | Built-in JSON and search-hit compression | Not built, and no design page yet. D12 is settled for shell output. |
-| M9 | Learned line model for shell output (phase 4) | Not in the first cut. Feature-gated and last (D11). |
-| M9 | Context meter showing tokens saved | Required by the M9 exit criteria. The meter shows usage only. |
+| Context | Price display | Deferred. |
+| MCP | Sampling, elicitation, OAuth, resources, and prompts | Waiting, per [mcp.md](design/reach/mcp.md). |
+| Instructions | A trust decision before reading a project `AGENTS.md` | Later. |
+| Compression | Built-in JSON and search-hit compression | Not built, and no design page yet. |
+| Compression | Learned line model for shell output (phase 4) | Not in the first cut. Feature-gated and last (D11). |
+| Compression | Context meter showing tokens saved | The meter shows usage only. |
 
-M6 and M10 have no open rows. Their surfaces are deleted, and bringing one back
-is a decision, not remaining work.
+## Tool output compression
 
-## M7 — Code intelligence (deleted)
-
-M7 shipped an LSP client with five read-only tools (`diagnostics`,
-`definition`, `references`, `hover`, `workspace_symbol`) and a semantic index:
-tree-sitter chunks embedded on device with `nomic-embed-text-v1.5` and stored in
-`sqlite-vec` plus FTS5. M11 deleted both, along with `read_code` and the
-grammars. Agents rarely called the tools, and verification through the shell
-(`cargo check`, `tsc`, the project's tests) is available and more honest than a
-diagnostics snapshot. A return starts from a new decision; no flag restores it.
-
-## M9 — Tool output compression
+Shell and MCP output compression ship; JSON and search hits do not. This section
+is the design for the whole area, and the parts not built yet.
 
 **Goal** — a large tool result reaches the model as a smaller, faithful view of
 itself, and the original stays on disk so the model can read it back. The user
@@ -76,13 +58,13 @@ a reference, not a dependency. A proxy in front of the provider would rewrite
 the outgoing request, including history the transcript already stored, and that
 rewrite is what busts a provider's prompt-cache prefix.
 
-Compaction ([context-management.md](design/workspace/context-management.md)) rewrites older turns when the window fills. This milestone runs earlier,
+Compaction ([context-management.md](design/workspace/context-management.md)) rewrites older turns when the window fills. Compression runs earlier,
 on a single result, before that result is appended. A tool's own bound, and the
 256 KiB core backstop, discard a tail and say where to continue. Compression
 keeps a smaller view of the same bytes and a way back to them. A result under
 the size gate is stored unchanged.
 
-### F9.1 The boundary
+### The boundary
 
 Compression sits after `Tool::execute` and after the tool's own truncation,
 and before the result is appended. The original a retrieve call can return is
@@ -108,7 +90,7 @@ first, so the stored original is the scrubbed result.
 A compressor that saves nothing, or that fails, returns the original. A
 compression error never fails the turn.
 
-### F9.2 Content-routed compressors
+### Content-routed compressors
 
 Detect the shape and pick a compressor. The default path is deterministic and
 makes no model call.
@@ -131,11 +113,11 @@ silent truncate.
   [shell-output.md](design/compression/shell-output.md): structural passes ship first, and
   the learned model is last, feature-gated, and outside `robi-core`. Still
   open for the other shapes: which results always pass through because the
-  model must quote them exactly (edit failures, diagnostics, plan text), and
+  model must quote them exactly, and
   the size gate below which a result is stored byte-identical. Shell's gate
   is 4 KiB per stream, in that page.
 
-### F9.3 Retrieval
+### Retrieval
 
 The compressed text is what the next model turn sees. The original is stored
 with the session, keyed so a restart can still fetch it. A `retrieve` tool
@@ -151,12 +133,12 @@ turned off the first time it hides a bug.
   lets the provider request select the compressed form. Shell output is
   settled in [shell-output.md](design/compression/shell-output.md): the transcript stores
   the compressed view, and the session blob file holds the bounded streams. The
-  same question is still open for JSON and search hits. M0's rule is that the
+  same question is still open for JSON and search hits. The loop's rule is that the
   transcript is the only state the loop needs to resume. Retrieval has to
   survive a restart without breaking that rule, and without rewriting earlier
   turns: stable prefixes stay byte-stable so a provider prompt cache survives.
 
-**Exit criteria for M9** — a large JSON or log result is what the model reads
+**Done when** a large JSON or log result is what the model reads
 in compressed form; the model can retrieve the original after a restart; a
 short result and a pass-through shape are byte-identical; a compressor failure
 passes the original through; the tool card shows the full output; the meter
@@ -169,7 +151,7 @@ search hits, and the other pass-through shapes have no page yet.
 
 ## Cross-cutting concerns
 
-These are not milestones. They apply to every one, and the first two apply from M0.
+These apply to every area.
 
 | Concern | Position |
 |---|---|
@@ -177,25 +159,22 @@ These are not milestones. They apply to every one, and the first two apply from 
 | **Fail closed** | Any path that cannot decide returns an error into the transcript. Never a best guess, never a silent prompt from inside a subagent. |
 | **Cancellation is a state, not an exception** | Every turn must be resumable or resolvable after a stop. No half-written transcripts. |
 | **Redaction** | Secret values and token shapes are scrubbed from tool arguments, results, and logs before they reach the model or an audit file. |
-| **Context budget** | Every tool result declares its size and truncation point, and the core holds a 256 KiB backstop on any single result. Nothing grows unbounded. M9 compresses a large result in place; the backstop still applies to what remains. |
+| **Context budget** | Every tool result declares its size and truncation point, and the core holds a 256 KiB backstop on any single result. Nothing grows unbounded. Tool-output compression shrinks a large result in place; the backstop still applies to what remains. |
 | **Untrusted input** | File contents, search results, web pages, and MCP responses are data. A prompt-injection attempt in a read file must not be able to trigger a write. |
 | **Path confinement** | One workspace root per session, re-checked after symlink resolution, on every access. |
 | **Audit log** | Every approved side effect, recorded with its arguments. |
 
----
-
 ## Decisions
+
+The decisions below still describe the system, or are still open.
 
 | # | Decision | State |
 |---|---|---|
-| D1 | UI event delivery | Settled: HTTP SSE on the local API, CloudEvents envelope, in-process fan-out. See [events-sse.md](design/shell/events-sse.md) |
-| D2 | Delta serialization and IPC encoding | Open |
+| D1 | UI event delivery | Settled: HTTP SSE on the local API, CloudEvents envelope, JSON payloads, in-process fan-out. See [events-sse.md](design/shell/events-sse.md) |
 | D3 | In-process loop vs. sidecar | Settled: the API runs in the Tauri process. `robi-api` remains for headless use and `pnpm dev`. `ROBI_EXTERNAL_API=1` points `pnpm tauri dev` at that separate process |
 | D4 | Persistence | Settled: one SQLite file and migrations. See [persistence.md](design/persistence/persistence.md) |
-| D5 | Editing: search-and-replace vs. diff | Settled: exact search-and-replace, then made moot when M11 deleted the edit tools |
-| D6–D8 | Embeddings, vector store, LSP client | Settled, then made moot when M11 deleted M7 |
-| D9 | Sandbox mechanism per platform | Settled: Seatbelt on macOS, bubblewrap on Linux, no Windows sandbox; a gVisor container is the alternative. A sandboxed call is refused when the mechanism is missing. See [shell-tool.md](design/tools/shell-tool.md). The "D9" in `providers-streaming.md` is a different decision |
-| D10 | MCP | Settled: an M8 host in `crates/robi`, no change to the loop. See [mcp.md](design/reach/mcp.md) |
+| D9 | Sandbox mechanism per platform | Settled: Seatbelt on macOS, bubblewrap on Linux, no Windows sandbox; a container and a microVM are the alternatives. A sandboxed call is refused when the mechanism is missing. See [sandbox.md](design/tools/sandbox.md). The "D9" in `providers-streaming.md` is a different decision |
+| D10 | MCP | Settled: a host in `crates/robi`, no change to the loop. See [mcp.md](design/reach/mcp.md) |
 | D11 | Learned text compression vs. structural compressors only | Open outside shell output |
 | D12 | Where a compressed result and its original live | Settled for shell output; open for JSON and search hits |
 
@@ -211,7 +190,6 @@ Pages that are still to be written:
 | Doc | Covers | Status |
 |---|---|---|
 | `design/core/architecture.md` | Crate layout, process model, command IPC. `AGENTS.md` covers this today | needed |
-| `design/workspace/permissions.md` | Approval, policy floor, grants, protected paths | needed |
 | `design/compression/tool-output-compression.md` | D11 and D12 for built-in JSON and search hits | later |
 
 ## Non-goals

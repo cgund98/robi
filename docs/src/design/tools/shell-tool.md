@@ -1,7 +1,7 @@
 # Shell tool
 
-This page settles **D9** and defines the `shell` tool. It is the design for
-**M4** in the [roadmap](../../roadmap.md). Path rules the file tools share are
+This page settles **D9** and defines the `shell` tool. The sandbox it runs
+commands in is [Sandboxing](sandbox.md). Path rules the file tools share are
 in [path-rules.md](path-rules.md). The approval card the loop already shows is
 in [chat-ui.md](../shell/chat-ui.md). The roadmap's D9 is this sandbox. The "D9" heading
 in [providers-streaming.md](../providers/providers-streaming.md) is a separate decision about
@@ -12,8 +12,9 @@ the model catalog.
 | Topic | Where it belongs |
 |---|---|
 | Session grants and the path filter | [path-rules.md](path-rules.md) |
+| The sandbox: mechanisms, the floor, network, environment, `sandbox.toml` | [sandbox.md](sandbox.md), [os-sandbox.md](os-sandbox.md), [container-sandbox.md](container-sandbox.md), [microvm-sandbox.md](microvm-sandbox.md) |
 | A host allowlist and its loopback proxy | A later mode on the same profile. The first shell has `deny` and `unrestricted` |
-| Subagent shells | `docs/src/design/core/subagents.md` (M5) |
+| Subagent shells | `docs/src/design/core/subagents.md` |
 | A dedicated audit file beyond the transcript | Later. The tool result is the record of what ran |
 | Collapsing a large stdout or stderr before the model sees it | [shell-output.md](../compression/shell-output.md). The tool still returns the capped streams |
 
@@ -51,7 +52,7 @@ schema drops `read_paths` and `write_paths`, the description says only the
 workspace is visible, a call that passes either is refused without a card, and a
 blocked-path hint points at `unsandboxed` instead. The session gets no `grant`
 tool either. Those sandboxes mount nothing from the host outside the session's
-tree; see [container-sandbox.md](container-sandbox.md).
+tree; see [Sandboxing](sandbox.md#the-profile).
 
 A read-only instance sets `Profile.write = WriteAccess::ReadOnly`. Seatbelt
 emits `(allow file-read* (subpath workspace))` instead of the read-write pair,
@@ -99,7 +100,7 @@ profile. It is not sandboxed.
 ```mermaid
 flowchart TD
   call["shell call"] --> flag{"unsandboxed, extra paths, or unrestricted network"}
-  flag -->|no| run["Seatbelt or bubblewrap"]
+  flag -->|no| run["The session's sandbox"]
   flag -->|yes| card["Existing approval card"]
   card -->|approve| wide["That call only"]
   card -->|reject| stop["Rejection result"]
@@ -109,166 +110,20 @@ flowchart TD
   fail -->|yes| child["/bin/sh -c, own process group"]
 ```
 
-### Platform
+### The sandbox
 
-| OS | Mechanism | When it cannot be applied |
-|---|---|---|
-| macOS | `/usr/bin/sandbox-exec -p` with a generated Seatbelt profile | The sandboxed call is refused |
-| Linux | `bwrap`. Landlock does not hide a directory or drop the network namespace, so it is not a second layer | The sandboxed call is refused when `bwrap` is missing |
-| Windows | No sandbox in this design | A sandboxed call is refused. `unsandboxed: true` still runs after approval |
+Every sandboxed call runs under the session's mechanism: `os` (Seatbelt or
+bubblewrap), `container`, or `microvm`. What each enforces, and how the settings
+and `.robi/sandbox.toml` shape it, is in [Sandboxing](sandbox.md); the default
+mechanism's filesystem, network, and `PATH` rules are in
+[OS sandbox](os-sandbox.md). This page is the tool's side: the arguments, the
+approval, and the result.
 
-This table describes the default `os` mechanism, which ships and stays the
-default. A second mechanism runs the command in a gVisor container over the
-Docker API, on macOS as well as Linux; `sandbox_mechanism` selects it. See
-[container-sandbox.md](container-sandbox.md). A third runs it in a libkrun virtual
-machine with its own Docker daemon, for worktree sessions on Apple silicon and on
-Linux with KVM; see [microvm-sandbox.md](microvm-sandbox.md). Under `microvm` an
-approved `network: "unrestricted"` call opens the network for the rest of the
-session, and the tool result carries a `notice` saying so.
-
-### Filesystem
-
-Seatbelt is last-match-wins, and the bubblewrap mounts follow the same
-order: a later rule beats an earlier one. A directory grant is applied, then
-the floor is applied again, so the grant cannot open an `.env` inside it.
-Bubblewrap gets its floor from `masks::floor_files`, which walks the workspace
-and every directory granted outside it, and also hides each credential
-directory below (`~/.ssh` and the rest) that lies inside the workspace or a
-grant. A grant of `~` therefore does not open `~/.ssh` under either mechanism.
-
-Reads start allowed on `/`. Then these trees are denied: `$HOME`, `/Users`,
-`/private`, `/var`, `/tmp`, and `/Volumes`. Then these are allowed again:
-
-- The canonical workspace, for read and write.
-- A private temp directory created for that command, for read and write.
-  Shared `/tmp` stays denied, so the command cannot rendezvous with an
-  unsandboxed process through a temp file. Each ancestor of an allowed path,
-  including `/private` and `/Users`, allows metadata reads so `realpath` can
-  walk to that path. Those ancestors are not readable as files.
-- `/private/var/select` and `/var/select`, so `/bin/sh` can read its locale
-  file and `xcode-select` can read the `developer_dir` symlink. `/var` and
-  `/tmp` themselves may be read as symlinks, so those paths resolve. Their
-  other children stay denied. `/var/select` holds only those symlinks.
-- The system CA bundle, which the `*.pem` floor would otherwise hide.
-- `/dev/null`, for read and write.
-- These home trees, read-only, when the directory exists. Each mount is the
-  canonical absolute path, after symlink and firmlink resolution, and the
-  home deny uses that same resolved home:
-  `~/.cargo/bin`, `~/.rustup`, `~/.local/bin`, `~/.pyenv`,
-  `~/.local/share/uv`, `~/go/bin`, `~/sdk/go`, `~/.nvm`, `~/.volta`,
-  `~/.fnm`, `~/.local/share/fnm`, `~/.bun`, `~/.local/share/pnpm`, and
-  `~/Library/pnpm`.
-- Session `allow_read` grants that resolve outside the workspace. A write
-  grant does not become a shell write root.
-- `path_allow_read` and `path_allow_write` from general settings, read from
-  the settings store when the profile is built. A line starting with `~/`
-  is the home directory, resolved to an absolute path. Read paths open for
-  read. Write paths open for read and write. A session write grant still
-  does not.
-
-Writes are the workspace and the private temp directory, and the workspace is
-read-only for a `ReadOnly` instance. `write_paths` adds paths for that call
-only, after approval, and the command stays sandboxed. A read-only instance does
-not offer `write_paths` at all. `Profile::extra_writes` adds a read-write root
-that is not the workspace: today the only user is Plan mode's `.robi/plans`.
-
-Inside the workspace, `.git` stays readable and write-denied. `git status`
-works. A commit, an index update, or any other write under `.git` does not,
-until the user approves that call. Approving `write_paths` that names `.git`
-or a path inside it opens that path for the command. Approving a write of
-the rest of the workspace does not. File tools already ask before they
-change a path the filter denies, and `.git` is one of those denies. The
-shell is wider than the read tools, which omit `.git` from the transcript.
-
-The floor matches the read tools, and the OS profile enforces it. Case is
-folded. The path is canonical after symlink resolution.
-
-- `.env` and `.env.*`
-- `*.pem` and `*.key`
-- `id_rsa` and `id_ed25519`
-- `credentials.json` and `secrets.json`
-- `~/.ssh`, `~/.aws`, `~/.kube`, `~/.gnupg`, `~/Library/Keychains`, and `~/.robi`
-
-`.gitignore` says what git tracks. It is not copied into the floor.
-
-A session in its own worktree has no floor inside that tree: every file in it is
-tracked or was put there on purpose. The home directories above stay hidden. See
-[Protected files](../workspace/worktrees.md#protected-files).
-
-A workspace can open named floor files, or hide more, with the `[files]` table
-in `.robi/sandbox.toml`, under every mechanism. Opening needs
-`sandbox_project_files` and the user's approval of that exact list; see
-[Opening protected files](container-sandbox.md#opening-protected-files).
-When a denial names a floor file, the tool result's `hint` points at that
-table.
-
-The same file can set the workspace's own `mechanism`. It replaces
-`sandbox_mechanism` once the user approves it on a card, and one card can approve
-it together with a `[files]` list; see
-[Choosing the mechanism per workspace](container-sandbox.md#choosing-the-mechanism-per-workspace).
-
-The card is shown only before the session has a mechanism. The first sandboxed
-call that runs stores the value on the session row, and from then on the setting
-and the file's `mechanism` no longer apply to that session: no `mechanism` reason
-appears on a later card, and a refusal that would name the setting says instead
-that a new session is needed.
-
-### Network
-
-`deny` is the default, including DNS. `network: "unrestricted"` keeps the
-filesystem profile and needs approval. Any other value is an error. A host
-allowlist through a loopback proxy is a later mode on this profile. The
-first shell does not start that proxy.
-
-### Environment
-
-The child does not inherit the parent environment. These names are never
-copied: `DYLD_*`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, and any name containing
-`KEY`, `TOKEN`, `SECRET`, `PASSWORD`, or `CREDENTIAL`.
-
-A sandboxed command has `HOME` set to the real home directory so programs
-can resolve `os.homedir()`. The filesystem profile still denies that tree.
-A CLI that reads login state from the home directory cannot see it unless a
-read allow covers the path. `unsandboxed: true` is how that command runs
-with the home directory readable.
-
-`PATH` is built for the call:
-
-- These prefixes, when the directory exists: `/usr/bin`, `/bin`,
-  `/usr/sbin`, `/sbin`, `/usr/local/bin`, `/opt/homebrew/bin`.
-- Entries from the parent `PATH` whose canonical path is outside `$HOME`
-  and outside the workspace, plus entries under the toolchain trees above.
-  `.`, a relative entry, and anything else inside the workspace or home are
-  dropped, so a repo cannot place its own `ls` first.
-- `~/.cargo/bin`, `~/.local/bin`, `~/go/bin`, and `~/.pyenv/shims` when they
-  exist, so those bins are present even when the parent `PATH` omitted them.
-  Versioned Node, fnm, Volta, Bun, and pnpm bins stay on `PATH` only when
-  the parent process already listed them, and only because their tree is a
-  read root.
-- Directories from `path_entries`, when they exist. A line starting with
-  `~/` is the home directory. Each one is also a read allow, so the sandbox
-  can open it. Each executable in those directories is reached through a
-  wrapper in the private temp directory. The wrapper runs the binary with
-  its absolute path as the command name, so a packaged program that opens
-  its own file finds that path instead of a name in the workspace.
-
-Also set:
-
-- `TMPDIR`, `TMP`, and `TEMP` to the private temp directory.
-- `HOME`, `USER`, and `LOGNAME`. `HOME` is the real home directory. The
-  profile still denies that tree except for the toolchain roots and the
-  read allows.
-- `CARGO_HOME` and `RUSTUP_HOME` when those trees were opened.
-- `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` are `/dev/null`, so Git does
-  not open `~/.gitconfig` or the system config. An unsandboxed command does
-  not set these, and Git reads the user's files.
-- The parent `LANG` when it matches a locale token. Otherwise `C.UTF-8`.
-
-An approved unsandboxed command copies the parent `PATH` unchanged,
-including relative entries and directories inside the workspace or home,
-then appends directories from `path_entries` that exist. The filesystem and
-network profile are not applied. Credential files are then reachable
-because the user approved that call. Secret names are still dropped.
+When a denial names a floor file, the tool result's `hint` points at the
+workspace's `[files]` table. When it names a path a `path_deny` pattern or a
+`[files].hide` glob matches, the `hint` says the user hid it on purpose. Under
+`microvm` an approved `network: "unrestricted"` call opens the network for the
+rest of the session, and the tool result carries a `notice` saying so.
 
 ### Arguments
 
@@ -356,22 +211,8 @@ live tail it was showing.
   flag before the command runs.
 - **Allowing commands by pattern** (`git *`, `npm *`). A pattern is not an
   OS boundary. `cat ~/.ssh/id_rsa` bypasses a denied read.
-- **A fixed `PATH` of system directories only.** Gopi's list misses
-  `cargo`, `rustup`, and `~/.local/bin`. The constructed `PATH` adds those
-  roots and still drops a workspace entry.
 - **Inheriting the parent environment.** That copies API keys and
   `DYLD_INSERT_LIBRARIES` into a process the model controls.
-- **Leaving the rest of `$HOME` readable.** Codex and Claude's
-  sandbox-runtime read most of the home directory and deny a list. A missed
-  credential directory is then readable. Robi denies the home directory and
-  re-allows the workspace and a short toolchain list.
-- **Shared `/tmp` as a write root.** Another process can plant a file there
-  for the command to run. The command gets a private temp directory.
-- **Bubblewrap plus Landlock.** Landlock does not hide a path or remove the
-  network namespace. `bwrap` is the Linux mechanism.
-- **A Windows sandbox in this design.** There is no Seatbelt equivalent to
-  ship here. A sandboxed call is refused. An approved unsandboxed call is
-  the path that still runs.
 - **Running unsandboxed when the sandbox cannot be applied.** That path is
   the bypass. The command does not run.
 
@@ -384,8 +225,8 @@ live tail it was showing.
   does not run, and the error names the argument the model passed.
 - A path rule on the session that the sandbox cannot order is
   `path rule cannot be enforced by the sandbox`, and the command does not run.
-- On a platform with no sandbox, or when `sandbox-exec` or `bwrap` fails,
-  a sandboxed call is refused. It is not run outside the profile.
+- The sandbox cannot be applied: the call is refused, and it is not run outside
+  the profile. Each mechanism's page lists its causes.
 - `tool_timeout_seconds` (default 120), or cancellation, kills the process group. The
   result says the command was killed.
 - Output past `max_tool_result_bytes` sets `truncated` and keeps the prefix.

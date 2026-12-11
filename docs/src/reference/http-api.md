@@ -111,7 +111,7 @@ specifies the call.
 
 ## Review
 
-Not served (S2). Review happens in an IDE or with `git diff`. The inline file peek
+Not served. Review happens in an IDE or with `git diff`. The inline file peek
 on a tool call card reads `GET /workspaces/{id}/file`, so it shows the current
 text with no diff.
 

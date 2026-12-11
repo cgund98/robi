@@ -6,7 +6,7 @@ path filter and `grant`, which the shell sandbox enforces on every command.
 
 | Topic | Where it belongs |
 |---|---|
-| The sandbox that enforces these rules | [shell-tool.md](shell-tool.md) |
+| The sandbox that enforces these rules | [sandbox.md](sandbox.md) |
 | Compaction when a read fills the window | [context-management.md](../workspace/context-management.md) |
 | How the actor is built | [chat-runtime.md](../shell/chat-runtime.md) |
 | The session row the lists are stored on | [persistence.md](../persistence/persistence.md) |
@@ -59,7 +59,12 @@ list. Allow lists have no stored built-in patterns. `path_allow_read` and
 `path_allow_write` in `~/.robi/config.toml` are newline-separated paths.
 The factory gives each new agent the settings store, and the filter reads
 those two keys from it on every call. `path_entries` is appended to the
-read allow list the same way. A line starting with `~/` expands to
+read allow list the same way. Once the user approves it, the workspace's
+`[paths]` table in `.robi/sandbox.toml` adds to all three: `allow_read`,
+`allow_write`, and `entries`, read the same way with relative paths from the
+workspace root. All of these are for the OS sandbox: a container or microVM
+session's shell leaves them out of its profile (see
+[Adding paths per workspace](sandbox.md#adding-paths-per-workspace)). A line starting with `~/` expands to
 the home directory. Each path is appended to that session's allow list: a
 file is an exact allow, and any other path is that directory and its
 children. Both deny lists start from:
@@ -71,15 +76,25 @@ children. Both deny lists start from:
 - `(^|/)id_rsa$` and `(^|/)id_ed25519$`
 - `(^|/)credentials\.json$` and `(^|/)secrets\.json$`
 
+After those come the literal path lines of `path_deny` (a line starting with `/`
+or `~/`), turned into a rule the way `path_allow_read` turns a path into an
+allow, and appended in every session. Then come the user's hide patterns: each
+other line of `path_deny`, then
+each `[files].hide` glob of the workspace, as `HidePattern::relative_regex`
+(`(^|/)[^/]*\.[Ss][Ee][Cc][Rr][Ee][Tt]$` for `*.secret`). `ToolContext::filter`
+appends them to both deny lists on every call. See
+[the floor](sandbox.md#the-floor) for the pattern syntax.
+
 A session in its own worktree starts from the first two only
-(`PathRules::with_worktree_defaults`); see
+(`PathRules::with_worktree_defaults`), and gets no hide patterns, though it
+keeps `path_deny`'s literal paths; see
 [Protected files](../workspace/worktrees.md#protected-files).
 
 `PATCH` replaces the stored addition. Clearing a deny list leaves the
 built-in patterns in place. A more specific allow still overrides a built-in
 deny. A pattern that does not compile is `400` and is not stored.
 
-`Tool::execute` does not receive a session id, and the trait stays as M0
+`Tool::execute` does not receive a session id, and the trait stays as the loop
 fixed it. The actor builds a registry whose tools close over the session.
 Each call reloads the lists, so a `PATCH` applies on the next tool call.
 The same registry is what `ModelSource::model` offers the provider.

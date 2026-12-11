@@ -425,7 +425,7 @@ rule), to `web_api::AppState`, and to the TUI.
   one file through the shell, and the last write wins. A shell command is opaque,
   so there is nothing for a lock to wrap.
 - **`McpHub` is per process.** Two processes mean two sets of MCP children. The
-  hubs that used to sit beside it, `LspHub` and `IndexHub`, are deleted with M7.
+  hubs that used to sit beside it, `LspHub` and `IndexHub`, are deleted.
 - **`config.toml` and `secrets.toml` are last-write-wins** through an atomic
   rename: no corruption, but two settings screens overwrite each other.
 - **An old chat's image 404s.** Deliberate, once, per *Compatibility*: the

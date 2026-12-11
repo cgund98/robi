@@ -1,12 +1,11 @@
 # Context and compaction
 
 This page defines token accounting for the context meter, when a session
-compacts, and what the rewrite keeps. It is part of **M3** in the
-[roadmap](../../roadmap.md). The meter drawing lives in
+compacts, and what the rewrite keeps. The meter drawing lives in
 [chat-ui.md](../shell/chat-ui.md). The system prompt, including the plan
 checklist, is rebuilt on every request and is specified in
 [instructions.md](../core/instructions.md). Shrinking one tool result as it
-returns, and keeping that original, is M9
+returns, and keeping that original, is tool-output compression
 ([shell-output.md](../compression/shell-output.md),
 [mcp-output.md](../compression/mcp-output.md)).
 
@@ -17,7 +16,7 @@ returns, and keeping that original, is M9
 | How the ring and popover are drawn | [chat-ui.md](../shell/chat-ui.md) |
 | Prompt blocks that are not transcript messages | [instructions.md](../core/instructions.md) |
 | Provider `usage` on the stream | [providers-streaming.md](../providers/providers-streaming.md) |
-| Compressing one tool result before it is appended | M9 compression pages |
+| Compressing one tool result before it is appended | [shell-output.md](../compression/shell-output.md), [mcp-output.md](../compression/mcp-output.md) |
 | A child agent's own transcript | [subagents.md](../core/subagents.md) |
 
 ## Problem
@@ -148,12 +147,12 @@ Manual stays, as the popover action, for a compact the user wants early.
 **Structured truncation of old tool results.** Keeps the shape of the
 transcript and spends no model call. It also keeps the turns that caused
 those calls, and it drops the bodies the model would need to avoid repeating
-the work. M9 already truncates and compresses a single result. Compaction
+the work. Tool-output compression already shrinks a single large result. Compaction
 runs because the window is full anyway.
 
 **An archive of the dropped messages.** The UI would show a transcript the
 model cannot see, and a later retrieve would undo the compact. The divider
-and the summary are the record. M9 originals for compressed tool results are
+and the summary are the record. The originals of compressed tool results are
 a different store; compact does not read or delete them. A summary that
 needs a dropped body says so in prose, and the model reads the file again.
 

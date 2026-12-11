@@ -421,8 +421,19 @@ impl Tool for Shell {
             protected_write_dirs: Vec::new(),
             deny_reads: Vec::new(),
             deny_writes: Vec::new(),
+            hide_patterns: Vec::new(),
         };
+        // The path settings (`path_allow_*`, `path_entries`, `[paths]`) name host
+        // toolchains and caches, so only the OS sandbox gets them. A container or
+        // microVM runs its image's toolchain, and the mechanism decided below is
+        // the one this check reads.
+        let host_paths = !profile.sandboxed
+            || self.ctx.session_mechanism().await.effective()
+                == crate::agent::sandbox::container::config::Mechanism::Os;
         if profile.sandboxed {
+            // First: a grant below is classified against these, so a granted
+            // file a pattern hides is opened after the floor, like `.env`.
+            profile.hide_patterns = self.ctx.hide_patterns().await;
             // Other sessions' worktrees, for a session in the workspace root.
             for path in crate::agent::worktree::other_session_denies(
                 &self.ctx.root,
@@ -446,7 +457,9 @@ impl Tool for Shell {
             let mut configured = session.path_rules.clone();
             configured.allow_read.clear();
             configured.allow_write.clear();
-            self.ctx.append_configured_allows(&mut configured).await;
+            self.ctx
+                .append_configured_allows(&mut configured, host_paths)
+                .await;
             for pattern in &configured.allow_read {
                 apply_allow_read(pattern, &self.ctx.root, &home, &mut profile)
                     .map_err(|err| ToolError::Failed(err.to_string()))?;
@@ -473,11 +486,12 @@ impl Tool for Shell {
                 push_classified(resolved.absolute, &home, false, &mut profile);
             }
         }
-        let extra_path = self
-            .ctx
-            .setting_value(crate::domain::settings::keys::PATH_ENTRIES)
-            .await;
-        let path_bin = if profile.sandboxed {
+        let extra_path = if host_paths {
+            self.ctx.path_entries().await
+        } else {
+            String::new()
+        };
+        let path_bin = if profile.sandboxed && host_paths {
             let temp_dir = temp_dir.clone();
             let home = home.clone();
             let extra_path = extra_path.clone();
@@ -494,12 +508,23 @@ impl Tool for Shell {
             .as_ref()
             .map(|path| path.display().to_string())
             .unwrap_or_default();
+        // An unsandboxed command runs on the host with the user's own `PATH`:
+        // this process's, plus what the login shell adds when Robi was not
+        // started from a terminal. Cached after the first call.
+        let login_path = if profile.sandboxed {
+            String::new()
+        } else {
+            crate::agent::blocking::call(crate::agent::sandbox::login_path)
+                .await
+                .unwrap_or_default()
+        };
         profile.env = command_env(&EnvInput {
             home: &home,
             workspace: &self.ctx.root,
             temp_dir: &temp_dir,
             sandboxed: profile.sandboxed,
             parent_path: &std::env::var("PATH").unwrap_or_default(),
+            login_path: &login_path,
             extra_path: &extra_path,
             path_prefix: &path_prefix,
             lang: std::env::var("LANG").ok().as_deref(),
@@ -597,7 +622,12 @@ impl Tool for Shell {
             payload["notice"] = json!(notice);
         }
         if profile.sandboxed {
-            if let Some(hint) = blocked_hint(&output.stderr, &self.ctx.root, self.isolated) {
+            if let Some(hint) = blocked_hint(
+                &output.stderr,
+                &self.ctx.root,
+                self.isolated,
+                &profile.hide_patterns,
+            ) {
                 let hint = if self.plan_read_only() {
                     format!(
                         "{hint} This mode is read-only except `.robi/plans`: only a plan file may be written there. Ask the user to switch to Agent for any other change."
@@ -703,7 +733,12 @@ impl Drop for TempDir {
     }
 }
 
-fn blocked_hint(stderr: &str, root: &std::path::Path, isolated: bool) -> Option<String> {
+fn blocked_hint(
+    stderr: &str,
+    root: &std::path::Path,
+    isolated: bool,
+    hide_patterns: &[crate::domain::settings::hide::HidePattern],
+) -> Option<String> {
     let mut paths = Vec::new();
     for line in stderr.lines() {
         if !(line.contains("Operation not permitted") || line.contains("Permission denied")) {
@@ -741,6 +776,22 @@ fn blocked_hint(stderr: &str, root: &std::path::Path, isolated: bool) -> Option<
         hint.push_str(&format!(
             " {} is hidden by the sandbox floor. To open it for this workspace, ask the user to add it to [files].allow_read in .robi/sandbox.toml.",
             floor.join(", ")
+        ));
+    }
+    // A path the user's own hide patterns name. Checked on the path as the user
+    // writes it, so `/workspace/...` in the container matches too.
+    let hidden: Vec<String> = paths
+        .iter()
+        .filter(|path| !crate::agent::sandbox::floor_file_name(std::path::Path::new(path)))
+        .map(|path| workspace_relative_hint(path, root))
+        .filter(|relative| {
+            crate::agent::sandbox::hidden_by(hide_patterns, std::path::Path::new(relative), root)
+        })
+        .collect();
+    if !hidden.is_empty() {
+        hint.push_str(&format!(
+            " {} is hidden on purpose by the user's path_deny setting or this workspace's [files].hide. Do not work around it; ask the user if the command needs it.",
+            hidden.join(", ")
         ));
     }
     Some(hint)
@@ -891,7 +942,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_sandbox_hides_the_home_directory() {
+    async fn the_path_denys_the_home_directory() {
         let harness = harness().await;
         let tool = Shell::new(Arc::clone(&harness.ctx), ShellAccess::ReadWrite);
         let home = crate::agent::workspace::user_home().unwrap();
@@ -1075,6 +1126,255 @@ mod tests {
             ApprovalDecision::AllowImmediately
         );
         assert_eq!(tool.approval_reason(&args).await, None);
+    }
+
+    fn stdout(output: &serde_json::Value) -> String {
+        output["stdout"].as_str().unwrap_or_default().to_owned()
+    }
+
+    #[tokio::test]
+    async fn path_deny_patterns_hide_files_and_a_grant_opens_one() {
+        use crate::domain::settings::keys;
+        let harness = harness().await;
+        let root = harness.root.clone();
+        for (path, body) in [
+            ("conf/db.secret", "from-secret"),
+            ("app/vault/key.txt", "from-vault"),
+            ("config/prod.yml", "from-prod"),
+            ("app/config/prod.yml", "nested-prod"),
+            ("conf/ok.txt", "from-ok"),
+        ] {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), body).unwrap();
+        }
+        let (ctx, store) = files_context(&harness, "").await;
+        store
+            .set(
+                keys::PATH_DENY,
+                "*.secret\nvault/\nconfig/prod.yml".to_owned(),
+                false,
+            )
+            .await
+            .unwrap();
+        let tool = Shell::new(Arc::clone(&ctx), ShellAccess::ReadWrite);
+        let cat = |path: &str| json!({"command": format!("cat {path}")});
+        for (path, body) in [
+            ("conf/db.secret", "from-secret"),
+            ("app/vault/key.txt", "from-vault"),
+            ("config/prod.yml", "from-prod"),
+        ] {
+            let output = tool.execute(cat(path), approved(None)).await.unwrap();
+            assert!(!stdout(&output).contains(body), "{path}: {output}");
+            assert_eq!(output["sandboxed"], true);
+        }
+        // Anchored: the same name elsewhere is ordinary content.
+        let nested = tool
+            .execute(cat("app/config/prod.yml"), approved(None))
+            .await
+            .unwrap();
+        assert_eq!(stdout(&nested), "nested-prod", "{nested}");
+        let ok = tool
+            .execute(cat("conf/ok.txt"), approved(None))
+            .await
+            .unwrap();
+        assert_eq!(stdout(&ok), "from-ok", "{ok}");
+
+        // A grant opens one hidden file, as it does `.env`.
+        let granted = tool
+            .execute(
+                json!({"command": "cat conf/db.secret", "read_paths": ["conf/db.secret"]}),
+                approved(None),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stdout(&granted), "from-secret", "{granted}");
+
+        // The read tools agree with the sandbox.
+        let filter = ctx.filter().await.unwrap();
+        assert!(!filter.allows_read("conf/db.secret"));
+        assert!(!filter.allows_read("app/vault/key.txt"));
+        assert!(!filter.allows_read("config/prod.yml"));
+        assert!(filter.allows_read("app/config/prod.yml"));
+        assert!(filter.allows_read("conf/ok.txt"));
+    }
+
+    #[tokio::test]
+    async fn a_path_deny_path_is_denied_in_every_session() {
+        use crate::domain::settings::keys;
+        let harness = harness().await;
+        let root = harness.root.canonicalize().unwrap();
+        let tree = root.join(".robi/worktrees/0193ab12");
+        for dir in [root.join("private"), tree.join("private")] {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("a.txt"), "from-private").unwrap();
+        }
+        std::fs::write(root.join("open.txt"), "from-open").unwrap();
+        let (root_ctx, store) = files_context(&harness, "").await;
+        store
+            .set(
+                keys::PATH_DENY,
+                format!(
+                    "{}\n{}",
+                    root.join("private").display(),
+                    tree.join("private").display()
+                ),
+                false,
+            )
+            .await
+            .unwrap();
+        let tree_ctx = Arc::new(ToolContext {
+            session_id: harness.ctx.session_id,
+            root: tree.clone(),
+            workspace_root: harness.ctx.root.clone(),
+            sessions: Arc::clone(&harness.ctx.sessions),
+            originals: None,
+            settings: Some(Arc::clone(&store)),
+        });
+        // The workspace root, and a session in its own worktree, which has no
+        // floor but still gets literal denies.
+        for ctx in [&root_ctx, &tree_ctx] {
+            let tool = Shell::new(Arc::clone(ctx), ShellAccess::ReadWrite);
+            let output = tool
+                .execute(json!({"command": "cat private/a.txt"}), approved(None))
+                .await
+                .unwrap();
+            assert!(!stdout(&output).contains("from-private"), "{output}");
+            assert_eq!(output["sandboxed"], true);
+            let filter = ctx.filter().await.unwrap();
+            assert!(!filter.allows_read("private/a.txt"));
+            assert!(!filter.allows_write("private/a.txt"));
+        }
+        let tool = Shell::new(root_ctx, ShellAccess::ReadWrite);
+        let open = tool
+            .execute(json!({"command": "cat open.txt"}), approved(None))
+            .await
+            .unwrap();
+        assert_eq!(stdout(&open), "from-open", "{open}");
+    }
+
+    #[tokio::test]
+    async fn a_files_hide_glob_hides_and_a_literal_entry_still_works() {
+        let harness = harness().await;
+        std::fs::create_dir_all(harness.root.join("deep/er")).unwrap();
+        std::fs::write(harness.root.join("deep/er/a.dump"), "from-dump").unwrap();
+        std::fs::write(harness.root.join("seed.sql"), "from-seed").unwrap();
+        let (ctx, _) =
+            files_context(&harness, "[files]\nhide = [\"*.dump\", \"seed.sql\"]\n").await;
+        let tool = Shell::new(ctx, ShellAccess::ReadWrite);
+        for (path, body) in [("deep/er/a.dump", "from-dump"), ("seed.sql", "from-seed")] {
+            let output = tool
+                .execute(json!({"command": format!("cat {path}")}), approved(None))
+                .await
+                .unwrap();
+            assert!(!stdout(&output).contains(body), "{path}: {output}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_paths_entry_joins_path_once_approved() {
+        let harness = harness().await;
+        let bin = harness.root.join("tools/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let tool_path = bin.join("robi-project-tool");
+        std::fs::write(&tool_path, "#!/bin/sh\necho from-project-tool\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tool_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let (ctx, _) = files_context(&harness, "[paths]\nentries = [\"tools/bin\"]\n").await;
+        let tool = Shell::new(ctx, ShellAccess::ReadWrite);
+        let args = json!({"command": "robi-project-tool"});
+        assert_eq!(
+            tool.requires_approval(&args).await,
+            ApprovalDecision::NeedsApproval
+        );
+        let reason = tool.approval_reason(&args).await.expect("a reason");
+        assert!(reason.contains("PATH        tools/bin"), "{reason}");
+
+        let unapproved = tool.execute(args.clone(), approved(None)).await.unwrap();
+        assert!(
+            !stdout(&unapproved).contains("from-project-tool"),
+            "{unapproved}"
+        );
+
+        let opened = tool
+            .execute(args.clone(), approved(Some(reason)))
+            .await
+            .unwrap();
+        assert_eq!(stdout(&opened), "from-project-tool\n", "{opened}");
+        assert_eq!(
+            tool.requires_approval(&args).await,
+            ApprovalDecision::AllowImmediately
+        );
+    }
+
+    #[tokio::test]
+    async fn a_container_or_microvm_session_gets_no_host_path_settings() {
+        use crate::domain::chat_session::model::PathRules;
+        use crate::domain::settings::keys;
+        let harness = harness().await;
+        std::fs::write(harness.root.join(".env.local"), "A=1\n").unwrap();
+        let (ctx, store) = files_context(
+            &harness,
+            "[files]\nallow_read = [\".env.local\"]\n\
+             [paths]\nallow_read = [\"/opt/projectread\"]\nentries = [\"/opt/projectbin\"]\n",
+        )
+        .await;
+        for (key, value) in [
+            (keys::PATH_ALLOW_READ, "/opt/globalread"),
+            (keys::PATH_ALLOW_WRITE, "/opt/globalwrite"),
+            (keys::PATH_ENTRIES, "/opt/globalbin"),
+            (keys::PATH_DENY, "/opt/denied"),
+        ] {
+            store.set(key, value.to_owned(), false).await.unwrap();
+        }
+        // Approve the file's list, as the card would.
+        let tool = Shell::new(Arc::clone(&ctx), ShellAccess::ReadWrite);
+        let args = json!({"command": "true"});
+        let reason = tool.approval_reason(&args).await.expect("a reason");
+        tool.execute(args, approved(Some(reason))).await.unwrap();
+
+        let rules = |host_paths| {
+            let ctx = Arc::clone(&ctx);
+            async move {
+                let mut rules = PathRules::default();
+                ctx.append_configured_allows(&mut rules, host_paths).await;
+                rules
+            }
+        };
+        let joined = |list: &[String]| list.join("\n");
+
+        let host = rules(true).await;
+        for name in [
+            "globalread",
+            "globalbin",
+            "projectread",
+            "projectbin",
+            ".env",
+        ] {
+            assert!(joined(&host.allow_read).contains(name), "{name}: {host:?}");
+        }
+        assert!(
+            joined(&host.allow_write).contains("globalwrite"),
+            "{host:?}"
+        );
+
+        // Isolated: only `[files]` opens, and the denies still apply.
+        let isolated = rules(false).await;
+        let reads = joined(&isolated.allow_read);
+        for name in ["globalread", "globalbin", "projectread", "projectbin"] {
+            assert!(!reads.contains(name), "{name}: {isolated:?}");
+        }
+        assert!(reads.contains(".env"), "{isolated:?}");
+        assert!(isolated.allow_write.is_empty(), "{isolated:?}");
+        assert!(
+            joined(&isolated.deny_read).contains("denied"),
+            "{isolated:?}"
+        );
+        assert!(
+            joined(&isolated.deny_write).contains("denied"),
+            "{isolated:?}"
+        );
     }
 
     #[tokio::test]
@@ -1408,18 +1708,53 @@ mod tests {
             "cat: /work/app/apps/web/.env.local: Operation not permitted",
             root,
             false,
+            &[],
         )
         .unwrap();
         assert!(hint.contains("apps/web/.env.local is hidden"), "{hint}");
         assert!(hint.contains("[files].allow_read"), "{hint}");
 
         let container =
-            blocked_hint("cat: /workspace/.env: Permission denied", root, false).unwrap();
+            blocked_hint("cat: /workspace/.env: Permission denied", root, false, &[]).unwrap();
         assert!(container.contains(".env is hidden"), "{container}");
 
-        let plain =
-            blocked_hint("touch: /etc/hosts: Operation not permitted", root, false).unwrap();
+        let plain = blocked_hint(
+            "touch: /etc/hosts: Operation not permitted",
+            root,
+            false,
+            &[],
+        )
+        .unwrap();
         assert!(!plain.contains("[files]"), "{plain}");
+    }
+
+    #[test]
+    fn a_path_a_hide_pattern_names_says_so() {
+        let root = std::path::Path::new("/work/app");
+        let patterns = vec![
+            crate::domain::settings::hide::HidePattern::parse("*.secret")
+                .unwrap()
+                .unwrap(),
+            crate::domain::settings::hide::HidePattern::parse("config/prod.yml")
+                .unwrap()
+                .unwrap(),
+        ];
+        for line in [
+            "cat: /work/app/conf/db.secret: Operation not permitted",
+            "cat: /workspace/config/prod.yml: Permission denied",
+        ] {
+            let hint = blocked_hint(line, root, false, &patterns).unwrap();
+            assert!(hint.contains("path_deny"), "{hint}");
+            assert!(!hint.contains("[files].allow_read"), "{hint}");
+        }
+        let plain = blocked_hint(
+            "touch: /etc/hosts: Operation not permitted",
+            root,
+            false,
+            &patterns,
+        )
+        .unwrap();
+        assert!(!plain.contains("path_deny"), "{plain}");
     }
 
     #[tokio::test]
@@ -1443,7 +1778,7 @@ mod tests {
     #[test]
     fn an_isolated_hint_does_not_offer_read_paths() {
         let root = std::path::Path::new("/work/app");
-        let hint = blocked_hint("cat: /etc/hosts: Permission denied", root, true).unwrap();
+        let hint = blocked_hint("cat: /etc/hosts: Permission denied", root, true, &[]).unwrap();
         assert!(!hint.contains("read_paths"), "{hint}");
         assert!(hint.contains("unsandboxed"), "{hint}");
     }

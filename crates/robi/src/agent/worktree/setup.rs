@@ -58,27 +58,25 @@ pub struct Environment<'a> {
     pub pass_env: &'a [String],
     /// Newline-separated directories appended to `PATH`. A line may start `~/`.
     pub path_entries: &'a str,
+    /// The login shell's `PATH` (`sandbox::login_path`), read by the caller off
+    /// the async runtime. Empty adds nothing.
+    pub login_path: &'a str,
 }
 
 /// The variables a setup or teardown receives.
 ///
-/// Built, never inherited. `PATH` is the parent's with the configured entries
-/// appended, which is what an approved unsandboxed command also gets.
+/// Built, never inherited, except `PATH`: the parent's, with the login shell's
+/// missing entries and the configured ones appended
+/// ([`crate::agent::sandbox::host_path`]), which is what an approved unsandboxed
+/// command also gets.
 pub fn environment(input: &Environment<'_>) -> Vec<(String, String)> {
     let parent_path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned());
-    let mut path = parent_path;
-    for entry in input.path_entries.lines() {
-        let entry = entry.trim();
-        if entry.is_empty() {
-            continue;
-        }
-        let expanded = match entry.strip_prefix("~/") {
-            Some(rest) => input.home.join(rest),
-            None => PathBuf::from(entry),
-        };
-        path.push(':');
-        path.push_str(&expanded.display().to_string());
-    }
+    let path = crate::agent::sandbox::host_path(
+        &parent_path,
+        input.login_path,
+        input.home,
+        input.path_entries,
+    );
     let mut env = vec![
         ("PATH".to_owned(), path),
         ("HOME".to_owned(), input.home.display().to_string()),
@@ -379,14 +377,21 @@ mod tests {
         let session = SessionId::new();
         std::env::set_var("ROBI_TEST_PASSED", "yes");
         std::env::set_var("ROBI_TEST_HIDDEN", "no");
+        // `path_entries` directories that exist are appended; a missing one is not.
+        let home = scratch("environment-home").canonicalize().unwrap();
+        let tools = home.join("tools");
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        std::fs::create_dir_all(&tools).unwrap();
+        let entries = format!("~/bin\n{}\n~/missing\n", tools.display());
         let env = environment(&Environment {
-            home: Path::new("/home/ada"),
+            home: &home,
             root: Path::new("/work/app"),
             worktree: Path::new("/work/app/.robi/worktrees/1a2b3c4d"),
             branch: "robi/1a2b3c4d",
             session,
             pass_env: &["ROBI_TEST_PASSED".to_owned()],
-            path_entries: "~/bin\n/opt/tools\n",
+            path_entries: &entries,
+            login_path: "/robi-test-login/bin",
         });
         let value = |key: &str| {
             env.iter()
@@ -402,7 +407,18 @@ mod tests {
         assert_eq!(value("ROBI_TEST_PASSED").as_deref(), Some("yes"));
         assert_eq!(value("ROBI_TEST_HIDDEN"), None);
         let path = value("PATH").unwrap();
-        assert!(path.ends_with(":/home/ada/bin:/opt/tools"), "{path}");
+        // The parent's `PATH` first, unchanged, then the login shell's missing
+        // entries, then the configured ones.
+        let parent = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned());
+        assert!(path.starts_with(&parent), "{path}");
+        assert!(
+            path.ends_with(&format!(
+                ":/robi-test-login/bin:{}:{}",
+                home.join("bin").display(),
+                tools.display()
+            )),
+            "{path}"
+        );
     }
 
     #[test]
