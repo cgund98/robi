@@ -340,6 +340,9 @@ follows, and in a TUI it is load-bearing rather than tidy: the bus drops a queue
 `message_delta` when a subscriber falls behind (`make_room` in `domain/events`),
 so a transcript rendered from deltas silently loses tokens.
 
+`tool_output`, the live output of a running shell command, is ignored: a
+terminal shell card shows the stored result once the call finishes.
+
 Two refetches of one URL can be in flight together, so each `Action` carries the
 generation it was issued at, and a `Done` whose generation is stale is dropped.
 The GUI solves the same problem with an epoch in `useAgentEvents`; the mechanism

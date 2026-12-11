@@ -14,6 +14,7 @@ import { transcriptCatchUpDue } from './transcriptCatchUp'
 import { noteWorktreeStep } from './worktreeSteps'
 import { clearCleanupStep, noteCleanupStep } from './cleanupSteps'
 import { changeRequests } from '../../state/changeRequestStore'
+import { clearLiveOutput, noteToolOutput, parseToolOutput } from './liveOutput'
 
 type DeltaData = {
   session_id?: string
@@ -170,7 +171,17 @@ export function useAgentEvents(): void {
         }
         return
       }
+      case 'robi.agent.v1.tool_output': {
+        // Kept for every session, not only the one on screen: a tail is at most
+        // a few KiB per running call, and switching back shows it at once.
+        const output = parseToolOutput(envelope.data)
+        if (output) {
+          noteToolOutput(sessionId, output.callId, output.tail)
+        }
+        return
+      }
       case 'robi.agent.v1.turn_finished': {
+        clearLiveOutput(sessionId)
         if (!viewing()) {
           chat.noteRunning(sessionId, false)
           const outcome = data?.outcome

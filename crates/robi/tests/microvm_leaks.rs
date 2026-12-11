@@ -118,6 +118,7 @@ async fn run(rig: &Rig, profile: &Profile, command: &str) -> (i32, String) {
         Duration::from_secs(180),
         rig.session,
         Config::default(),
+        Default::default(),
     )
     .await
     .unwrap_or_else(|err| panic!("{command}: {err}"));

@@ -86,6 +86,7 @@ async fn read_token(host: &str) -> Result<String, Unavailable> {
         timeout: GH_TIMEOUT,
         output_limit: 64 * 1024,
         cancel: CancellationToken::new(),
+        tap: Default::default(),
     })
     .await
     .map_err(|err| Unavailable {

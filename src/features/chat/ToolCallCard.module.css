@@ -377,6 +377,35 @@
   white-space: pre;
 }
 
+/*
+ * More output above the tail: the top lines fade into the card's fill, and a soft
+ * shadow under the edge reads as text scrolled out of view. Opening the card
+ * shows the rest.
+ */
+.shellPreviewMore {
+  position: relative;
+}
+
+.shellPreviewMore::before {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(1.45em * 1.5 + var(--space-2));
+  /*
+   * Both ends and the shadow come from the output fill, so the fade keeps its
+   * warm gray. Plain black, or a fade to `transparent`, reads cool on it. The
+   * first `background` is for a WebView without relative colors.
+   */
+  background: linear-gradient(to bottom, var(--tool-output-bg) 15%, transparent);
+  background: linear-gradient(
+    to bottom,
+    var(--tool-output-bg) 15%,
+    rgb(from var(--tool-output-bg) r g b / 0%)
+  );
+  box-shadow: inset 0 6px 6px -6px color-mix(in oklab, var(--tool-output-bg) 35%, black);
+  content: '';
+  pointer-events: none;
+}
+
 .shellPreviewCommand {
   overflow: hidden;
   text-overflow: ellipsis;

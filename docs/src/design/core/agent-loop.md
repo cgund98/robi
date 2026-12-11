@@ -296,6 +296,17 @@ reporter writes a `SubagentSnapshot` onto that call and emits `ToolCallUpdated`.
 The tool result the model reads stays `call.result`. Tools that do not delegate
 ignore the reporter. See [subagents.md](subagents.md).
 
+The reporter also carries live output. `wants_output()` says whether anyone
+listens; the loop's reporter says yes, and `NopReporter` says no, so a test or
+headless run pays nothing. `output(OutputTail)` emits `ToolOutput` with the
+call's ids and an `OutputTail`: the last part of the output, both streams in the
+order they were printed, its byte count so far, and whether the front was cut.
+Each tail replaces the last, so a listener that missed one is whole again on the
+next. It takes no lock and writes nothing: a preview is not state, and the call's
+result is still the only record of what it printed.
+The `shell` tool is the one caller; see
+[shell-tool.md](../tools/shell-tool.md#live-output).
+
 A tool cannot return `Decision::Deny`. A denial is a *policy* outcome (M3), and
 policy can only ever escalate `AllowImmediately` to `NeedsApproval`, never the
 reverse. Keeping the two concepts apart is what makes the security floor
@@ -347,6 +358,7 @@ pub enum Event {
     MessageUpdated   { session: SessionId, message: MessageId },
     MessageDelta     { session: SessionId, message: MessageId, delta: Delta },
     ToolCallUpdated  { session: SessionId, message: MessageId, call: ToolCallId },
+    ToolOutput       { session: SessionId, message: MessageId, call: ToolCallId, tail: OutputTail },
     AwaitingApproval { session: SessionId, call: ToolCallId },
     TurnFinished     { session: SessionId, outcome: TurnOutcome },
 }
@@ -358,7 +370,9 @@ fires in practice, but the emitter exists and the tests exercise it with a stub
 that streams `Text` and `Reasoning`. M1 adds emitters for the provider-shaped
 deltas rather than changing the type.
 
-**Emit after persisting.** The store write happens before its event. A consumer
+**Emit after persisting.** The store write happens before its event. The two
+live previews, `MessageDelta` and `ToolOutput`, describe no write and are the
+exceptions. A consumer
 of the event stream must never see a message the store cannot produce, which is
 the property that lets M2's UI reload from disk and get the same view.
 

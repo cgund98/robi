@@ -14,6 +14,7 @@ import { isMarkdownPath, showPreview } from '../editor/preview'
 import { PathMenu } from '../editor/PathMenu'
 import { type AgentPhase } from '../../state/chatStore'
 import { chat } from '../../state/chatStore'
+import { liveOutput } from './liveOutput'
 import styles from './ToolCallCard.module.css'
 import { cachedShellTokens, highlightShell, type ShellToken } from './shellHighlight'
 import {
@@ -23,6 +24,7 @@ import {
   exploreSummary,
   hasDetail,
   needsDecision,
+  SHELL_PREVIEW_LINES,
   shellOutputTail,
   statusOf,
   subagentCount,
@@ -71,6 +73,9 @@ export function ToolCallCard(props: {
     const next = detail()
     return next?.kind === 'shell' ? next : null
   }
+  /** Output so far while the call runs; the stored result once it has one. */
+  const live = () => (status() === 'running' ? liveOutput(props.call.id) : null)
+  const shellOutput = () => shellDetail()?.output || live()?.text || ''
   const mcpDetail = () => {
     const next = detail()
     return next?.kind === 'mcp' ? next : null
@@ -124,7 +129,8 @@ export function ToolCallCard(props: {
             expansionKey={props.call.id}
             summary={summary()}
             command={shellDetail()?.command ?? ''}
-            output={shellDetail()?.output ?? ''}
+            output={shellOutput()}
+            cut={live()?.cut ?? false}
             originalId={props.call.original_id}
             status={<StatusMark status={status()} />}
             running={status() === 'running'}
@@ -602,6 +608,8 @@ function ShellCard(props: {
   status?: JSX.Element
   defaultOpen?: boolean
   running?: boolean
+  /** The live tail lost its start: there is more output than it holds. */
+  cut?: boolean
 }) {
   const shown = useCappedOutput(
     () => chat.activeSessionId,
@@ -609,30 +617,15 @@ function ShellCard(props: {
     () => props.output
   )
   /**
-   * The running command opens the card, but that is not a choice the user made,
-   * so it is not remembered: a finished call starts closed on every refresh.
-   * Only a click writes to `expandedToolCalls`, and it outlives the card.
+   * A running command stays closed: the preview follows the tail of its output
+   * live. Only a click writes to `expandedToolCalls`, and it outlives the card.
    */
   const chosen = () => expandedToolCalls.get(props.expansionKey)
-  const [open, setOpenState] = createSignal(
-    chosen() ?? ((props.defaultOpen ?? false) || (props.running ?? false))
-  )
+  const [open, setOpenState] = createSignal(chosen() ?? props.defaultOpen ?? false)
   const setOpen = (value: boolean) => {
     expandedToolCalls.set(props.expansionKey, value)
     setOpenState(value)
   }
-  createEffect(
-    on(
-      () => props.running ?? false,
-      (running) => {
-        if (chosen() !== undefined) {
-          return
-        }
-        setOpenState(running)
-      },
-      { defer: true }
-    )
-  )
   return (
     <Show
       when={open()}
@@ -655,7 +648,8 @@ function ShellCard(props: {
           <ApprovalReason text={props.reason} />
           <ShellPreview
             command={props.command}
-            lines={shellOutputTail(props.output)}
+            output={props.output}
+            cut={props.cut ?? false}
             running={props.running ?? false}
           />
         </div>
@@ -802,15 +796,40 @@ function LogLines(props: { text: string; startLine: number }) {
   )
 }
 
-/** Opened shell card: the whole command on the card's fill, then the output, which scrolls. */
+/**
+ * Opened shell card: the whole command on the card's fill, then the output, which
+ * scrolls. While the command runs, the output stays scrolled to its end unless the
+ * user has scrolled up to read.
+ */
 function ShellBody(props: { command: string; output: string; running: boolean }) {
+  let body: HTMLPreElement | undefined
+  let following = true
+  createEffect(
+    on(
+      () => props.output,
+      () => {
+        if (body && props.running && following) {
+          body.scrollTop = body.scrollHeight
+        }
+      }
+    )
+  )
   return (
     <>
       <pre class={styles.shellCommand}>
         <span class={styles.prompt}>$</span> <ShellCommandText command={props.command} />
       </pre>
       <Show when={props.output}>
-        <pre class={`${styles.shellBody} ${styles.shellCardBody}`}>{props.output}</pre>
+        <pre
+          ref={body}
+          class={`${styles.shellBody} ${styles.shellCardBody}`}
+          onScroll={(event) => {
+            const el = event.currentTarget
+            following = el.scrollHeight - el.scrollTop - el.clientHeight < 4
+          }}
+        >
+          {props.output}
+        </pre>
       </Show>
       <Show when={props.running}>
         <OutputPending after={Boolean(props.output)} />
@@ -885,18 +904,30 @@ function OutputPending(props: { after: boolean }) {
   )
 }
 
-/** Collapsed shell card: the command on one line, then the tail of the output. */
-function ShellPreview(props: { command: string; lines: string[]; running: boolean }) {
+/**
+ * Collapsed shell card: the command on one line, then the tail of the output. The
+ * tail follows a running command. A fade at the top says there is more above it,
+ * which opening the card shows.
+ */
+function ShellPreview(props: { command: string; output: string; cut: boolean; running: boolean }) {
+  const lines = () => shellOutputTail(props.output, SHELL_PREVIEW_LINES + 1)
+  const more = () => props.cut || lines().length > SHELL_PREVIEW_LINES
+  const shown = () => lines().slice(-SHELL_PREVIEW_LINES)
   return (
     <>
       <pre class={`${styles.shellCommand} ${styles.shellPreviewCommand}`}>
         <span class={styles.prompt}>$</span> <ShellCommandText command={props.command} />
       </pre>
-      <Show when={props.lines.length > 0}>
-        <pre class={styles.shellPreview}>{props.lines.join('\n')}</pre>
+      <Show when={shown().length > 0}>
+        <pre
+          class={`${styles.shellPreview} ${more() ? styles.shellPreviewMore : ''}`}
+          data-more={more() ? 'true' : undefined}
+        >
+          {shown().join('\n')}
+        </pre>
       </Show>
       <Show when={props.running}>
-        <OutputPending after={props.lines.length > 0} />
+        <OutputPending after={shown().length > 0} />
       </Show>
     </>
   )

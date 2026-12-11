@@ -1,7 +1,8 @@
 //! Where the loop reports what it did.
 //!
 //! Events are coarse signals that persisted state changed, not a second copy of
-//! it. Every event is emitted after the store write it describes.
+//! it. Every event is emitted after the store write it describes, except the two
+//! live previews, `MessageDelta` and `ToolOutput`, which describe no write.
 
 use async_trait::async_trait;
 use tokio::sync::mpsc;
@@ -9,6 +10,7 @@ use tokio::sync::mpsc;
 use crate::error::TurnOutcome;
 use crate::ids::{MessageId, SessionId, ToolCallId};
 use crate::model::Delta;
+use crate::tool::OutputTail;
 
 /// Something the loop did.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,6 +41,15 @@ pub enum Event {
         session: SessionId,
         message: MessageId,
         call: ToolCallId,
+    },
+    /// The tail of a running call's output, for a live preview. Each one
+    /// replaces the last. Like `MessageDelta`, it is not stored: the tool
+    /// result is written when the call finishes.
+    ToolOutput {
+        session: SessionId,
+        message: MessageId,
+        call: ToolCallId,
+        tail: OutputTail,
     },
     AwaitingApproval {
         session: SessionId,

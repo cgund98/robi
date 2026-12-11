@@ -39,7 +39,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::sandbox::container::config::{Config, ConfigError, MicroVmImage};
 use crate::agent::sandbox::profile::NetworkMode;
-use crate::agent::sandbox::{CommandOutput, Profile, OUTPUT_LIMIT};
+use crate::agent::sandbox::{CommandOutput, OutputStream, Profile, Tap, OUTPUT_LIMIT};
 
 use self::disk::{Disk, Layout};
 use self::image::BootImage;
@@ -119,6 +119,7 @@ impl Sandbox {
     }
 
     /// Runs one command, booting or recreating the VM first when needed.
+    #[allow(clippy::too_many_arguments)]
     pub async fn exec(
         &self,
         profile: &Profile,
@@ -127,6 +128,7 @@ impl Sandbox {
         cancel: CancellationToken,
         config: Config,
         network: NetworkMode,
+        tap: Tap,
     ) -> Result<CommandOutput, SandboxError> {
         policy::check_config(&config)?;
         let (table, main, cwd, boot_image) =
@@ -168,7 +170,7 @@ impl Sandbox {
             .as_mut()
             .ok_or_else(|| SandboxError::Boot("no VM".into()))?;
         let imported = booted.imported.take();
-        let mut output = run(booted, self.session, command, &cwd, timeout, cancel).await?;
+        let mut output = run(booted, self.session, command, &cwd, timeout, cancel, tap).await?;
         state.last_used = Instant::now();
         let mut notices: Vec<String> = imported.into_iter().collect();
         // The first approved call opened the network for the session: say so, so
@@ -553,6 +555,7 @@ const QUIESCE_SCRIPT: &str =
 
 /// Runs the command and collects its output under the same caps as the other
 /// mechanisms.
+#[allow(clippy::too_many_arguments)]
 async fn run(
     booted: &Booted,
     session: SessionId,
@@ -560,6 +563,7 @@ async fn run(
     cwd: &str,
     timeout: Duration,
     cancel: CancellationToken,
+    tap: Tap,
 ) -> Result<CommandOutput, SandboxError> {
     let cwd = cwd.to_owned();
     let command = command.to_owned();
@@ -593,8 +597,14 @@ async fn run(
                 let _ = control.kill().await;
             }
             event = handle.recv() => match event {
-                Some(ExecEvent::Stdout(bytes)) => truncated |= push_capped(&mut stdout, &bytes, limit),
-                Some(ExecEvent::Stderr(bytes)) => truncated |= push_capped(&mut stderr, &bytes, limit),
+                Some(ExecEvent::Stdout(bytes)) => {
+                    tap.send(OutputStream::Stdout, &bytes);
+                    truncated |= push_capped(&mut stdout, &bytes, limit);
+                }
+                Some(ExecEvent::Stderr(bytes)) => {
+                    tap.send(OutputStream::Stderr, &bytes);
+                    truncated |= push_capped(&mut stderr, &bytes, limit);
+                }
                 Some(ExecEvent::Exited { code }) => {
                     exit_code = code;
                     break;
@@ -760,6 +770,7 @@ impl Registry {
 /// Boxed so the SDK's deep future types stop here: `launch` is awaited inside
 /// the recursive worktree merge futures, and the compiler's `Send` check over
 /// them overflows without the erasure.
+#[allow(clippy::too_many_arguments)]
 pub fn launch<'a>(
     registry: &'a Registry,
     profile: &'a Profile,
@@ -768,6 +779,7 @@ pub fn launch<'a>(
     timeout: Duration,
     session: SessionId,
     config: Config,
+    tap: Tap,
 ) -> std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<CommandOutput, SandboxError>> + Send + 'a>,
 > {
@@ -778,7 +790,15 @@ pub fn launch<'a>(
         let layout = Layout::for_home(&profile.home);
         let sandbox = registry.get(session, layout).await;
         sandbox
-            .exec(profile, command, timeout, cancel, config, profile.network)
+            .exec(
+                profile,
+                command,
+                timeout,
+                cancel,
+                config,
+                profile.network,
+                tap,
+            )
             .await
     })
 }
@@ -877,6 +897,7 @@ mod tests {
             Duration::from_secs(1),
             SessionId::new(),
             Config::default(),
+            Tap::none(),
         )
         .await
         .unwrap_err();
@@ -923,6 +944,7 @@ mod tests {
             Duration::from_secs(1),
             SessionId::new(),
             config,
+            Default::default(),
         )
         .await
         .unwrap_err();
@@ -970,6 +992,7 @@ mod tests {
             Duration::from_secs(1),
             SessionId::new(),
             config,
+            Default::default(),
         )
         .await
         .unwrap_err();

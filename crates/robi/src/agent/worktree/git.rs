@@ -81,6 +81,7 @@ pub async fn run_raw_within(
         timeout,
         output_limit: OUTPUT_LIMIT,
         cancel: CancellationToken::new(),
+        tap: Default::default(),
     })
     .await
 }

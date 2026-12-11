@@ -105,6 +105,7 @@ async fn run(rig: &Rig, archive: &Path, command: &str) -> CommandOutput {
         Duration::from_secs(300),
         rig.session,
         config,
+        Default::default(),
     )
     .await
     .unwrap_or_else(|err| panic!("{command}: {err}"))

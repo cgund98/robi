@@ -26,7 +26,7 @@ use crate::testkit::{
     assistant_asking_for, huge_result, FunctionTool, InMemoryStore, Probe, RecordingSink, Script,
     StubModel, Timeline,
 };
-use crate::tool::{Concurrency, Tool, ToolRegistry, ToolRun};
+use crate::tool::{Concurrency, OutputTail, Tool, ToolRegistry, ToolRun};
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -1388,6 +1388,94 @@ async fn a_reporter_records_child_steps_and_the_model_does_not_see_them() {
             >= 2,
         "a step is published before the call finishes"
     );
+}
+
+/// Streams two chunks of output, then returns.
+struct StreamingTool;
+
+#[async_trait]
+impl Tool for StreamingTool {
+    fn name(&self) -> &str {
+        "shell"
+    }
+
+    fn description(&self) -> &str {
+        "streams output"
+    }
+
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+
+    async fn requires_approval(&self, _args: &serde_json::Value) -> crate::tool::ApprovalDecision {
+        crate::tool::ApprovalDecision::AllowImmediately
+    }
+
+    async fn execute(
+        &self,
+        _args: serde_json::Value,
+        run: ToolRun,
+    ) -> Result<serde_json::Value, ToolError> {
+        assert!(run.report.wants_output(), "the loop listens for output");
+        for (total_bytes, text) in [(9, "building\n"), (14, "building\ndone\n")] {
+            run.report
+                .output(OutputTail {
+                    text: text.into(),
+                    total_bytes,
+                    cut: false,
+                })
+                .await;
+        }
+        Ok(serde_json::json!({"stdout": "building\ndone\n"}))
+    }
+}
+
+#[tokio::test]
+async fn live_output_is_emitted_for_the_call_and_never_stored() {
+    let h = harness(
+        StubModel::new(vec![
+            Script::Message(Box::new(assistant_asking_for(vec![ToolCall::new(
+                "shell",
+                serde_json::json!({}),
+            )
+            .approved()]))),
+            Script::Message(Box::new(Message::assistant("done"))),
+        ]),
+        vec![Arc::new(StreamingTool)],
+        LoopConfig::default(),
+    );
+
+    let outcome = h.agent.user_input(h.session, "go", no_cancel()).await;
+    assert_eq!(outcome, TurnOutcome::Complete);
+
+    let assistant = h
+        .transcript()
+        .into_iter()
+        .find(|message| message.has_tool_calls())
+        .expect("the assistant asked for a tool");
+    let call_id = assistant.tool_calls[0].id;
+    let tails: Vec<OutputTail> = h
+        .sink
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::ToolOutput {
+                call,
+                message,
+                tail,
+                ..
+            } => {
+                assert_eq!(call, call_id);
+                assert_eq!(message, assistant.id);
+                Some(tail)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tails.len(), 2);
+    assert_eq!(tails[0].text, "building\n");
+    assert_eq!(tails[1].text, "building\ndone\n");
+    assert_eq!(tails[1].total_bytes, 14);
 }
 
 #[tokio::test]

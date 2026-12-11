@@ -307,6 +307,7 @@ pub async fn run(
             timeout,
             output_limit: OUTPUT_LIMIT,
             cancel: CancellationToken::new(),
+            tap: Default::default(),
         })
         .await;
         if let Some(log) = hooks.log {

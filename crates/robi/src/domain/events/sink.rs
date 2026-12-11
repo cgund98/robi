@@ -45,7 +45,10 @@ fn log_event(event: &Event) {
         Event::AwaitingApproval { session, call } => {
             tracing::info!(%session, %call, "waiting for approval");
         }
-        Event::MessageDelta { .. } | Event::TurnStarted { .. } | Event::TurnFinished { .. } => {}
+        Event::MessageDelta { .. }
+        | Event::ToolOutput { .. }
+        | Event::TurnStarted { .. }
+        | Event::TurnFinished { .. } => {}
     }
 }
 
