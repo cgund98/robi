@@ -1,8 +1,7 @@
 # Shell output
 
 This page defines how a large `shell` result reaches the model smaller, and
-how the model gets the capped stdout and stderr back. It is the log row of
-**M9** in the [roadmap](../../roadmap.md). The command, the sandbox, and the
+how the model gets the capped stdout and stderr back. The command, the sandbox, and the
 256 KiB stream cap stay in [shell-tool.md](../tools/shell-tool.md). The session
 database that holds the original stays in [persistence.md](../persistence/persistence.md).
 
@@ -14,7 +13,7 @@ JSON arrays and search hits are not this page, and have no design yet.
 |---|---|
 | Whether the command runs, and the 256 KiB cap on each stream | [shell-tool.md](../tools/shell-tool.md) |
 | Which MCP result uses this collapser | [mcp-output.md](mcp-output.md). The line pass calls this collapser. JSON takes that page's own pass |
-| Crushing JSON or a `grep` result | Not designed yet; see [roadmap](../../roadmap.md) M9 |
+| Crushing JSON or a `grep` result | Not designed yet; see [roadmap](../../roadmap.md#tool-output-compression) |
 | The context meter drawing the saving | [context-management.md](../workspace/context-management.md). This page says the compressor reports bytes in and bytes out |
 
 ## Problem
@@ -34,7 +33,7 @@ expensive one.
 ## Build order
 
 Four phases, cheapest useful cut first. The store is not the last piece of
-work. A collapsed view with no way back is the silent truncate M9 forbids,
+work. A collapsed view with no way back is the silent truncate compression must never be,
 so the store ships in the same change as phase 1.
 
 | Order | Phase | What it costs | What it saves |
@@ -445,8 +444,7 @@ past the kept window is the thing you need; pass `offset` from the marker's
 
 ## Phase 4 — a local line model
 
-Not in the first cut. Phases 1 and 2 are the compressors M9's exit criteria
-ask for. This phase exists so a learned model is a measured addition rather
+Not in the first cut. Phases 1 and 2 are the compressors the design needs. This phase exists so a learned model is a measured addition rather
 than the implementation of "drop boilerplate."
 
 Headroom's Kompress model is the reference for the behavior, not a

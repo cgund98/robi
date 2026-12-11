@@ -89,6 +89,7 @@ fn profile(rig: &Rig) -> Profile {
         protected_write_dirs: Vec::new(),
         deny_reads: Vec::new(),
         deny_writes: Vec::new(),
+        hide_patterns: Vec::new(),
     }
 }
 

@@ -5,7 +5,7 @@ answer. The parent transcript stays small. The card under the call stays
 collapsed to **Explore** or **General**, with the running spinner while the
 child works. Opening it shows the child's tool calls.
 
-This page is the design for **M5** in the [roadmap](../../roadmap.md). The loop
+The loop
 that runs the child is [agent-loop.md](agent-loop.md). The card is
 [chat-ui.md](../shell/chat-ui.md). Ask, plan, and agent modes are
 [agent-modes.md](agent-modes.md). `delegate` is registered in agent mode.
@@ -15,7 +15,7 @@ that runs the child is [agent-loop.md](agent-loop.md). The card is
 | Topic | Where it belongs |
 |---|---|
 | Ask, plan, and agent mode selection | [agent-modes.md](agent-modes.md) |
-| The sandbox a general child's shell uses | [shell-tool.md](../tools/shell-tool.md) |
+| The sandbox a general child's shell uses | [sandbox.md](../tools/sandbox.md) |
 | A separate explore model | Later. The child uses the session's current model |
 | MCP tools on the child | [mcp.md](../reach/mcp.md). Neither child mode receives them |
 | Skill files, `/id`, and the `skill` tool | [skills.md](../reach/skills.md) |

@@ -22,11 +22,12 @@ mod seatbelt;
 pub mod session_mechanism;
 mod tap;
 
-pub use env::{command_env, install_path_wrappers, EnvInput};
+pub use env::{command_env, host_path, install_path_wrappers, login_path, EnvInput};
 pub use launch::{run_command, Request};
 pub use profile::{
-    apply_allow_read, apply_allow_write, apply_deny, classify_path, floor_file_name, parse_rule,
-    push_classified, AccessClass, NetworkMode, ParsedRule, Profile, ProfileError, WriteAccess,
+    apply_allow_read, apply_allow_write, apply_deny, classify_path, floor_file_name, hidden_by,
+    parse_rule, push_classified, AccessClass, HideMatcher, NetworkMode, ParsedRule, Profile,
+    ProfileError, WriteAccess,
 };
 pub use seatbelt::seatbelt_policy;
 pub use tap::{OutputStream, Tap, TapChunk};
@@ -403,6 +404,7 @@ mod tests {
             protected_write_dirs: Vec::new(),
             deny_reads: Vec::new(),
             deny_writes: Vec::new(),
+            hide_patterns: Vec::new(),
         };
         let launch = || {
             Launch::new(

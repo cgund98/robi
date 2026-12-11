@@ -1,8 +1,7 @@
 # MCP
 
 This page settles **D10** and defines how Robi hosts MCP servers so their
-tools join the agent registry. It is the design for the MCP client in
-[M8](../../roadmap.md). Modes are in [agent-modes.md](../core/agent-modes.md). The
+tools join the agent registry. Modes are in [agent-modes.md](../core/agent-modes.md). The
 approval bar is in [chat-ui.md](../shell/chat-ui.md). Child agents are in
 [subagents.md](../core/subagents.md).
 
@@ -38,7 +37,7 @@ existing registry.
 
 ### D10: MCP stays out of the loop
 
-MCP ships in M8. The `Tool` trait does not grow a dynamic-registration
+The `Tool` trait does not grow a dynamic-registration
 method. The registry already accepts a tool after the agent is built, and
 it gains `remove` so a server's tools can leave when the server disconnects
 or its list changes. A duplicate name is still refused. The loop looks
@@ -226,7 +225,7 @@ another workspace would reach the model with no MCP tools. Process exit
 kills any children still running.
 
 The child does not inherit the parent environment. The scrub is the one
-in [shell-tool.md](../tools/shell-tool.md): no `DYLD_*`, `LD_PRELOAD`,
+in [sandbox.md](../tools/sandbox.md#environment): no `DYLD_*`, `LD_PRELOAD`,
 `LD_LIBRARY_PATH`, or any name containing `KEY`, `TOKEN`, `SECRET`,
 `PASSWORD`, or `CREDENTIAL`. `PATH` is the user's login-shell `PATH`,
 read once with `$SHELL -ilc 'printf %s "$PATH"'` and falling back to
@@ -433,7 +432,7 @@ flowchart TD
 
 ## Rejected alternatives
 
-- **MCP in the M0 trait.** The loop would know about servers, cursors, and
+- **MCP in the loop's traits.** The loop would know about servers, cursors, and
   reconnects. Those are I/O. `remove` on the registry is the whole core
   change.
 - **One dispatcher tool, `mcp`, with a server and a name argument.** The

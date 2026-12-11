@@ -1,8 +1,7 @@
 # MCP tool output
 
 This page defines how a large MCP tool result reaches the model smaller, and
-how the model gets the bounded text back. It is the MCP row of **M9** in the
-[roadmap](../../roadmap.md). Connecting a server, the 256 KiB bound, and the
+how the model gets the bounded text back. Connecting a server, the 256 KiB bound, and the
 content-block rendering stay in [mcp.md](../reach/mcp.md). The line collapser the
 text pass calls stays in [shell-output.md](shell-output.md). The session
 table stays in [persistence.md](../persistence/persistence.md).
@@ -17,7 +16,7 @@ that result is appended.
 |---|---|
 | Whether the server is called, and the 256 KiB bound on the joined text | [mcp.md](../reach/mcp.md) |
 | Collapsing a shell log, and the `<<<ROBI_LOG` marker grammar | [shell-output.md](shell-output.md) |
-| Crushing a `grep` result or a built-in JSON tool | Not designed yet; see [roadmap](../../roadmap.md) M9 |
+| Crushing a `grep` result or a built-in JSON tool | Not designed yet; see [roadmap](../../roadmap.md#tool-output-compression) |
 | Summarizing older turns | [context-management.md](../workspace/context-management.md) |
 
 ## Problem
@@ -34,7 +33,7 @@ that did not run, and `retrieve` then describes the original as a shell
 stream. Skipping every string that starts with `{` or `[` leaves the array
 in the transcript whole, which is the result that is actually large.
 
-A model call that summarizes the payload was rejected with the rest of M9.
+A model call that summarizes the payload was rejected, as it is for every compressor.
 The server's text is untrusted, and a summary spends a turn to do what a
 walk of the JSON already does.
 

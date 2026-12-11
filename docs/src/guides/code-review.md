@@ -54,15 +54,3 @@ to happen; `git diff` says what did.
 
 For a long task, commit before you start and commit again whenever the diff
 reads correctly. Each commit is a checkpoint you can return to.
-
-## Where this is specified
-
-[Streamlining roadmap](../streamlining.md#s2--no-in-app-code-review) records why
-the in-app review screen was removed. The API routes it used are still served
-and documented in [HTTP API](../reference/http-api.md); nothing in the app calls
-them.
-
-## Next
-
-- [Using an editor](editor.md) — open a changed path in your own editor.
-- [Approvals](../concepts/approvals.md) — what prompts before a command runs.

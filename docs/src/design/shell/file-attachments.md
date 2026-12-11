@@ -133,7 +133,7 @@ appears immediately, before the stored row exists.
 a drop have no notion of a source line, so the composer only ever produces
 whole-file attachments (`filename`, no range). A range comes from a producer
 outside the composer. The docs viewer and the review screen were the two
-producers, and both were removed in M11, so nothing in the app sets a range
+producers, and both were removed, so nothing in the app sets a range
 today. The handoff below is what a new producer would call.
 
 The producer does not pass the attachment down as a prop, because attaching a

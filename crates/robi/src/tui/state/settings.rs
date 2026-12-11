@@ -634,6 +634,7 @@ static SANDBOX: &[Field] = &[
     field(keys::PATH_ALLOW_READ, "Read paths", Kind::Text),
     field(keys::PATH_ALLOW_WRITE, "Write paths", Kind::Text),
     field(keys::PATH_ENTRIES, "PATH entries", Kind::Text),
+    field(keys::PATH_DENY, "Denied paths", Kind::Text),
     field(keys::SANDBOX_NETWORK, "Network", Kind::Choice(NETWORK)),
     field(keys::SANDBOX_PROJECT_FILES, "Project files", Kind::Toggle),
     // The worktree settings sit with the sandbox, as in the GUI. Idle days is
@@ -791,7 +792,7 @@ mod tests {
         // The two appended pages read from app state and write nothing.
         assert!(Section::Mcp.fields().is_empty());
         assert!(Section::Audit.fields().is_empty());
-        assert_eq!(Section::Sandbox.fields().len(), 20);
+        assert_eq!(Section::Sandbox.fields().len(), 21);
     }
 
     #[test]

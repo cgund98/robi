@@ -20,9 +20,15 @@ commands you would.
 - **Transparency.** A tool call shows its exact command and output, an approval
   shows the arguments it asks about, and changes are reviewed with git
   ([Reviewing changes with git](guides/code-review.md)).
+- **Safe, hands-off execution.** Every command runs sandboxed, so the agent can
+  build and test without an approval on each step. Choose the
+  [sandbox](design/tools/sandbox.md) that fits the work: the OS sandbox (Seatbelt
+  or bubblewrap), a container, or a microVM with its own Docker. Hide your own
+  secret files with `path_deny`, and tune each workspace with a
+  [`.robi/sandbox.toml`](reference/sandbox-toml.md).
 
 Where a shell is not safe on its own, Robi is opinionated. Every command runs in
-an OS sandbox, and a call that reaches outside it waits for your
+a sandbox, and a call that reaches outside it waits for your
 [approval](concepts/approvals.md). Credentials stay in `~/.robi` and never reach
 the model. [How Robi works](concepts/how-robi-works.md) walks through the rest.
 

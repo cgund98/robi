@@ -255,7 +255,14 @@ the warning colour.
 Both setups receive `ROBI_ROOT_PATH`, `ROBI_WORKTREE_PATH`, `ROBI_BRANCH`,
 `ROBI_SESSION_ID`, and `ROBI_SESSION_SHORT`. The environment is built, never
 inherited: secret-named variables from the parent are dropped, except the names in
-`pass_env`.
+`pass_env`. `PATH` is the exception: it is this process's, with the login shell's
+missing entries and `path_entries` appended (`sandbox::host_path`), as an approved
+unsandboxed command gets.
+
+The sandbox setup reads the main checkout. `path_deny`'s literal paths are denied
+to it, and its patterns that are not anchored to the tree (`*.secret`,
+`application.properties`) are hidden in the checkout, as the built-in floor is. The setup log names tracked files in the tree that the
+floor or `path_deny` matches, since the tree's own floor is open.
 
 ## Which sandbox.toml applies
 

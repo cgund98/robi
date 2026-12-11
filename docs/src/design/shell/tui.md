@@ -11,8 +11,7 @@ It exists because the domain layer already separates a service from a controller
 so a second front end is a rendering problem and not a rewrite.
 
 **Scope is the chat surface only.** Review and docs are not built here. Both
-were deleted from the GUI as S2 and S5 in [streamlining.md](../../streamlining.md),
-so a terminal copy would resurrect a surface the product has decided against.
+were deleted from the GUI, so a terminal copy would resurrect a surface the product has decided against.
 `git diff` and the user's own editor are the review path; the docs screen is not
 replaced at all.
 
@@ -125,14 +124,14 @@ feature isolates it just as well without moving code:
 - No item becomes `pub` only so a second crate can reach it. `tui` is `pub` so
   the binary can call `tui::run`, which is a real entry point.
 
-Promote to `crates/robi-tui` when one of these is true, and not before: the M8
+Promote to `crates/robi-tui` when one of these is true, and not before: a
 headless `robi-cli` needs the same module (the split `AGENTS.md` already
 anticipates, "a new binary with no code moved"); the TUI's tests need to run
 without the web stack; or a measured build cost appears. The promotion is a move
 plus a manifest, because the module is already shaped like one.
 
 Rejected instead of a new crate now: `robi-index` and `robi-lsp` were the
-splits with a real dependency argument, and both are deleted with M7. A crate
+splits with a real dependency argument, and both are deleted. A crate
 for one binary that depends on `crates/robi` in both directions is the "split
 that happened too early" anti-signal.
 
@@ -406,8 +405,8 @@ the index itself, so nothing in the frame carries an index line.
 
 | Not built | Why |
 |---|---|
-| **Review surface** — diff list, file tree, approve/reject, reject-with-reason | Off in the GUI as S2, and there is no terminal equivalent worth writing. `git diff` is the review path, and the edit tools already write session baselines for it. A TUI copy would put a surface the product removed back in front of the user |
-| **Docs surface** — tree, viewer, find, search, editor | Off in the GUI as S5. Not replaced. The agent still reads and edits docs through the existing tools; a human reads them in their editor |
+| **Review surface** — diff list, file tree, approve/reject, reject-with-reason | Removed from the GUI, and there is no terminal equivalent worth writing. `git diff` is the review path. A TUI copy would put a surface the product removed back in front of the user |
+| **Docs surface** — tree, viewer, find, search, editor | Removed from the GUI and not replaced. The agent still reads and edits docs through the shell; a human reads them in their editor |
 | **In-app file preview** (`FilePreview` dialog) | The GUI needs a second destination so a path can render inside the app. `/open` has one destination — the editor — so there is no dialog to reproduce |
 | In-terminal markdown editor | Roadmap non-goal: "not a code editor" |
 | Clipboard image paste, drag-and-drop | No terminal protocol worth the complexity. Paths only, through `/attach`. Pasting *text* does work: see [the keyboard model](#keyboard-model) |
@@ -1271,7 +1270,7 @@ collapsed directories, docs-tray width, UI scale.
    process lifecycle. Process placement stays **D3** and this page does not
    reopen it.
 3. **A new crate now.** Rejected, above. A feature gate isolates the dependency
-   without moving code, and the promotion path is intact when the M8 binary
+   without moving code, and the promotion path is intact when a headless binary
    arrives.
 4. **Component architecture, with a trait per widget holding its own state.**
    Rejected. Immediate-mode rendering wants a pure `view`; interior mutability

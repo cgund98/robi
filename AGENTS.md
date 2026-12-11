@@ -3,10 +3,9 @@
 Robi is a desktop coding assistant: a Rust core that runs an agent loop against a
 local workspace, and a Solid front end that renders the conversation.
 
-Start with [docs/src/roadmap.md](docs/src/roadmap.md) for what ships and in what order.
-The design for the current milestone is
-[docs/src/design/providers/providers-streaming.md](docs/src/design/providers/providers-streaming.md); the loop
-it drives — the transcript types, the four traits, and the turn state machine — is
+Start with [docs/src/roadmap.md](docs/src/roadmap.md) for the design doc of each
+area and what is left to build. The loop — the transcript types, the four traits,
+and the turn state machine — is
 [docs/src/design/core/agent-loop.md](docs/src/design/core/agent-loop.md).
 
 ## Layout
@@ -21,8 +20,8 @@ direction. Promote it to a real crate later only when there is a reason — see
 | `crates/robi-core` | crate | The agent loop: transcript, tool trait and registry, approval state, events. No I/O |
 | `crates/robi` | crate | The implementations that do I/O. Depends on `robi-core` |
 | `src-tauri` | crate | The Tauri app: commands, IPC, wiring. Depends on `robi` |
-| `src` | — | Solid + TypeScript front end |
-| `docs` | — | The mdBook: guides, concepts, reference, and the internal design docs |
+| `src` | Solid + TypeScript front end |
+| `docs` | The mdBook: guides, concepts, reference, and the internal design docs |
 
 Arrows point at the dependency, and the direction never reverses:
 
@@ -34,34 +33,32 @@ graph LR
 
 ### Modules inside `crates/robi`
 
-Add the directory when its milestone starts, not before.
+Add a directory when its first code lands, not before.
 
 The crate root is `agent/`, `domain/`, `adapters/`, and `web_api/`. Turn I/O lives under `agent/`.
 
-| Module | Milestone | Role |
-|--------|-----------|------|
-| `agent/providers/` | M1 | Model clients, streaming, retries |
-| `domain/` | M2 | Chat session models, repository traits, and services. No I/O |
-| `adapters/` | M2 | SQLite behind those traits, and the settings files. A keychain can replace the secret backend later |
-| `bootstrap/` | M2 | Shared app state, bind, and router for `robi-api` and the Tauri process |
-| `web_api/` | M2 | Local Axum routes, DTOs, and OpenAPI |
-| `agent/tools/` | M3 | Built-in tools. The shell is the only read and edit interface; `grant`, `retrieve`, `skill`, `delegate`, and the web tools sit beside it |
-| `agent/workspace/` | M3 | Root resolution, path confinement, policy |
-| `agent/skills/` | M8 | Skill scan, catalog, and `/id` loads. See [docs/src/design/reach/skills.md](docs/src/design/reach/skills.md) |
-| `agent/mcp/` | M8 | MCP host: server config, connections, and remote tools. See [docs/src/design/reach/mcp.md](docs/src/design/reach/mcp.md) |
-| `agent/forge/` | — | Forges for a worktree's branch: the `Forge` trait, remote parsing, the `gh auth token` lookup, and the GitHub client. Depends on nothing in `worktree/`. See [docs/src/design/workspace/change-requests.md](docs/src/design/workspace/change-requests.md) |
-| `agent/compress/` | M9 | Tool-output compression and the original store |
-| `tui/` | T0 | Terminal front end and the `robi` binary, behind `--features tui`. A surface, not a milestone: same services as `web_api`, no HTTP. See [docs/src/design/shell/tui.md](docs/src/design/shell/tui.md) |
+| Module | Role |
+|--------|------|
+| `agent/providers/` | Model clients, streaming, retries |
+| `domain/` | Chat session models, repository traits, and services. No I/O |
+| `adapters/` | SQLite behind those traits, and the settings files. A keychain can replace the secret backend later |
+| `bootstrap/` | Shared app state, bind, and router for `robi-api` and the Tauri process |
+| `web_api/` | Local Axum routes, DTOs, and OpenAPI |
+| `agent/tools/` | Built-in tools. The shell is the only read and edit interface; `grant`, `retrieve`, `skill`, `delegate`, and the web tools sit beside it |
+| `agent/workspace/` | Root resolution, path confinement, policy |
+| `agent/skills/` | Skill scan, catalog, and `/id` loads. See [docs/src/design/reach/skills.md](docs/src/design/reach/skills.md) |
+| `agent/mcp/` | MCP host: server config, connections, and remote tools. See [docs/src/design/reach/mcp.md](docs/src/design/reach/mcp.md) |
+| `agent/forge/` | Forges for a worktree's branch: the `Forge` trait, remote parsing, the `gh auth token` lookup, and the GitHub client. Depends on nothing in `worktree/`. See [docs/src/design/workspace/change-requests.md](docs/src/design/workspace/change-requests.md) |
+| `agent/compress/` | Tool-output compression and the original store |
+| `tui/` | Terminal front end and the `robi` binary, behind `--features tui`. A surface: same services as `web_api`, no HTTP. See [docs/src/design/shell/tui.md](docs/src/design/shell/tui.md) |
 
 Inside `crates/robi`, `web_api` and `adapters` depend on `domain`, and `domain`
 depends on neither. `bootstrap` is the composition root both processes call. Schema,
 routes, and the chat session lifecycle are in
 [docs/src/design/persistence/persistence.md](docs/src/design/persistence/persistence.md).
 
-`crates/robi-lsp` was once the likely first split, because a JSON-RPC client is
-large and optional. M7 is gone, so the first real split is `crates/robi-cli` for
-headless mode (M8), and it is the evidence this layout works: a new binary with
-no code moved.
+The likely first split is a `crates/robi-cli` for headless mode, and it is the
+evidence this layout works: a new binary with no code moved.
 
 ## The crate boundary is the contract
 
@@ -184,7 +181,7 @@ builds the mdBook, the same steps as the Pages workflow. Keep the jobs and the
   nothing depends on `src-tauri`.
 - **Documentation is part of the change.** A change to behavior, a default, a
   limit, or an interface updates the matching page under `docs/src/` in the same
-  change. The table in the roadmap lists which page each feature needs.
+  change. The table in the roadmap lists which page owns each area.
 - **Every page is listed in `docs/src/SUMMARY.md`.** A page that is not in the
   summary does not render in the book.
 - **A design doc names its category.** Design docs live under

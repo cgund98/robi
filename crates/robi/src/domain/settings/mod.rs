@@ -4,6 +4,7 @@
 //! live in `web_api`.
 
 pub mod editor;
+pub mod hide;
 pub mod keys;
 pub mod mechanism;
 pub mod open_command;

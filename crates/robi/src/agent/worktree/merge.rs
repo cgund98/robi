@@ -1045,6 +1045,9 @@ impl Worktrees {
             ));
         }
         let path_entries = self.setting(keys::PATH_ENTRIES).await.unwrap_or_default();
+        let login_path = blocking(|| Ok(crate::agent::sandbox::login_path()))
+            .await
+            .unwrap_or_default();
         let env = setup::environment(&setup::Environment {
             home: &self.home,
             root: &ctx.root,
@@ -1053,6 +1056,7 @@ impl Worktrees {
             session: ctx.chat.id,
             pass_env: &table.pass_env,
             path_entries: &path_entries,
+            login_path: &login_path,
         });
         let log = Log::for_worktree(&ctx.tree);
         log.section("merge check").await;

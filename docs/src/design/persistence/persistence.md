@@ -1,19 +1,17 @@
 # Persistence
 
 This page defines how Robi stores chat sessions and their messages, and how a
-local HTTP API lists and edits chat sessions. It is the design doc for the
-chat-session half of **M2**
-in the [roadmap](../../roadmap.md). Read it before writing code in
+local HTTP API lists and edits chat sessions. Read it before writing code in
 `crates/robi::{domain,adapters,web_api}`.
 
 ## What this page does not cover
 
 | Topic | Where it belongs |
 |---|---|
-| The `MessageStore` trait, and emit-after-persist | [agent-loop.md](../core/agent-loop.md) (M0) |
-| How a submitted instruction is serialized and interrupted | [chat-runtime.md](../shell/chat-runtime.md) (M2) |
+| The `MessageStore` trait, and emit-after-persist | [agent-loop.md](../core/agent-loop.md) |
+| How a submitted instruction is serialized and interrupted | [chat-runtime.md](../shell/chat-runtime.md) |
 | IPC between the loop and the desktop UI | [events-sse.md](../shell/events-sse.md) |
-| Chat rendering | `docs/src/design/shell/chat-ui.md` (M2) |
+| Chat rendering | `docs/src/design/shell/chat-ui.md` |
 | API keys and other settings | This page, under [Settings](#settings). They do not go in this database. A later `SettingsStore` can keep secrets in the OS keychain |
 | Where the app's home directory lives | Settings use `~/.robi`. The database file stays on `ROBI_DATABASE_URL` |
 | The title: naming it from the first message, and the fallback after a completed turn | [chat-runtime.md](../shell/chat-runtime.md). This page fixes that the title starts unset, and that a later write does not replace one already stored |
@@ -77,8 +75,7 @@ graph LR
   `export-openapi` prints the spec.
 
 `ChatSessionRepository` is the metadata port. `SqliteMessageStore` is
-`MessageStore` on the same pool. The trait keeps the two synchronous methods
-from M0. Those two call `block_in_place` and `block_on` on the multi-thread
+`MessageStore` on the same pool. The trait keeps its two synchronous methods. Those two call `block_in_place` and `block_on` on the multi-thread
 runtime. `message` is a keyed read of one row.
 
 The process is single-user and binds a loopback address. There is no account
@@ -507,7 +504,7 @@ rules are in [events-sse.md](../shell/events-sse.md).
   a row marked `deleting_at` that the next start finishes. Blob removal is best
   effort: a failure is reported as a warning on `robi.session.v1.deleted` or
   logged, and the row is still deleted. Plan directories are **not**
-  session data: since S9 they live in the workspace at `.robi/plans/<name>/`
+  session data: they live in the workspace at `.robi/plans/<name>/`
   and outlive the session that wrote them.
 - `last_used_at` does not move on rename. A title edit is not use.
 - In-memory pools (tests) skip WAL. File pools set it. Shared-cache memory is

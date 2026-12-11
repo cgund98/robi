@@ -1,7 +1,6 @@
 # Web tools
 
-This page defines `web_search` and `web_fetch`. It is the design for the web
-tools in [M8](../../roadmap.md) of the roadmap. Which modes register them is in
+This page defines `web_search` and `web_fetch`. Which modes register them is in
 [agent-modes.md](../core/agent-modes.md). The approval card the loop already shows is
 in [chat-ui.md](../shell/chat-ui.md). The session column that remembers a fetch host is
 in [persistence.md](../persistence/persistence.md).
@@ -11,9 +10,9 @@ in [persistence.md](../persistence/persistence.md).
 | Topic | Where it belongs |
 |---|---|
 | Path grants and the file filter | [path-rules.md](path-rules.md) |
-| Shell network | [shell-tool.md](shell-tool.md). A command that needs the network still uses `network: unrestricted` |
+| Shell network | [sandbox.md](sandbox.md#network). A command that needs the network still uses `network: unrestricted` |
 | Child agents | [subagents.md](../core/subagents.md). Explore and general do not register these tools |
-| Compressing a large result | Not designed yet; see [roadmap](../../roadmap.md) M9. These tools already cap what they return |
+| Compressing a large result | Not designed yet; see [roadmap](../../roadmap.md#tool-output-compression). These tools already cap what they return |
 
 ## Problem
 

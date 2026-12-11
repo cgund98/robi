@@ -104,6 +104,12 @@ pub const PATH_ALLOW_READ: &str = "path_allow_read";
 /// A line may start with `~/`. Not a secret. Absent adds nothing.
 pub const PATH_ALLOW_WRITE: &str = "path_allow_write";
 
+/// Newline-separated paths and patterns denied to every session, for read and
+/// write. A line starting with `/` or `~/` is a literal path; any other line is
+/// a hide pattern such as `*.secret` (see [`super::hide`]). Not a secret.
+/// Absent adds nothing.
+pub const PATH_DENY: &str = "path_deny";
+
 /// Newline-separated directories appended to the sandbox `PATH`.
 /// Each one is also a read allow. A line may start with `~/`. Not a secret.
 pub const PATH_ENTRIES: &str = "path_entries";
@@ -530,6 +536,7 @@ pub fn known_setting(key: &str) -> Option<KnownSetting> {
         | PATH_ALLOW_READ
         | PATH_ALLOW_WRITE
         | PATH_ENTRIES
+        | PATH_DENY
         | EDITOR
         | FILE_OPEN_COMMAND => Some(KnownSetting {
             secret: false,

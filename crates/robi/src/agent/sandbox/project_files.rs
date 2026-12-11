@@ -1,14 +1,22 @@
-//! The `[files]` table of `.robi/sandbox.toml`.
+//! The `[files]` and `[paths]` tables of `.robi/sandbox.toml`.
 //!
-//! A project names the floor files its sandboxed commands may see
-//! (`allow_read`, `allow_write`) and extra files they may not (`hide`). The table
-//! applies under every mechanism: the entries become path rules, and Seatbelt,
-//! bubblewrap, the container, and the read tools' `PathFilter` all build from
-//! those.
+//! `[files]` names the floor files a project's sandboxed commands may see
+//! (`allow_read`, `allow_write`) and extra files they may not (`hide`). A `hide`
+//! entry with `*` or `?` is a hide pattern (see
+//! [`crate::domain::settings::hide`]), which joins the floor; any other entry is
+//! a literal path, hidden in every session.
 //!
-//! The file is written by whoever wrote the repository, so the two allow lists
-//! need the user's approval on top of `sandbox_project_files`. [`Resolved::digest`]
-//! is what the approval records.
+//! `[paths]` is the project layer of the global `path_allow_read`,
+//! `path_allow_write`, and `path_entries` settings, added to them.
+//!
+//! Both apply under every mechanism: the entries become path rules, and
+//! Seatbelt, bubblewrap, the container, and the read tools' `PathFilter` all
+//! build from those.
+//!
+//! The file is written by whoever wrote the repository, so everything that
+//! widens the sandbox (the `[files]` allow lists and all of `[paths]`) needs the
+//! user's approval on top of `sandbox_project_files`. [`Resolved::digest`] is
+//! what the approval records. Hiding narrows, and needs none.
 //!
 //! Filesystem work: callers run [`load`] on the blocking pool.
 
@@ -19,6 +27,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use super::container::config::PROJECT_FILE;
+use crate::domain::settings::hide::{self, HidePattern};
 
 /// What `[files]` may say. A typo is an error, not a silent no-op.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
@@ -32,12 +41,41 @@ pub struct FilesTable {
     pub hide: Vec<String>,
 }
 
-/// The file as this module reads it: only `[files]`. The container settings own
-/// the other fields and check them in `container::config`.
+/// What `[paths]` may say: values like the global path settings, one per item.
+/// A relative path is from the workspace root; `~/` is the home directory.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PathsTable {
+    /// Added to `path_allow_read`.
+    #[serde(default)]
+    pub allow_read: Vec<String>,
+    /// Added to `path_allow_write`.
+    #[serde(default)]
+    pub allow_write: Vec<String>,
+    /// Added to `path_entries`: appended to `PATH`, and readable.
+    #[serde(default)]
+    pub entries: Vec<String>,
+}
+
+impl PathsTable {
+    fn is_empty(&self) -> bool {
+        self.allow_read.is_empty() && self.allow_write.is_empty() && self.entries.is_empty()
+    }
+
+    /// One list as the newline-separated value the global setting would hold.
+    pub fn lines(values: &[String]) -> String {
+        values.join("\n")
+    }
+}
+
+/// The file as this module reads it: `[files]` and `[paths]`. The container
+/// settings own the other fields and check them in `container::config`.
 #[derive(Debug, Default, Deserialize)]
 struct ProjectFile {
     #[serde(default)]
     files: FilesTable,
+    #[serde(default)]
+    paths: PathsTable,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -52,6 +90,10 @@ pub enum FilesError {
     Outside(String),
     #[error("[files] cannot open `{0}` for write: it is under .git")]
     GitWrite(String),
+    #[error("[files] hide: {0}")]
+    Hide(String),
+    #[error("[paths] entry `{0}` must be a single non-empty path")]
+    Path(String),
 }
 
 /// One validated entry, as a path relative to the canonical workspace.
@@ -83,6 +125,10 @@ pub struct Resolved {
     pub allow_read: Vec<Entry>,
     pub allow_write: Vec<Entry>,
     pub hide: Vec<Entry>,
+    /// The `hide` entries written as patterns.
+    pub hide_patterns: Vec<HidePattern>,
+    /// `[paths]`, trimmed and de-duplicated. Applies only once approved.
+    pub paths: PathsTable,
     /// The allow lists as declared, before existence is checked. The digest and
     /// the approval card are built from these, so creating a listed file later
     /// does not ask again.
@@ -91,15 +137,17 @@ pub struct Resolved {
 }
 
 impl Resolved {
-    /// Whether the table widens the sandbox at all.
-    pub fn opens_files(&self) -> bool {
-        !self.declared_read.is_empty() || !self.declared_write.is_empty()
+    /// Whether the file widens the sandbox at all, and so needs approval.
+    pub fn widens(&self) -> bool {
+        !self.declared_read.is_empty() || !self.declared_write.is_empty() || !self.paths.is_empty()
     }
 
     /// SHA-256 of the canonical workspace and the sorted allow entries.
     ///
     /// An edit that adds, removes, or changes the mode of an entry changes it.
-    /// `hide` is not part of it: narrowing needs no approval.
+    /// `hide` is not part of it: narrowing needs no approval. `[paths]` lines
+    /// exist only when the table has entries, so a digest approved before the
+    /// table existed still matches.
     pub fn digest(&self, workspace: &Path) -> String {
         let mut lines: Vec<String> = self
             .declared_read
@@ -109,6 +157,24 @@ impl Resolved {
                 self.declared_write
                     .iter()
                     .map(|path| format!("write {path}")),
+            )
+            .chain(
+                self.paths
+                    .allow_read
+                    .iter()
+                    .map(|path| format!("path-read {path}")),
+            )
+            .chain(
+                self.paths
+                    .allow_write
+                    .iter()
+                    .map(|path| format!("path-write {path}")),
+            )
+            .chain(
+                self.paths
+                    .entries
+                    .iter()
+                    .map(|path| format!("path-entry {path}")),
             )
             .collect();
         lines.sort();
@@ -124,8 +190,10 @@ impl Resolved {
 
     /// The text of the approval card.
     pub fn approval_reason(&self) -> String {
-        let mut out =
-            format!("This workspace's {PROJECT_FILE} opens files the sandbox normally hides:");
+        let mut out = format!("This workspace's {PROJECT_FILE} widens the sandbox:");
+        if !self.declared_read.is_empty() || !self.declared_write.is_empty() {
+            out.push_str("\nIt opens files the sandbox normally hides:");
+        }
         for path in &self.declared_read {
             if !self.declared_write.contains(path) {
                 out.push_str(&format!("\n  read        {path}"));
@@ -133,6 +201,18 @@ impl Resolved {
         }
         for path in &self.declared_write {
             out.push_str(&format!("\n  read/write  {path}"));
+        }
+        if !self.paths.is_empty() {
+            out.push_str("\nIt adds paths to the sandbox:");
+        }
+        for path in &self.paths.allow_read {
+            out.push_str(&format!("\n  read        {path}"));
+        }
+        for path in &self.paths.allow_write {
+            out.push_str(&format!("\n  read/write  {path}"));
+        }
+        for path in &self.paths.entries {
+            out.push_str(&format!("\n  PATH        {path}"));
         }
         out
     }
@@ -148,11 +228,33 @@ pub fn load(workspace: &Path) -> Result<Option<Resolved>, FilesError> {
     };
     let file: ProjectFile =
         toml::from_str(&text).map_err(|err| FilesError::Parse(err.to_string()))?;
-    let table = file.files;
-    if table == FilesTable::default() {
+    if file.files == FilesTable::default() && file.paths.is_empty() {
         return Ok(None);
     }
-    resolve(workspace, &table).map(Some)
+    let mut resolved = resolve(workspace, &file.files)?;
+    resolved.paths = resolve_paths(&file.paths)?;
+    Ok(Some(resolved))
+}
+
+/// Trims and de-duplicates `[paths]`. The values resolve later, the way the
+/// global settings do, against the session's root and home.
+pub fn resolve_paths(table: &PathsTable) -> Result<PathsTable, FilesError> {
+    let clean = |values: &[String]| -> Result<Vec<String>, FilesError> {
+        let mut out = Vec::new();
+        for raw in values {
+            let value = raw.trim();
+            if value.is_empty() || value.contains(['\n', '\r']) {
+                return Err(FilesError::Path(raw.clone()));
+            }
+            push_unique(&mut out, value.to_owned());
+        }
+        Ok(out)
+    };
+    Ok(PathsTable {
+        allow_read: clean(&table.allow_read)?,
+        allow_write: clean(&table.allow_write)?,
+        entries: clean(&table.entries)?,
+    })
 }
 
 /// Validates every entry against the workspace.
@@ -183,6 +285,14 @@ pub fn resolve(workspace: &Path, table: &FilesTable) -> Result<Resolved, FilesEr
         push_unique(&mut resolved.declared_write, declared);
     }
     for raw in &table.hide {
+        if hide::is_pattern(raw) {
+            if let Some(pattern) = HidePattern::parse(raw).map_err(FilesError::Hide)? {
+                if !resolved.hide_patterns.contains(&pattern) {
+                    resolved.hide_patterns.push(pattern);
+                }
+            }
+            continue;
+        }
         let declared = normalise(raw)?;
         if let Some(entry) = entry(&root, &declared)? {
             resolved.hide.push(entry);
@@ -384,7 +494,7 @@ mod tests {
         assert!(resolved.allow_read.is_empty());
         assert!(resolved.hide.is_empty());
         // Creating the file later must not ask again.
-        assert!(resolved.opens_files());
+        assert!(resolved.widens());
         let before = resolved.digest(&root);
         write(&root, ".env.local", "A=1\n");
         let after = resolve(&root, &table(&[".env.local"], &[], &["seed.sql"])).unwrap();
@@ -427,6 +537,105 @@ mod tests {
         assert!(reason.contains("read        .env.example"), "{reason}");
         assert!(reason.contains("read/write  .env.local"), "{reason}");
         assert!(!reason.contains("read        .env.local"), "{reason}");
+    }
+
+    #[test]
+    fn a_hide_glob_is_a_pattern_and_any_other_entry_stays_literal() {
+        let root = scratch_dir("files-hide-patterns");
+        write(&root, "config/dev.key", "k");
+        write(&root, "seed.sql", "rows");
+        let resolved = resolve(
+            &root,
+            &table(
+                &[],
+                &[],
+                &[
+                    "*.secret",
+                    "**/application.properties",
+                    "config/dev.key",
+                    "seed.sql",
+                ],
+            ),
+        )
+        .unwrap();
+        let sources: Vec<&str> = resolved
+            .hide_patterns
+            .iter()
+            .map(|pattern| pattern.source.as_str())
+            .collect();
+        assert_eq!(sources, vec!["*.secret", "**/application.properties"]);
+        let literal: Vec<&str> = resolved
+            .hide
+            .iter()
+            .map(|entry| entry.relative.as_str())
+            .collect();
+        assert_eq!(literal, vec!["config/dev.key", "seed.sql"]);
+        // Hiding narrows: no approval.
+        assert!(!resolved.widens());
+        // An allow is still literal.
+        assert!(resolve(&root, &table(&["*.secret"], &[], &[])).is_err());
+        let error = resolve(&root, &table(&[], &[], &["/etc/*.conf"])).unwrap_err();
+        assert!(matches!(error, FilesError::Hide(_)), "{error}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_paths_table_parses_and_needs_approval() {
+        let root = scratch_dir("files-paths");
+        write(
+            &root,
+            PROJECT_FILE,
+            "[paths]\nallow_read = [\"~/.m2/repository\", \" ../protos \"]\nentries = [\"tools/bin\"]\n",
+        );
+        let resolved = load(&root).unwrap().unwrap();
+        assert_eq!(
+            resolved.paths.allow_read,
+            vec!["~/.m2/repository".to_owned(), "../protos".to_owned()]
+        );
+        assert_eq!(resolved.paths.entries, vec!["tools/bin".to_owned()]);
+        assert!(resolved.widens());
+        let reason = resolved.approval_reason();
+        assert!(reason.contains("read        ~/.m2/repository"), "{reason}");
+        assert!(reason.contains("PATH        tools/bin"), "{reason}");
+        assert!(!reason.contains("opens files"), "{reason}");
+
+        write(&root, PROJECT_FILE, "[paths]\nallow = [\"x\"]\n");
+        assert!(matches!(load(&root), Err(FilesError::Parse(_))));
+        write(&root, PROJECT_FILE, "[paths]\nentries = [\"  \"]\n");
+        assert!(matches!(load(&root), Err(FilesError::Path(_))));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_paths_table_changes_the_digest_and_its_absence_keeps_the_old_one() {
+        let root = Path::new("/work");
+        let files = resolve(root, &table(&[".env.local"], &[], &[])).unwrap();
+        let before = files.digest(root);
+        let mut with_paths = files.clone();
+        with_paths.paths = resolve_paths(&PathsTable {
+            entries: vec!["tools/bin".to_owned()],
+            ..PathsTable::default()
+        })
+        .unwrap();
+        assert_ne!(with_paths.digest(root), before);
+        let mut as_read = files.clone();
+        as_read.paths = resolve_paths(&PathsTable {
+            allow_read: vec!["tools/bin".to_owned()],
+            ..PathsTable::default()
+        })
+        .unwrap();
+        assert_ne!(as_read.digest(root), with_paths.digest(root));
+        // The format a stored approval was made with: the workspace, then one
+        // line per entry. A `[files]`-only list keeps it.
+        let mut hasher = Sha256::new();
+        hasher.update(b"/work\nread .env.local");
+        assert_eq!(before, hex(&hasher.finalize()));
+        assert_eq!(
+            resolve(root, &table(&[".env.local"], &[], &["*.secret"]))
+                .unwrap()
+                .digest(root),
+            before
+        );
     }
 
     #[test]

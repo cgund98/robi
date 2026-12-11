@@ -25,6 +25,7 @@
 
 - [Tools](reference/tools.md)
 - [Configuration](reference/configuration.md)
+- [sandbox.toml](reference/sandbox-toml.md)
 - [File locations](reference/file-locations.md)
 - [HTTP API](reference/http-api.md)
 - [State specs](reference/state-specs.md)
@@ -32,7 +33,6 @@
 # Project internals
 
 - [Roadmap](roadmap.md)
-- [Streamlining roadmap](streamlining.md)
 - [Design docs]()
     - [Core]()
         - [The agent loop](design/core/agent-loop.md)
@@ -55,8 +55,10 @@
     - [Tools]()
         - [Path rules and grants](design/tools/path-rules.md)
         - [Shell tool](design/tools/shell-tool.md)
-        - [Container sandbox](design/tools/container-sandbox.md)
-        - [MicroVM sandbox](design/tools/microvm-sandbox.md)
+        - [Sandboxing](design/tools/sandbox.md)
+            - [OS sandbox](design/tools/os-sandbox.md)
+            - [Container sandbox](design/tools/container-sandbox.md)
+            - [MicroVM sandbox](design/tools/microvm-sandbox.md)
         - [Web tools](design/tools/web-tools.md)
     - [Workspace]()
         - [Context and compaction](design/workspace/context-management.md)

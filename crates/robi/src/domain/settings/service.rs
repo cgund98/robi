@@ -149,6 +149,10 @@ impl SettingsService {
                 )));
             }
         }
+        if key == keys::PATH_DENY {
+            crate::domain::settings::hide::parse_deny_lines(&value)
+                .map_err(ServiceError::BadRequest)?;
+        }
         if key == keys::SANDBOX_RUNTIME && !is_container_name(&value) {
             return Err(ServiceError::BadRequest(format!(
                 "{key} must be a runtime name, got {value}"
@@ -584,6 +588,27 @@ mod tests {
         assert_eq!(
             error,
             ServiceError::BadRequest("file_open_command must contain {file_path}".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn path_deny_takes_paths_and_patterns_and_refuses_a_bad_line() {
+        let service = service();
+        service
+            .set(
+                keys::PATH_DENY,
+                "*.secret\napplication.properties\n~/work/keys\n/etc/app.conf\n".into(),
+                false,
+            )
+            .await
+            .unwrap();
+        let error = service
+            .set(keys::PATH_DENY, "*.secret\n/etc/*.conf".into(), false)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, ServiceError::BadRequest(message) if message.contains("/etc/*.conf")),
+            "{error:?}"
         );
     }
 }

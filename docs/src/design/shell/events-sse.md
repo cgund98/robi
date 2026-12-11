@@ -5,8 +5,7 @@ emits a core `Event` on `EventSink`. `crates/robi` wraps that event in a
 CloudEvents envelope, fans it out in process, and writes the envelope as JSON
 on `GET /api/v1/events/stream`. The Solid shell opens one `EventSource`.
 
-This page is the design for **event delivery** in **M2** of the
-[roadmap](../../roadmap.md). It settles the "events out" half of decision **D1**:
+This page is the design for **event delivery**. It settles the "events out" half of decision **D1**:
 the desktop shell receives loop events over HTTP SSE on `robi-api`, not over
 Tauri events. Commands (send a message, settle an approval) stay HTTP as
 [chat-runtime.md](chat-runtime.md) and [persistence.md](../persistence/persistence.md) already
@@ -17,11 +16,11 @@ describe them. Process placement of the loop (in-process vs. sidecar) is
 
 | Topic | Where it belongs |
 |---|---|
-| The `Event` enum and emit-after-persist | [agent-loop.md](../core/agent-loop.md) (M0) |
-| Provider SSE into the model client | [providers-streaming.md](../providers/providers-streaming.md) (M1) |
-| Who may call `user_input`, interrupt, approval refusal | [chat-runtime.md](chat-runtime.md) (M2) |
-| Message REST and the transcript snapshot | [persistence.md](../persistence/persistence.md) (M2) |
-| Streaming caret, scroll-lock, tool-card layout | `docs/src/design/shell/chat-ui.md` (M2) |
+| The `Event` enum and emit-after-persist | [agent-loop.md](../core/agent-loop.md) |
+| Provider SSE into the model client | [providers-streaming.md](../providers/providers-streaming.md) |
+| Who may call `user_input`, interrupt, approval refusal | [chat-runtime.md](chat-runtime.md) |
+| Message REST and the transcript snapshot | [persistence.md](../persistence/persistence.md) |
+| Streaming caret, scroll-lock, tool-card layout | `docs/src/design/shell/chat-ui.md` |
 | In-process loop vs. sidecar, command IPC | The [roadmap](../../roadmap.md) decision table, D3 |
 
 ```mermaid

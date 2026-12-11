@@ -59,5 +59,5 @@ feature-specific behavior.
 ## Removing a surface
 
 Delete it: the route, the components, the store, and the tests go together, and
-`git log` has them if the surface comes back. M11 first shipped each removal
-behind a flag in `src/app/surfaces.ts`, then deleted the flags with the code.
+`git log` has them if the surface comes back. Do not hide a removed surface
+behind a flag.

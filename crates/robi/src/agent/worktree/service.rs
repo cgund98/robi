@@ -1034,7 +1034,11 @@ impl Worktrees {
 
         // A tracked file on the floor is visible here and the harness says so
         // once, rather than hiding what the repository already committed.
-        match git::tracked_floor_files(&path).await {
+        let hide = crate::domain::settings::hide::parse_deny_lines_lenient(
+            &self.setting(keys::PATH_DENY).await.unwrap_or_default(),
+        )
+        .patterns;
+        match git::tracked_floor_files(&path, &hide).await {
             Ok(files) if !files.is_empty() => {
                 tracing::info!(%session, files = ?files, "worktree holds tracked floor files")
             }
@@ -1074,6 +1078,9 @@ impl Worktrees {
         let log = Log::for_worktree(&path);
         let host_on = self.setting(keys::WORKTREE_HOST_SETUP).await != Some("off".to_owned());
         let path_entries = self.setting(keys::PATH_ENTRIES).await.unwrap_or_default();
+        let login_path = blocking(|| Ok(crate::agent::sandbox::login_path()))
+            .await
+            .unwrap_or_default();
         let env = setup::environment(&setup::Environment {
             home: &self.home,
             root: workspace_root,
@@ -1082,6 +1089,7 @@ impl Worktrees {
             session,
             pass_env: &table.pass_env,
             path_entries: &path_entries,
+            login_path: &login_path,
         });
 
         // `include` copies before any setup, so a setup step can adjust what it
@@ -1226,6 +1234,11 @@ impl Worktrees {
         let toolchain = blocking(move || Ok(crate::agent::sandbox::toolchain_reads(&home)))
             .await
             .map_err(|err| format!("toolchain: {err}"))?;
+        let deny = deny_lines(
+            &self.home,
+            &self.setting(keys::PATH_DENY).await.unwrap_or_default(),
+        )
+        .await;
         let profile = Profile {
             sandboxed: true,
             write: WriteAccess::ReadWrite,
@@ -1249,8 +1262,12 @@ impl Worktrees {
             protected_write_files: Vec::new(),
             protected_read_dirs: Vec::new(),
             protected_write_dirs: Vec::new(),
-            deny_reads: Vec::new(),
-            deny_writes: Vec::new(),
+            // `path_deny`'s literal paths, as for every session.
+            deny_reads: deny.paths.clone(),
+            deny_writes: deny.paths,
+            // `path_deny`'s patterns, for the main checkout: the tree's own floor
+            // is open, and a pattern anchored to the tree names nothing outside it.
+            hide_patterns: deny.patterns,
         };
         let project_files_on = self
             .setting(keys::SANDBOX_PROJECT_FILES)
@@ -1427,6 +1444,9 @@ impl Worktrees {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let path_entries = self.setting(keys::PATH_ENTRIES).await.unwrap_or_default();
+        let login_path = blocking(|| Ok(crate::agent::sandbox::login_path()))
+            .await
+            .unwrap_or_default();
         let env = setup::environment(&setup::Environment {
             home: &self.home,
             root: workspace_root,
@@ -1435,6 +1455,7 @@ impl Worktrees {
             session: SessionId::new(),
             pass_env: &table.pass_env,
             path_entries: &path_entries,
+            login_path: &login_path,
         });
         Some(Teardown {
             commands: teardown.commands(),
@@ -1675,6 +1696,36 @@ pub(super) async fn remove_sidecars(worktree: &Path) {
 }
 
 /// Run blocking filesystem work off the async workers, flattening both errors.
+/// `path_deny`, with its literal paths absolute and canonical.
+struct Deny {
+    paths: Vec<PathBuf>,
+    patterns: Vec<crate::domain::settings::hide::HidePattern>,
+}
+
+async fn deny_lines(home: &Path, value: &str) -> Deny {
+    let lines = crate::domain::settings::hide::parse_deny_lines_lenient(value);
+    let home = home.to_path_buf();
+    let raw = lines.paths;
+    let paths = blocking(move || {
+        Ok(raw
+            .iter()
+            .map(|line| {
+                let path = match line.strip_prefix("~/") {
+                    Some(rest) => home.join(rest),
+                    None => PathBuf::from(line),
+                };
+                path.canonicalize().unwrap_or(path)
+            })
+            .collect())
+    })
+    .await
+    .unwrap_or_default();
+    Deny {
+        paths,
+        patterns: lines.patterns,
+    }
+}
+
 pub(super) async fn blocking<T, F>(work: F) -> Result<T, String>
 where
     T: Send + 'static,
