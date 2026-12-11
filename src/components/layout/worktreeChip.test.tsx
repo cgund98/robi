@@ -140,7 +140,7 @@ describe('WorktreeChip', () => {
     expect(container.textContent).toBe('')
   })
 
-  it('opens a menu with the path, base, and change counts', async () => {
+  it('opens a short menu: the branch and change counts, no path, base, or log', async () => {
     vi.mocked(getWorktree).mockResolvedValue(detail)
     const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
     const trigger = container.querySelector<HTMLButtonElement>('[data-testid="worktree-chip"]')!
@@ -151,31 +151,42 @@ describe('WorktreeChip', () => {
     const menu = document.querySelector('[data-testid="worktree-menu"]')
     expect(menu).not.toBeNull()
     const text = menu!.textContent ?? ''
-    expect(text).toContain('/work/app/.robi/worktrees/0193ab12')
-    expect(text).toContain('origin/main @ abcdef01')
-    expect(text).toContain('2 commits on the branch, 1 uncommitted file')
-    expect(text).toContain('0193ab12.log')
+    expect(text).toContain('robi/fix-login-0193ab12')
+    // Short in the menu; the panel spells the counts out.
+    expect(text).toContain('2 commits · 1 uncommitted')
+    expect(text).not.toContain('/work/app/.robi/worktrees/0193ab12')
+    expect(text).not.toContain('origin/main @ abcdef01')
+    expect(text).not.toContain('0193ab12.log')
     const copies = [...menu!.querySelectorAll('[aria-label^="Copy"]')].map((item) =>
       item.getAttribute('aria-label')
     )
-    expect(copies).toEqual(['Copy branch', 'Copy path', 'Copy base commit', 'Copy setup log'])
+    expect(copies).toEqual(['Copy branch'])
+    // The sidebar has the worktrees list; the menu does not repeat it.
+    expect(menuItem(menu as HTMLElement, 'Worktrees…')).toBeUndefined()
     expect(getWorktree).toHaveBeenCalledWith('s1')
   })
 
-  it('opens the worktrees list and the merge dialog from the menu', async () => {
+  it('asks the window bar for the environment panel from More details', async () => {
+    vi.mocked(getWorktree).mockResolvedValue(detail)
+    const opened: string[] = []
+    const container = mount(() => (
+      <WorktreeChip sessionId="s1" worktree={worktree()} onDetails={() => opened.push('panel')} />
+    ))
+    const menu = openMenu(container)
+    await settle()
+    choose(menuItem(menu, 'More details')!)
+    await settle()
+    expect(opened).toEqual(['panel'])
+  })
+
+  it('opens the merge dialog from the menu', async () => {
     vi.mocked(getWorktree).mockResolvedValue(detail)
     const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
-    let menu = openMenu(container)
+    const menu = openMenu(container)
     await settle()
-    choose(menuItem(menu, 'Merge…')!)
+    choose(menuItem(menu, 'Merge')!)
     await settle()
     expect(worktrees.mergeSessionId).toBe('s1')
-
-    menu = openMenu(container)
-    await settle()
-    choose(menuItem(menu, 'Worktrees…')!)
-    await settle()
-    expect(worktrees.listOpen).toBe(true)
   })
 
   it('renames the branch from the menu', async () => {
@@ -184,7 +195,7 @@ describe('WorktreeChip', () => {
     const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
     const menu = openMenu(container)
     await settle()
-    choose(menuItem(menu, 'Rename branch…')!)
+    choose(menuItem(menu, 'Rename branch')!)
     await settle()
     const input = document.querySelector<HTMLInputElement>('[data-testid="rename-branch-input"]')!
     expect(input.value).toBe('robi/fix-login-0193ab12')
@@ -207,7 +218,7 @@ describe('WorktreeChip', () => {
     const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
     const menu = openMenu(container)
     await settle()
-    choose(menuItem(menu, 'Rename branch…')!)
+    choose(menuItem(menu, 'Rename branch')!)
     await settle()
     const input = document.querySelector<HTMLInputElement>('[data-testid="rename-branch-input"]')!
     input.value = 'ENG-9'
@@ -227,8 +238,8 @@ describe('WorktreeChip', () => {
     ))
     const menu = openMenu(container)
     await settle()
-    expect(menuItem(menu, 'Merge…')).toBeDefined()
-    expect(menuItem(menu, 'Rename branch…')).toBeUndefined()
+    expect(menuItem(menu, 'Merge')).toBeDefined()
+    expect(menuItem(menu, 'Rename branch')).toBeUndefined()
   })
 
   it('dims a removed tree and explains it in the tooltip', async () => {
@@ -243,8 +254,8 @@ describe('WorktreeChip', () => {
     expect(trigger.getAttribute('title')).toBe('removed after 15 days idle')
     const menu = openMenu(container)
     await settle()
-    expect(menuItem(menu, 'Merge…')).toBeUndefined()
-    expect(menuItem(menu, 'Worktrees…')).toBeDefined()
+    expect(menuItem(menu, 'Merge')).toBeUndefined()
+    expect(menuItem(menu, 'More details')).toBeDefined()
     expect(getWorktree).not.toHaveBeenCalled()
   })
 
@@ -257,6 +268,10 @@ describe('WorktreeChip', () => {
       const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree({ state })} />)
       const menu = openMenu(container)
       await settle()
+      // One row: the label and, beside it, the chevron to the other apps.
+      const chevron = menu.querySelector('[data-testid="open-in-more"]')!
+      expect(chevron.getAttribute('aria-label')).toBe('Open in another app')
+      expect(chevron.parentElement).toBe(menuItem(menu, 'Open in Zed')!.parentElement)
       choose(menuItem(menu, 'Open in Zed')!)
       await settle()
       expect(openInEditor).toHaveBeenCalledWith({ workspaceId: 'w1', sessionId: 's1' })

@@ -89,8 +89,8 @@ refusal on its first sandboxed command instead.
 ## Sandbox status
 
 The window bar shows the sandbox the open chat runs in, on the left after the
-title: `OS`, `Container`, `MicroVM`, or `Default` while nothing is stored. It is
-read-only. The tooltip says where the value came from, `override` or `default`,
+title: `OS`, `Container`, `MicroVM`, or `Default` while nothing is stored. The
+value cannot be changed; a click opens the environment panel. The tooltip says where the value came from, `override` or `default`,
 and that a different sandbox means a new chat: the VM's disk, the container's
 caches, and the egress grant belong to one mechanism, so `PATCH` does not accept
 the field.
@@ -450,19 +450,33 @@ the row's message, such as `merged into main at 4f1c2ab`, or "Worktree removed;
 sending another message recreates it" when there is none.
 
 The branch, with a chevron after it that turns over while open, is the trigger of the **environment menu**, a Kobalte dropdown. It
-shows the state, then the branch, the path on disk, and the base as
-`<base ref> @ <short sha>`. Opening it reads `GET /chat_sessions/{id}/worktree`
-again, so it also shows how many commits the branch has and how many files are
-uncommitted; the counts change as the agent works, and the setup log path once a
-log exists. A stored message (a failure, or a skipped step) follows in muted
-text. The branch, path, base, and log rows each end in a clipboard button that
-copies the value (the full base SHA for the base) and shows a check for a moment
-without closing the menu. Below a rule, **Worktrees…** opens the worktrees
-dialog, **Merge…** opens the merge dialog while the tree is `ready` and no merge
-runs, then **Open in Zed** (named for the resolved editor) opens the session's
-folder, and **Open in…** lists the other detected editors and **Reveal in
-Finder**. A removed or merged tree has no path row, no counts, and no
-**Merge…**; its open items open the main checkout, because the tree is gone. A
+is the short version: the state, the branch with a clipboard button that copies
+it and shows a check for a moment without closing the menu, and, read from
+`GET /chat_sessions/{id}/worktree` on each open, the change counts on one line,
+`2 commits · 1 uncommitted`. A stored message (a failure, or a skipped
+step) follows in muted text. Below a rule, **More details**, with a chevron at its
+right edge, opens the
+environment panel, **Merge** opens the merge dialog while the tree is `ready`
+and no merge runs, **Rename branch** follows it unless the branch existed before
+the session, and the last row opens the tree. That row is split: **Open in Zed**
+(named for the resolved editor) opens the session's folder, and a chevron at its
+right edge opens, on hover, a submenu with the other detected editors and
+**Reveal in Finder**. The menu has no worktrees-list item; the sidebar's
+**Worktrees** row is that entry. A removed or merged tree has no counts and no
+**Merge**; its open items open the main checkout, because the tree is gone.
+
+The **environment panel** (`EnvironmentPanel`) is a Kobalte dialog drawn as a
+sheet from the right edge, full height, sliding in unless reduced motion is on.
+The window bar owns it, so the chip's **More details** and a click on the sandbox
+chip open the same one, for a session with a worktree or without. It lists the
+sandbox first, with a muted line saying where the value came from, as the sandbox
+chip's tooltip does. Then, for a worktree session, the branch, the path on disk
+(while a tree is on disk), the base as `<base ref> @ <short sha>`, the change
+counts, and the setup log path once a log exists, then the stored message. A
+session in the workspace root shows **Worktree** `None` instead, with the row's
+reason or "This chat works in the workspace root." Every row but the counts has a clipboard button;
+the base's copies the full SHA. It is mounted while open, so each open reads the
+counts again. Escape, the close button, or a click outside closes it. A
 session in the workspace root has no menu, so the bar shows a `CodeBracket`
 button after **No worktree** that opens the workspace root the same way.
 
@@ -627,7 +641,7 @@ changes. A session row whose worktree holds a tree shows a small branch mark
 after the title, `--ink-faint` once removed, and the branch is in the row's
 tooltip.
 
-The row, the chip's **Worktrees…**, and **Manage worktrees** under a send
+The row and **Manage worktrees** under a send
 refused for the cap (any error naming `worktree_max_per_workspace`) open one
 Kobalte dialog. Its header reads `5 of 8 worktrees · Idle trees are removed
 after 14 days`, or `Idle trees are kept` when `worktree_idle_days` is `0`. Each

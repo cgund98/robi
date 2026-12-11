@@ -221,7 +221,7 @@ typed name and sets the source to `user`. It runs the checks above, refuses a
 name that is already a local branch, and is allowed only while the tree is
 `ready`, no merge is stored, the session is idle, and the branch has no
 upstream. An `existing` branch is refused. The window bar's branch menu has
-**Rename branch…**; the terminal has `/branch <name>`.
+**Rename branch**; the terminal has `/branch <name>`.
 
 A generated name is `<prefix><short session id>` when the tree is made. When the session's first
 title is written, the branch is renamed once to

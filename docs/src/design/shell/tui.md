@@ -375,7 +375,7 @@ the index itself, so nothing in the frame carries an index line.
 | `robi` workspace argument | `robi [PATH]`, the working directory by default; a path with no workspace is a prompt, not a fallback |
 | `ErrorNotices`, the API health row | status strip above the composer: `! <error>`, `! health: …`, `sending…`, `stopping…` |
 | MCP marks in the overflow menu | one word on the header's right, left of the branch: `MCP Online` / `MCP Failed` (per-server detail later) |
-| `WorktreeChip` in the window bar | the header's right edge: the Powerline branch glyph (U+E0A0) and the branch, muted while the tree is made or waits, the header's ink when ready, `--danger` when setup failed, absent in the workspace root. The desktop environment menu (path, base, change counts) has no terminal equivalent yet |
+| `WorktreeChip` in the window bar | the header's right edge: the Powerline branch glyph (U+E0A0) and the branch, muted while the tree is made or waits, the header's ink when ready, `--danger` when setup failed, absent in the workspace root. The desktop environment menu and panel (sandbox, path, base, change counts) have no terminal equivalent yet |
 | `SandboxChip` in the window bar | the header's left, after the session title: `os`, `container`, `microvm`, or `default` while nothing is stored. Absent on the landing page, where the choice is a draft, not a fact |
 | `WorktreeStatus` above the composer | an approval or failure card in place of the composer, with `a` / `s` or `r` / `c` |
 | `WorktreeSetupItem` in the transcript | a band after the last message while the tree is made: `Running worktree setup · <phase>`, then `$ <command>  (1/2)`; the strip keeps `Setting up worktree · 0:42` |

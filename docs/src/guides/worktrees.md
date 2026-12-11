@@ -80,7 +80,7 @@ setting to `0` to keep idle trees.
 
 ## Merging
 
-**Merge…** in the worktrees list or the branch chip's menu opens the merge
+**Merge…** in the worktrees list, or **Merge** in the branch chip's menu, opens the merge
 dialog; in the terminal, type `/merge` or `/merge <branch>`. Pick the target
 branch: it starts on the branch your main checkout has checked out, and you can
 type another, such as `feature/ENG-123`. A name that does not exist is created,
@@ -204,7 +204,7 @@ match the whole name. Nothing is created when a name is refused, and the
 composer keeps your message.
 
 To rename a branch later, open the branch menu in the window bar and choose
-**Rename branch…**, or run `/branch ENG-123` in the terminal. That works until
+**Rename branch**, or run `/branch ENG-123` in the terminal. That works until
 the branch has been pushed, and not for a branch that existed before the chat.
 
 ## When a session uses the workspace root
