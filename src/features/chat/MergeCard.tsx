@@ -1,4 +1,12 @@
-import { createResource, createSignal, For, Match, Show, Switch } from 'solid-js'
+import {
+  createEffect,
+  createResource,
+  createSignal,
+  Match,
+  onCleanup,
+  Show,
+  Switch
+} from 'solid-js'
 
 import type { Worktree } from '../../api/sessions'
 import {
@@ -12,6 +20,8 @@ import {
   type MergeStatus
 } from '../../api/worktrees'
 import { worktrees } from '../../state/worktreeStore'
+import { ConflictPanel, type ConflictAction } from '../worktrees/ConflictPanel'
+import { plural } from '../worktrees/worktreeText'
 import { announceSync } from '../../state/statusNotes'
 import styles from './WorktreeStatus.module.css'
 
@@ -56,15 +66,35 @@ export function MergeCard(props: MergeCardProps) {
       }
     }
   )
-  const [busy, setBusy] = createSignal(false)
+  const [pending, setPending] = createSignal<ConflictAction | null>(null)
+  const busy = () => pending() !== null
   const [error, setError] = createSignal<string | null>(null)
   const [asked, setAsked] = createSignal(false)
   const [copied, setCopied] = createSignal<string | null>(null)
 
   const current = () => (target() ? (status.latest ?? null) : null)
+  const conflicted = () => {
+    const merge = current()
+    return merge?.status === 'conflicted' ? merge : null
+  }
+  // The branch chip marks a conflict from the store, and the panel follows it.
+  createEffect(() => {
+    // Nothing read yet for this merge: keep what the action that started it
+    // recorded, so a panel it opened stays open.
+    if (status.loading || (target() && !status.latest)) {
+      return
+    }
+    worktrees.noteMergeStatus(props.sessionId, current(), false)
+  })
+  onCleanup(() => worktrees.noteMergeStatus(props.sessionId, null, false))
+  const panelOpen = () => worktrees.conflictSessionId === props.sessionId
 
-  const run = async (action: () => Promise<MergeStatus>, fallback: string) => {
-    setBusy(true)
+  const run = async (
+    action: () => Promise<MergeStatus>,
+    fallback: string,
+    what: ConflictAction
+  ) => {
+    setPending(what)
     setError(null)
     try {
       const next = await action()
@@ -79,12 +109,12 @@ export function MergeCard(props: MergeCardProps) {
       setError(errorText(err, fallback))
       void refetch()
     } finally {
-      setBusy(false)
+      setPending(null)
     }
   }
 
   const ask = async (kind: MergeAsk) => {
-    setBusy(true)
+    setPending({ kind: 'ask' })
     setError(null)
     try {
       await askAgentToMerge(props.sessionId, kind)
@@ -93,15 +123,40 @@ export function MergeCard(props: MergeCardProps) {
     } catch (err) {
       setError(errorText(err, 'The message to the agent was refused'))
     } finally {
-      setBusy(false)
+      setPending(null)
     }
   }
 
   const side = (path: string, which: MergeSide) =>
-    run(() => takeMergeSide(props.sessionId, path, which), 'Could not keep that version')
+    run(() => takeMergeSide(props.sessionId, path, which), 'Could not keep that version', {
+      kind: 'side',
+      path,
+      side: which
+    })
+  // One side for every conflicting file, a file at a time; the last answer is
+  // the status.
+  const allSides = (which: MergeSide) =>
+    run(
+      async () => {
+        let next = conflicted()!
+        for (const path of [...next.files]) {
+          next = await takeMergeSide(props.sessionId, path, which)
+          mutate(next)
+          if (next.status !== 'conflicted') {
+            break
+          }
+        }
+        return next
+      },
+      'Could not keep that version',
+      { kind: 'all', side: which }
+    )
   const proceed = (landAnyway = false) =>
-    run(() => continueMerge(props.sessionId, landAnyway), 'The merge could not continue')
-  const abort = () => run(() => abortMerge(props.sessionId), 'The merge could not be aborted')
+    run(() => continueMerge(props.sessionId, landAnyway), 'The merge could not continue', {
+      kind: 'continue'
+    })
+  const abort = () =>
+    run(() => abortMerge(props.sessionId), 'The merge could not be aborted', { kind: 'abort' })
 
   const copy = (key: string, text: string) => {
     void navigator.clipboard.writeText(text).then(() => {
@@ -135,61 +190,25 @@ export function MergeCard(props: MergeCardProps) {
 
   return (
     <Switch>
-      <Match when={current()?.status === 'conflicted' && current()}>
+      <Match when={conflicted()}>
         {(merge) => (
           <section class={styles.card} data-testid="merge-conflict">
             <h3 class={styles.titleWarn}>
               {sync() ? 'Sync conflict' : 'Merge conflict'}
               {rebaseStep()}
             </h3>
-            <Show
-              when={sync()}
-              fallback={
-                <p class={styles.lede}>
-                  Merging <code>{props.worktree.branch}</code> into <code>{target()}</code> stopped
-                  in the worktree. Nothing in the main checkout changed.
-                </p>
-              }
-            >
-              <p class={styles.lede} data-testid="sync-conflict">
-                Rebasing <code>{props.worktree.branch}</code> onto <code>{target()}</code> stopped
-                in the worktree. Continue finishes the sync; nothing lands anywhere.
-              </p>
-            </Show>
-            <ul class={styles.files}>
-              <For each={merge().files}>
-                {(path) => (
-                  <li class={styles.fileRow}>
-                    <code class={styles.filePath}>{path}</code>
-                    <button
-                      type="button"
-                      class={styles.secondary}
-                      disabled={busy()}
-                      onClick={() => void side(path, 'session')}
-                    >
-                      Keep the session's
-                    </button>
-                    <button
-                      type="button"
-                      class={styles.secondary}
-                      disabled={busy()}
-                      onClick={() => void side(path, 'target')}
-                    >
-                      {sync() ? "Keep the base's" : "Keep the target's"}
-                    </button>
-                  </li>
-                )}
-              </For>
-            </ul>
-            <p class={styles.note}>
-              Or resolve it yourself in <code>{props.worktree.path}</code>{' '}
-              <button
-                type="button"
-                class={styles.link}
-                onClick={() => copy('path', props.worktree.path)}
-              >
-                {copied() === 'path' ? 'Copied' : 'Copy path'}
-              </button>
+            <p class={styles.lede}>
+              {plural(merge().files.length, 'file conflicts', 'files conflict')}{' '}
+              {sync() ? (
+                <>
+                  rebasing onto <code>{target()}</code>.
+                </>
+              ) : (
+                <>
+                  merging into <code>{target()}</code>.
+                </>
+              )}{' '}
+              Nothing in the main checkout changed.
             </p>
             <AskedNote />
             <Errors />
@@ -213,12 +232,30 @@ export function MergeCard(props: MergeCardProps) {
               <button
                 type="button"
                 class={styles.primary}
-                disabled={busy()}
-                onClick={() => void ask('resolve')}
+                onClick={() => worktrees.openConflicts(props.sessionId)}
+                data-testid="merge-solve"
               >
-                Ask the agent to resolve
+                Solve conflict…
               </button>
             </div>
+            <Show when={panelOpen()}>
+              <ConflictPanel
+                sessionId={props.sessionId}
+                worktree={props.worktree}
+                target={target() ?? ''}
+                sync={sync()}
+                merge={merge()}
+                pending={pending()}
+                error={error()}
+                asked={asked()}
+                onSide={(path, which) => void side(path, which)}
+                onAllSides={(which) => void allSides(which)}
+                onContinue={() => void proceed()}
+                onAbort={() => void abort()}
+                onAsk={() => void ask('resolve')}
+                onClose={() => worktrees.closeConflicts()}
+              />
+            </Show>
           </section>
         )}
       </Match>

@@ -411,6 +411,41 @@ async fn a_conflict_stops_in_the_tree_and_lands_once_resolved() {
     );
 }
 
+/// The agent's resolution reaches past the conflicted file: a caller it
+/// fixed and a test it added land with the merge, not left behind unstaged.
+#[tokio::test]
+async fn a_resolution_that_edits_other_files_lands_whole() {
+    let (root, worktrees, session, tree) = ready("merge-conflict-wide").await;
+    commit(&tree, "a.txt", "session\n", "session edit");
+    commit(&tree, "c.txt", "caller\n", "caller");
+    commit(&root, "a.txt", "host\n", "host edit");
+    let status = worktrees
+        .merge_start(session, options(None, true))
+        .await
+        .unwrap();
+    assert!(
+        matches!(status, MergeStatus::Conflicted { .. }),
+        "{status:?}"
+    );
+
+    std::fs::write(tree.join("a.txt"), "both\n").unwrap();
+    std::fs::write(tree.join("c.txt"), "caller, updated\n").unwrap();
+    std::fs::write(tree.join("d.txt"), "a new test\n").unwrap();
+    let status = worktrees.merge_continue(session, false).await.unwrap();
+    assert!(matches!(status, MergeStatus::Merged { .. }), "{status:?}");
+    for (file, text) in [
+        ("a.txt", "both\n"),
+        ("c.txt", "caller, updated\n"),
+        ("d.txt", "a new test\n"),
+    ] {
+        assert_eq!(
+            std::fs::read_to_string(root.join(file)).unwrap(),
+            text,
+            "{file}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn taking_one_side_resolves_a_file() {
     let (root, worktrees, session, _tree) = ready("merge-side").await;

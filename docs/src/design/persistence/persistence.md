@@ -157,6 +157,24 @@ One row per pull request a session opened or linked, from
 Indexes: a unique `(session_id)` where `state` is `draft` or `open`, so a session
 has at most one open request, and `(session_id, created_at DESC)`.
 
+#### change_request_feedback
+
+What the user did with each review item, from
+`0014_change_request_feedback.sql`. An item with no row, or with a row for an
+older `updated_at`, counts as new. See
+[change-requests.md](../workspace/change-requests.md#review-feedback).
+
+| Column | Type | Notes |
+|---|---|---|
+| `change_request_id` | `TEXT NOT NULL` | References `change_requests(id)` `ON DELETE CASCADE` |
+| `feedback_id` | `TEXT NOT NULL` | The forge item's id: a thread node id, `comment:<id>`, `review:<id>`, `check:<id>`, or `status:<context>` |
+| `updated_at` | `TEXT NOT NULL` | The item's last change on the forge when it was handled |
+| `disposition` | `TEXT NOT NULL` | `sent` or `dismissed` |
+| `decided_at` | `TEXT NOT NULL` | RFC 3339 |
+
+Primary key: `(change_request_id, feedback_id)`. Handling an item again replaces
+its row.
+
 Index: `(workspace_id, last_used_at DESC, id DESC)`.
 
 `chat_messages` is the transcript. `SqliteMessageStore` reads and writes it.

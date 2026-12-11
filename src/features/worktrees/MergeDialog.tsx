@@ -1,5 +1,6 @@
 import { Dialog } from '@kobalte/core/dialog'
 import { createResource, createSignal, For, onCleanup, Show } from 'solid-js'
+import { Busy } from '../../components/ui/Spinner'
 
 import {
   commitWorktree,
@@ -210,6 +211,7 @@ function MergeForm(props: { sessionId: string; onChanged: (sessionId: string) =>
         setResult(status)
       } else {
         worktrees.closeMerge()
+        worktrees.noteMergeStatus(props.sessionId, status)
       }
     } catch (err) {
       setError(errorText(err, 'The merge did not start'))
@@ -237,7 +239,7 @@ function MergeForm(props: { sessionId: string; onChanged: (sessionId: string) =>
             when={data()}
             fallback={
               <p class={styles.empty}>
-                {loadError() ?? (preview.loading ? 'Reading the branch…' : '')}
+                {loadError() ?? (preview.loading ? <Busy>Reading the branch…</Busy> : '')}
               </p>
             }
           >

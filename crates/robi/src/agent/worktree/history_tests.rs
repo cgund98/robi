@@ -706,3 +706,89 @@ async fn changing_the_base_to_an_unknown_branch_is_refused() {
         .unwrap_err();
     assert!(err.to_string().contains("not a branch"), "{err}");
 }
+
+/// What an agent does when it resolves a conflict: it edits the marked file,
+/// and often others too (a call site, a formatter run, a new test). Continue
+/// stages all of it, as `git add` by hand would.
+#[tokio::test]
+async fn continue_stages_the_agents_other_edits_too() {
+    use crate::agent::worktree::merge::MergeStatus;
+    let (worktrees, session, tree, other) = with_origin("history-sync-agent-edits").await;
+    std::fs::write(tree.join("a.txt"), "mine\n").unwrap();
+    std::fs::write(tree.join("c.txt"), "a caller\n").unwrap();
+    worktrees
+        .commit_changes(session, commit("Mine"))
+        .await
+        .unwrap();
+    push_upstream(&other, "a.txt", "theirs\n");
+
+    worktrees.sync_start(session).await.unwrap();
+    std::fs::write(tree.join("a.txt"), "both\n").unwrap();
+    std::fs::write(tree.join("b.txt"), "a new test\n").unwrap();
+    std::fs::write(tree.join("c.txt"), "a caller, updated\n").unwrap();
+    let status = worktrees.merge_continue(session, false).await.unwrap();
+    assert!(matches!(status, MergeStatus::Synced { .. }), "{status:?}");
+    assert_eq!(out(&tree, &["status", "--porcelain"]), "");
+    assert_eq!(out(&tree, &["show", "HEAD:b.txt"]), "a new test");
+    assert_eq!(out(&tree, &["show", "HEAD:c.txt"]), "a caller, updated");
+}
+
+/// A conflict resolved by deleting the file: `git add <path>` refuses a path
+/// that is gone, so the deletion is staged as one.
+#[tokio::test]
+async fn continue_stages_a_conflicted_file_the_agent_deleted() {
+    use crate::agent::worktree::merge::MergeStatus;
+    let (worktrees, session, tree, other) = with_origin("history-sync-agent-delete").await;
+    std::fs::write(tree.join("a.txt"), "mine\n").unwrap();
+    worktrees
+        .commit_changes(session, commit("Mine"))
+        .await
+        .unwrap();
+    push_upstream(&other, "a.txt", "theirs\n");
+
+    worktrees.sync_start(session).await.unwrap();
+    std::fs::remove_file(tree.join("a.txt")).unwrap();
+    let status = worktrees.merge_continue(session, false).await.unwrap();
+    assert!(matches!(status, MergeStatus::Synced { .. }), "{status:?}");
+    assert_eq!(out(&tree, &["status", "--porcelain"]), "");
+}
+
+/// The agent kept the base's side whole, so the session's commit has nothing
+/// left: the rebase drops it rather than stopping on "No changes".
+#[tokio::test]
+async fn continue_drops_a_commit_the_resolution_emptied() {
+    use crate::agent::worktree::merge::MergeStatus;
+    let (worktrees, session, tree, other) = with_origin("history-sync-agent-empty").await;
+    std::fs::write(tree.join("a.txt"), "mine\n").unwrap();
+    worktrees
+        .commit_changes(session, commit("Mine"))
+        .await
+        .unwrap();
+    push_upstream(&other, "a.txt", "theirs\n");
+
+    worktrees.sync_start(session).await.unwrap();
+    std::fs::write(tree.join("a.txt"), "theirs\n").unwrap();
+    let status = worktrees.merge_continue(session, false).await.unwrap();
+    assert!(matches!(status, MergeStatus::Synced { .. }), "{status:?}");
+    assert_eq!(out(&tree, &["status", "--porcelain"]), "");
+}
+
+/// The agent ran `git add` itself, against the instruction: nothing is left
+/// unmerged, and Continue still finishes.
+#[tokio::test]
+async fn continue_finishes_after_the_agent_staged_the_files_itself() {
+    use crate::agent::worktree::merge::MergeStatus;
+    let (worktrees, session, tree, other) = with_origin("history-sync-agent-added").await;
+    std::fs::write(tree.join("a.txt"), "mine\n").unwrap();
+    worktrees
+        .commit_changes(session, commit("Mine"))
+        .await
+        .unwrap();
+    push_upstream(&other, "a.txt", "theirs\n");
+
+    worktrees.sync_start(session).await.unwrap();
+    std::fs::write(tree.join("a.txt"), "both\n").unwrap();
+    out(&tree, &["add", "a.txt"]);
+    let status = worktrees.merge_continue(session, false).await.unwrap();
+    assert!(matches!(status, MergeStatus::Synced { .. }), "{status:?}");
+}

@@ -10,7 +10,7 @@ import { RenameBranchDialog } from '../../features/worktrees/RenameBranchDialog'
 import { ChangeBaseDialog } from '../../features/worktrees/ChangeBaseDialog'
 import { CommitDialog, type CommitDialogMode } from '../../features/worktrees/CommitDialog'
 import { syncWorktree, undoSquash } from '../../api/worktrees'
-import { getChangeRequest, pushBranch } from '../../api/changeRequests'
+import { getChangeRequest, type ChangeRequestStatus } from '../../api/changeRequests'
 import { changeRequests } from '../../state/changeRequestStore'
 import { announceSync } from '../../state/statusNotes'
 import {
@@ -18,6 +18,8 @@ import {
   type ChangeRequestDialogMode
 } from '../../features/worktrees/ChangeRequestDialog'
 import { ForcePushDialog } from '../../features/worktrees/ForcePushDialog'
+import { PushDialog } from '../../features/worktrees/PushDialog'
+import { Spinner } from '../ui/Spinner'
 import { Check, ChevronDown, ChevronRight, Clipboard, GitBranch } from '../ui/icons'
 import styles from './WorktreeChip.module.css'
 
@@ -65,8 +67,17 @@ export function WorktreeChip(props: WorktreeChipProps) {
   const [committing, setCommitting] = createSignal<CommitDialogMode | null>(null)
   const [requesting, setRequesting] = createSignal<ChangeRequestDialogMode | null>(null)
   const [rebasing, setRebasing] = createSignal(false)
+  const [pushing, setPushing] = createSignal(false)
   // Git's words from a push refused as not a fast-forward.
   const [forcing, setForcing] = createSignal<string | null | undefined>(undefined)
+  // Whether the pull request dialog follows the forced push.
+  let openAfterForce = false
+  // The status a push returned, for the pull request dialog it chains into:
+  // the menu's own read is stale by then.
+  const [pushedStatus, setPushedStatus] = createSignal<ChangeRequestStatus | null>(null)
+  // A menu action running behind the closed menu (sync, undo squash): the
+  // chip shows a spinner and its words until it answers.
+  const [working, setWorking] = createSignal<string | null>(null)
   onMount(() => editors.ensure())
   // Read on each open: the counts change as the agent works.
   const holdsTree = () => Boolean(props.worktree && HOLDS_A_TREE.has(props.worktree.state))
@@ -116,23 +127,39 @@ export function WorktreeChip(props: WorktreeChipProps) {
     props.onChanged?.(id)
   }
 
-  const push = (id: string) =>
-    reporting(async () => {
-      const result = await pushBranch(id)
-      if (result.needs_force) {
-        setForcing(result.message ?? null)
-        return
-      }
-      changed(id)
-    }, id)
+  /** After a push landed: read the row again, then the pull request dialog if asked. */
+  const pushed = (id: string, status: ChangeRequestStatus, openRequest: boolean) => {
+    changed(id)
+    if (openRequest) {
+      setPushedStatus(status)
+      setRequesting('open')
+    }
+  }
 
   // Sync and undo answer at once; a conflict shows as the merge card above
   // the composer once the row is read again.
-  const act = (id: string, action: () => Promise<unknown>) =>
-    reporting(async () => {
-      await action()
-      changed(id)
+  const act = (id: string, label: string, action: () => Promise<unknown>) => {
+    setWorking(label)
+    void reporting(async () => {
+      try {
+        await action()
+        changed(id)
+      } finally {
+        setWorking(null)
+      }
     }, id)
+  }
+  // A merge or sync that stopped on a conflict: the chip carries a yellow dot
+  // and the menu leads with Solve conflict.
+  const conflict = () =>
+    Boolean(
+      props.sessionId &&
+      props.worktree?.merge_target &&
+      worktrees.merges[props.sessionId]?.status === 'conflicted'
+    )
+  // The menu's reads, in flight: the Git submenu says so above its items,
+  // whose counts and hints wait on them.
+  const reading = () => detail.loading || remote.loading
 
   const copy = (key: string, text: string) => {
     void navigator.clipboard.writeText(text).then(() => {
@@ -159,12 +186,20 @@ export function WorktreeChip(props: WorktreeChipProps) {
           <DropdownMenu open={open()} onOpenChange={setOpen}>
             <DropdownMenu.Trigger
               class={`${styles.trigger} ${tone(worktree().state)}`}
-              aria-label={`Environment: branch ${worktree().branch}, ${STATE_LABEL[worktree().state]}`}
-              title={holdsTree() ? undefined : (worktree().message ?? GONE_HINT)}
+              aria-label={`Environment: branch ${worktree().branch}, ${STATE_LABEL[worktree().state]}${
+                conflict() ? ', conflict to solve' : ''
+              }`}
+              title={working() ?? (holdsTree() ? undefined : (worktree().message ?? GONE_HINT))}
+              aria-busy={working() ? 'true' : undefined}
               data-testid="worktree-chip"
             >
-              <GitBranch size={13} aria-hidden="true" />
+              <Show when={working()} fallback={<GitBranch size={13} aria-hidden="true" />}>
+                <Spinner />
+              </Show>
               <span class={styles.name}>{worktree().branch}</span>
+              <Show when={conflict()}>
+                <span class={styles.attention} data-testid="worktree-conflict-dot" />
+              </Show>
               <ChevronDown size={11} class={styles.chevron} aria-hidden="true" />
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
@@ -180,6 +215,14 @@ export function WorktreeChip(props: WorktreeChipProps) {
                   copied={copied() === 'branch'}
                   onCopy={() => copy('branch', worktree().branch)}
                 />
+                <Show when={!detail() && detail.loading}>
+                  <div class={styles.field} data-testid="worktree-reading">
+                    <span class={styles.label}>Changes</span>
+                    <span class={styles.valueReading}>
+                      <Spinner /> Reading…
+                    </span>
+                  </div>
+                </Show>
                 <Show when={detail()}>
                   {(info) => (
                     <Field
@@ -194,6 +237,21 @@ export function WorktreeChip(props: WorktreeChipProps) {
                 </Show>
 
                 <DropdownMenu.Separator class={styles.separator} />
+                <Show when={conflict() && props.sessionId ? props.sessionId : null}>
+                  {(id) => (
+                    <DropdownMenu.Item
+                      class={`${styles.item} ${styles.withChevron} ${styles.urgent}`}
+                      onSelect={() => worktrees.openConflicts(id())}
+                      data-testid="worktree-solve-conflict"
+                    >
+                      <span class={styles.urgentLabel}>
+                        <span class={styles.attention} aria-hidden="true" />
+                        Solve conflict
+                      </span>
+                      <ChevronRight size={12} aria-hidden="true" />
+                    </DropdownMenu.Item>
+                  )}
+                </Show>
                 <DropdownMenu.Item
                   class={`${styles.item} ${styles.withChevron}`}
                   onSelect={() => props.onDetails?.()}
@@ -232,6 +290,11 @@ export function WorktreeChip(props: WorktreeChipProps) {
                             class={styles.subPanel}
                             data-testid="worktree-git-menu"
                           >
+                            <Show when={reading()}>
+                              <p class={styles.reading} data-testid="worktree-git-reading">
+                                <Spinner /> Reading the branch…
+                              </p>
+                            </Show>
                             <DropdownMenu.Item
                               class={styles.item}
                               disabled={(detail()?.uncommitted ?? 0) === 0}
@@ -257,7 +320,9 @@ export function WorktreeChip(props: WorktreeChipProps) {
                             <Show when={detail()?.undo_available}>
                               <DropdownMenu.Item
                                 class={styles.item}
-                                onSelect={() => act(id(), () => undoSquash(id()))}
+                                onSelect={() =>
+                                  act(id(), 'Undoing the squash…', () => undoSquash(id()))
+                                }
                                 data-testid="worktree-undo-squash"
                               >
                                 Undo squash
@@ -265,9 +330,15 @@ export function WorktreeChip(props: WorktreeChipProps) {
                             </Show>
                             <DropdownMenu.Item
                               class={styles.item}
-                              onSelect={() =>
-                                act(id(), async () => announceSync(await syncWorktree(id())))
-                              }
+                              onSelect={() => {
+                                // Held here: the menu's accessor goes stale once it closes.
+                                const session = id()
+                                act(session, 'Syncing with the base…', async () => {
+                                  const status = await syncWorktree(session)
+                                  announceSync(status)
+                                  worktrees.noteMergeStatus(session, status)
+                                })
+                              }}
                               data-testid="worktree-sync"
                             >
                               Sync with base
@@ -284,10 +355,10 @@ export function WorktreeChip(props: WorktreeChipProps) {
                               class={styles.item}
                               disabled={Boolean(pushHint())}
                               title={pushHint()}
-                              onSelect={() => push(id())}
+                              onSelect={() => setPushing(true)}
                               data-testid="worktree-push"
                             >
-                              {remote()?.ahead ? `Push (${remote()?.ahead})` : 'Push'}
+                              {remote()?.ahead ? `Push (${remote()?.ahead})…` : 'Push…'}
                             </DropdownMenu.Item>
                             <Show when={!openRequest()}>
                               <DropdownMenu.Item
@@ -387,13 +458,34 @@ export function WorktreeChip(props: WorktreeChipProps) {
             mode={committing() ?? 'commit'}
             onClose={() => setCommitting(null)}
             onChanged={changed}
+            offerPush={remote()?.remote !== null}
+            onCommitted={(pushNext) => pushNext && setPushing(true)}
+          />
+        )}
+      </Show>
+      <Show when={pushing() && props.sessionId ? props.sessionId : null}>
+        {(id) => (
+          <PushDialog
+            sessionId={id()}
+            onClose={() => setPushing(false)}
+            onPushed={(status, openRequest) => {
+              // Read the id before closing: the closed Show has no value.
+              const sessionId = id()
+              setPushing(false)
+              pushed(sessionId, status, openRequest)
+            }}
+            onNeedsForce={(message, openRequest) => {
+              setPushing(false)
+              openAfterForce = openRequest
+              setForcing(message)
+            }}
           />
         )}
       </Show>
       <Show
         when={
-          requesting() && props.sessionId && remote()
-            ? { id: props.sessionId, status: remote()! }
+          requesting() && props.sessionId && (pushedStatus() ?? remote())
+            ? { id: props.sessionId, status: (pushedStatus() ?? remote())! }
             : null
         }
       >
@@ -402,7 +494,10 @@ export function WorktreeChip(props: WorktreeChipProps) {
             sessionId={target().id}
             mode={requesting() ?? 'open'}
             status={target().status}
-            onClose={() => setRequesting(null)}
+            onClose={() => {
+              setRequesting(null)
+              setPushedStatus(null)
+            }}
             onChanged={() => changed(target().id)}
           />
         )}
@@ -414,8 +509,11 @@ export function WorktreeChip(props: WorktreeChipProps) {
             branch={remote()?.branch ?? props.worktree?.branch ?? ''}
             remote={remote()?.remote ?? 'origin'}
             message={forcing() ?? null}
-            onClose={() => setForcing(undefined)}
-            onPushed={() => changed(id())}
+            onClose={() => {
+              setForcing(undefined)
+              openAfterForce = false
+            }}
+            onPushed={(status) => pushed(id(), status, openAfterForce)}
           />
         )}
       </Show>

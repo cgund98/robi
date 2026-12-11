@@ -294,6 +294,18 @@ pub enum Action {
         session: SessionId,
         reference: String,
     },
+    /// `/feedback`: read the open pull request's feedback.
+    ReadFeedback { session: SessionId },
+    /// `/feedback send`: send the items to the agent as one message.
+    SendFeedback {
+        session: SessionId,
+        ids: Vec<String>,
+    },
+    /// `/feedback dismiss N…`.
+    DismissFeedback {
+        session: SessionId,
+        ids: Vec<String>,
+    },
 }
 
 /// What an effect produced.
@@ -582,6 +594,14 @@ pub enum ActionOutcome {
         title: String,
         body: String,
     },
+    /// The pull request's feedback, after a read, a send, or a dismiss.
+    Feedback {
+        session: SessionId,
+        view: crate::agent::worktree::feedback::FeedbackView,
+        /// Items sent to the agent, or dismissed, by this action.
+        sent: usize,
+        dismissed: usize,
+    },
     /// A pull request was opened or linked.
     PullRequestLinked {
         session: SessionId,
@@ -654,6 +674,9 @@ impl Action {
             Action::DraftPullRequest { .. } => "draft pull request",
             Action::OpenPullRequest { .. } => "open pull request",
             Action::LinkPullRequest { .. } => "link pull request",
+            Action::ReadFeedback { .. } => "read review feedback",
+            Action::SendFeedback { .. } => "send review feedback",
+            Action::DismissFeedback { .. } => "dismiss review feedback",
         }
     }
 
@@ -797,6 +820,17 @@ impl ActionOutcome {
             ActionOutcome::Pushed { outcome, .. } => format!("{outcome:?}"),
             ActionOutcome::PullRequestDrafted { .. } => "drafted".to_owned(),
             ActionOutcome::PullRequestLinked { number, state, .. } => format!("#{number} {state}"),
+            ActionOutcome::Feedback {
+                view,
+                sent,
+                dismissed,
+                ..
+            } => format!(
+                "#{}: {} item(s), {} new, {sent} sent, {dismissed} dismissed",
+                view.number,
+                view.items.len(),
+                view.new_count
+            ),
             ActionOutcome::Failed { message, .. } => message.clone(),
         }
     }

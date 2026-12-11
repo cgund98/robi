@@ -1,5 +1,6 @@
 import { Dialog } from '@kobalte/core/dialog'
 import { createSignal, Show } from 'solid-js'
+import { Busy } from '../../components/ui/Spinner'
 
 import { renameWorktreeBranch } from '../../api/worktrees'
 import styles from './Worktrees.module.css'
@@ -107,7 +108,9 @@ export function RenameBranchDialog(props: RenameBranchDialogProps) {
                 disabled={busy() || !name().trim()}
                 data-testid="rename-branch-submit"
               >
-                Rename
+                <Show when={busy()} fallback="Rename">
+                  <Busy>Renaming…</Busy>
+                </Show>
               </button>
             </div>
           </form>

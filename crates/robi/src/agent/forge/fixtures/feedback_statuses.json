@@ -1,0 +1,7 @@
+{
+  "state": "failure",
+  "statuses": [
+    { "context": "ci/circleci: test", "state": "failure", "description": "Your tests failed on CircleCI", "target_url": "https://circleci.com/x", "updated_at": "2026-12-09T12:02:00Z", "creator": { "login": "circleci" } },
+    { "context": "ci/circleci: lint", "state": "success", "description": "ok", "target_url": "https://circleci.com/y", "updated_at": "2026-12-09T12:02:00Z", "creator": { "login": "circleci" } }
+  ]
+}

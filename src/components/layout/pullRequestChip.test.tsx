@@ -1,3 +1,4 @@
+import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -62,7 +63,8 @@ function status(state: string): ChangeRequestStatus {
       title: 'ENG-1: Retry',
       state,
       last_synced_at: null
-    }
+    },
+    feedback_new: null
   }
 }
 
@@ -86,18 +88,33 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
+function openMenu(container: HTMLElement): HTMLElement {
+  const trigger = container.querySelector<HTMLButtonElement>('[data-testid="pull-request-chip"]')!
+  trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+  trigger.click()
+  return document.querySelector<HTMLElement>('[data-testid="pull-request-menu"]')!
+}
+
+function choose(item: HTMLElement) {
+  item.dispatchEvent(
+    new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })
+  )
+  item.dispatchEvent(
+    new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' })
+  )
+  item.click()
+}
+
 describe('PullRequestChip', () => {
   it('asks the forge once per session, then follows the frames', async () => {
     vi.mocked(refreshChangeRequest).mockResolvedValue(status('open'))
     vi.mocked(getChangeRequest).mockResolvedValue(status('merged'))
     const container = mount(() => <PullRequestChip sessionId="pr-1" worktree={worktree} />)
     await settle()
-    const link = container.querySelector<HTMLAnchorElement>('[data-testid="pull-request-chip"]')!
-    expect(link.href).toBe('https://github.com/acme/app/pull/42')
-    expect(link.textContent).toContain('#42')
-    expect(link.textContent).toContain('Open')
+    const chip = container.querySelector<HTMLButtonElement>('[data-testid="pull-request-chip"]')!
+    expect(chip.textContent).toContain('#42')
+    expect(chip.textContent).toContain('Open')
     expect(refreshChangeRequest).toHaveBeenCalledTimes(1)
-    expect(container.querySelector('[data-testid="pull-request-clean-up"]')).toBeNull()
 
     changeRequests.bump('pr-1')
     await settle()
@@ -106,14 +123,36 @@ describe('PullRequestChip', () => {
     expect(container.textContent).toContain('Merged')
   })
 
-  it('cleans up a merged one by removing the tree', async () => {
+  it('opens a menu with the title, Feedback, and a link to the forge', async () => {
+    vi.mocked(refreshChangeRequest).mockResolvedValue({ ...status('open'), feedback_new: 3 })
+    const container = mount(() => <PullRequestChip sessionId="pr-4" worktree={worktree} />)
+    await settle()
+    const badge = container.querySelector('[data-testid="pull-request-feedback-count"]')!
+    expect(badge.textContent).toBe('3')
+    const menu = openMenu(container)
+    await settle()
+    expect(menu.textContent).toContain('ENG-1: Retry')
+    expect(menu.textContent).toContain('ENG-1 into main')
+    expect(menu.querySelector('[data-testid="pull-request-feedback"]')!.textContent).toContain(
+      '3 new'
+    )
+    const link = menu.querySelector<HTMLAnchorElement>('[data-testid="pull-request-open"]')!
+    expect(link.textContent).toBe('Open in GitHub')
+    expect(link.href).toBe('https://github.com/acme/app/pull/42')
+    expect(menu.querySelector('[data-testid="pull-request-clean-up"]')).toBeNull()
+  })
+
+  it('cleans up a merged one from the menu, and offers no Feedback', async () => {
     vi.mocked(refreshChangeRequest).mockResolvedValue(status('merged'))
     const changed: string[] = []
     const container = mount(() => (
       <PullRequestChip sessionId="pr-2" worktree={worktree} onChanged={(id) => changed.push(id)} />
     ))
     await settle()
-    container.querySelector<HTMLButtonElement>('[data-testid="pull-request-clean-up"]')!.click()
+    const menu = openMenu(container)
+    await settle()
+    expect(menu.querySelector('[data-testid="pull-request-feedback"]')).toBeNull()
+    choose(menu.querySelector<HTMLElement>('[data-testid="pull-request-clean-up"]')!)
     await settle()
     expect(removeWorktree).toHaveBeenCalledWith('pr-2')
     expect(changed).toEqual(['pr-2'])
@@ -124,5 +163,45 @@ describe('PullRequestChip', () => {
     const container = mount(() => <PullRequestChip sessionId="pr-3" worktree={worktree} />)
     await settle()
     expect(container.textContent).toBe('')
+  })
+
+  it("never shows another chat's pull request while the new one is read", async () => {
+    vi.mocked(refreshChangeRequest).mockImplementation((id: string) =>
+      id === 'pr-a' ? Promise.resolve(status('open')) : new Promise(() => {})
+    )
+    const [session, setSession] = createSignal('pr-a')
+    const container = mount(() => <PullRequestChip sessionId={session()} worktree={worktree} />)
+    await settle()
+    expect(container.textContent).toContain('#42')
+    setSession('pr-b')
+    await settle()
+    expect(container.textContent).toBe('')
+  })
+
+  it('draws the last status at once on a switch back, while the read is in flight', async () => {
+    vi.mocked(refreshChangeRequest).mockImplementation((id: string) =>
+      Promise.resolve(id === 'pr-c' ? { ...status('open'), feedback_new: 2 } : status('merged'))
+    )
+    let answer: (value: ChangeRequestStatus) => void = () => {}
+    vi.mocked(getChangeRequest).mockImplementation(
+      () => new Promise((resolve) => (answer = resolve))
+    )
+    const [session, setSession] = createSignal('pr-c')
+    const container = mount(() => <PullRequestChip sessionId={session()} worktree={worktree} />)
+    await settle()
+    setSession('pr-d')
+    await settle()
+    expect(container.textContent).toContain('Merged')
+
+    setSession('pr-c')
+    await settle()
+    expect(getChangeRequest).toHaveBeenCalledWith('pr-c')
+    const chip = container.querySelector('[data-testid="pull-request-chip"]')!
+    expect(chip.textContent).toContain('Open')
+    expect(chip.textContent).toContain('2')
+
+    answer({ ...status('merged'), feedback_new: 0 })
+    await settle()
+    expect(container.textContent).toContain('Merged')
   })
 })

@@ -13,6 +13,7 @@ pub mod auth;
 #[cfg(test)]
 pub mod fake;
 pub mod github;
+mod github_feedback;
 pub mod remote;
 pub mod template;
 
@@ -79,6 +80,65 @@ pub struct NewChangeRequest {
     pub draft: bool,
 }
 
+/// What a piece of review feedback is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeedbackKind {
+    /// A conversation on a line of the diff.
+    ReviewThread,
+    /// A comment on the pull request as a whole.
+    Comment,
+    /// The text of a submitted review.
+    Review,
+    /// A failing check or commit status on the head commit.
+    Check,
+}
+
+impl FeedbackKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReviewThread => "review_thread",
+            Self::Comment => "comment",
+            Self::Review => "review",
+            Self::Check => "check",
+        }
+    }
+}
+
+/// Where a review thread sits in the diff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    pub path: String,
+    /// The first line of a multi-line comment.
+    pub start_line: Option<u64>,
+    pub line: Option<u64>,
+}
+
+/// One item of review feedback, normalised across forges. The text is
+/// written by reviewers and by CI: data to show and to quote, never an
+/// instruction to follow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Feedback {
+    /// Stable on the forge: a thread's node id, `comment:<id>`, `review:<id>`,
+    /// `check:<id>`, or `status:<context>`.
+    pub id: String,
+    pub kind: FeedbackKind,
+    pub author: String,
+    /// Markdown as written. A thread's replies follow its first comment.
+    pub body: String,
+    pub location: Option<Location>,
+    pub diff_hunk: Option<String>,
+    pub resolved: bool,
+    /// The line moved or changed since the comment.
+    pub outdated: bool,
+    /// A check's name and conclusion, such as `clippy` and `failure`.
+    pub check: Option<(String, String)>,
+    /// The CI job whose log [`Forge::check_log`] reads.
+    pub log_job: Option<u64>,
+    pub url: String,
+    /// RFC 3339. An edited comment has a new one, so it shows as new again.
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ForgeError {
     /// The token was refused, even after reading it again.
@@ -116,6 +176,13 @@ pub trait Forge: Send + Sync {
     ) -> Result<ChangeRequest, ForgeError>;
 
     async fn get(&self, project: &Project, number: u64) -> Result<ChangeRequest, ForgeError>;
+
+    /// Review threads, comments, reviews, and the failing checks on the head
+    /// commit, resolved and outdated ones included.
+    async fn feedback(&self, project: &Project, number: u64) -> Result<Vec<Feedback>, ForgeError>;
+
+    /// A CI job's whole log as text.
+    async fn check_log(&self, project: &Project, job: u64) -> Result<String, ForgeError>;
 }
 
 /// Why the pull request actions are off for a host, and the command that

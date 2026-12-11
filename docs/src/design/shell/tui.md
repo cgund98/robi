@@ -1069,12 +1069,13 @@ it is answered with a notice rather than a decision.
 | `/sync` | optional branch | — | fetch the base and rebase the branch onto it; a conflict shows the merge card, titled **Sync conflict**. `/sync main` changes the base to `main` first and moves only the commits after the old base |
 | `/push` | optional `--force` | — | push the branch. A refusal as not a fast-forward shows the force-push warning and puts `/push --force` in the field; sending it forces with `--force-with-lease` for that one push |
 | `/pr` | optional | — | alone, draft a title and body into the field as `/pr <title>` with the body on the next lines; with text, push if behind, then link the branch's open pull request or open one; `link <url or number>` links one |
+| `/feedback` | optional | — | alone, read the open pull request's review feedback and put the new items in the field, numbered, under `/feedback send`; delete the lines not to send and press Enter to send the rest to the agent as one message. `send N…` and `dismiss N…` take the last list's numbers |
 
 **Every command is a keybinding's twin, or takes an argument no key could carry.**
 A twin is the discoverable spelling of a key a reader may not know yet, and
 `state/help.rs` prints the pair. `/attach`, `/detach`, and `/open` have a `—` in
 the Key column because what they need is a path, and a keystroke has nowhere to
-put one. `/merge` and `/branch` take a branch the same way, and `/commit` and `/squash` a message. `/undo-squash`, `/sync`, `/push`, and `/pr` have no key for the reason the worktree list has none. `/worktree`, `/worktrees`, and
+put one. `/merge` and `/branch` take a branch the same way, and `/commit` and `/squash` a message. `/undo-squash`, `/sync`, `/push`, `/pr`, and `/feedback` have no key for the reason the worktree list has none. `/worktree`, `/worktrees`, and
 `/sandbox` with no argument are the exceptions: every chord worth giving them is taken, and the
 list is opened rarely enough that the command is the way in. They print no key in the menu, because `· ` with nothing after it reads as a
 column that failed to render.

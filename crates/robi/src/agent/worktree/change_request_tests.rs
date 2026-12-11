@@ -13,7 +13,9 @@ use crate::agent::forge::fake::FakeForges;
 use crate::agent::forge::{ChangeRequest, ChangeRequestState, Project, Unavailable};
 use crate::agent::worktree::service::tests::build::{git as run_git, harness, repo, row};
 use crate::agent::worktree::service::Preparation;
-use crate::domain::change_request::{ChangeRequestRecord, ChangeRequestRepository};
+use crate::domain::change_request::{
+    ChangeRequestRecord, ChangeRequestRepository, FeedbackMark, FeedbackMarks,
+};
 use crate::domain::error::ServiceError;
 
 #[derive(Default)]
@@ -74,6 +76,34 @@ impl ChangeRequestRepository for MemoryRequests {
     }
 }
 
+#[derive(Default)]
+pub(super) struct MemoryMarks {
+    rows: Mutex<Vec<(String, FeedbackMark)>>,
+}
+
+#[async_trait]
+impl FeedbackMarks for MemoryMarks {
+    async fn marks(&self, change_request_id: &str) -> Result<Vec<FeedbackMark>, ServiceError> {
+        Ok(self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(id, _)| id == change_request_id)
+            .map(|(_, mark)| mark.clone())
+            .collect())
+    }
+
+    async fn mark(&self, change_request_id: &str, mark: &FeedbackMark) -> Result<(), ServiceError> {
+        let mut rows = self.rows.lock().unwrap();
+        rows.retain(|(id, held)| {
+            !(id == change_request_id && held.feedback_id == mark.feedback_id)
+        });
+        rows.push((change_request_id.to_owned(), mark.clone()));
+        Ok(())
+    }
+}
+
 struct Setup {
     requests: ChangeRequests,
     forges: Arc<FakeForges>,
@@ -130,6 +160,7 @@ async fn setup(name: &str, forges: FakeForges) -> Setup {
     let requests = ChangeRequests::new(
         Arc::new(worktrees),
         repo,
+        Arc::new(MemoryMarks::default()),
         Arc::clone(&forges) as Arc<dyn crate::agent::forge::Forges>,
     );
     Setup {
@@ -425,4 +456,109 @@ fn ticket_keys_come_from_the_branch_name() {
     assert_eq!(ticket_key("ENG-123").as_deref(), Some("ENG-123"));
     assert_eq!(ticket_key("fix-the-parser"), None);
     assert_eq!(ticket_key("robi/quiet-otter"), None);
+}
+
+#[tokio::test]
+async fn feedback_is_read_addressed_and_dismissed() {
+    use crate::agent::worktree::feedback::tests::{check, thread};
+    let s = setup("feedback", FakeForges::new()).await;
+    commit(&s.tree, "a.txt", "two\n");
+    let record = s
+        .requests
+        .open(s.session, open("Retry loop"))
+        .await
+        .unwrap();
+    let forge = &s.forges.forge;
+    forge.add_feedback(record.number, thread("PRRT_a", "src/retry.rs", 40));
+    forge.add_feedback(record.number, check("check:555", Some(555)));
+    forge.add_feedback(record.number, thread("PRRT_b", "src/other.rs", 1));
+    forge
+        .logs
+        .lock()
+        .unwrap()
+        .push((555, "build\nerror: could not compile `app`\n".into()));
+
+    // Nothing read yet: the window bar has no count.
+    assert_eq!(
+        s.requests.status(s.session).await.unwrap().feedback_new,
+        None
+    );
+    let view = s.requests.feedback(s.session).await.unwrap();
+    assert_eq!(view.number, record.number);
+    assert_eq!(view.new_count, 3);
+    assert_eq!(
+        s.requests.status(s.session).await.unwrap().feedback_new,
+        Some(3)
+    );
+
+    let (text, addressing) = s
+        .requests
+        .address_feedback(s.session, &["check:555".into(), "PRRT_a".into()])
+        .await
+        .unwrap();
+    // Threads before checks, whatever order they were picked in.
+    let thread_at = text.find("id=\"PRRT_a\"").unwrap();
+    let check_at = text.find("id=\"check:555\"").unwrap();
+    assert!(thread_at < check_at);
+    assert!(text.contains("error: could not compile `app`"));
+    assert!(!text.contains("PRRT_b"));
+    let view = s.requests.addressed(addressing).await.unwrap();
+    assert_eq!(view.new_count, 1);
+
+    let view = s
+        .requests
+        .dismiss_feedback(s.session, &["PRRT_b".into()])
+        .await
+        .unwrap();
+    assert_eq!(view.new_count, 0);
+    assert_eq!(
+        s.requests.status(s.session).await.unwrap().feedback_new,
+        Some(0)
+    );
+
+    let gone = s
+        .requests
+        .address_feedback(s.session, &["PRRT_gone".into()])
+        .await
+        .unwrap_err();
+    assert!(matches!(gone, ServiceError::Conflict(ref message) if message.contains("no longer")));
+}
+
+#[tokio::test]
+async fn the_poll_counts_new_feedback() {
+    use crate::agent::worktree::feedback::tests::thread;
+    let s = setup("feedback-poll", FakeForges::new()).await;
+    commit(&s.tree, "a.txt", "two\n");
+    let record = s
+        .requests
+        .open(s.session, open("Retry loop"))
+        .await
+        .unwrap();
+    assert_eq!(s.requests.poll_once().await, 0, "nothing to count yet");
+    assert_eq!(
+        s.requests.status(s.session).await.unwrap().feedback_new,
+        Some(0)
+    );
+    s.forges
+        .forge
+        .add_feedback(record.number, thread("PRRT_a", "src/retry.rs", 40));
+    assert_eq!(s.requests.poll_once().await, 1);
+    assert_eq!(
+        s.requests.status(s.session).await.unwrap().feedback_new,
+        Some(1)
+    );
+    assert_eq!(
+        s.requests.poll_once().await,
+        0,
+        "no change, no announcement"
+    );
+}
+
+#[tokio::test]
+async fn feedback_needs_an_open_pull_request() {
+    let s = setup("feedback-none", FakeForges::new()).await;
+    let err = s.requests.feedback(s.session).await.unwrap_err();
+    assert!(
+        matches!(err, ServiceError::Conflict(ref message) if message.contains("no open pull request"))
+    );
 }

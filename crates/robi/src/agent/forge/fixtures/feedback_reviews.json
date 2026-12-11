@@ -1,0 +1,6 @@
+[
+  { "id": 1, "user": { "login": "reviewer3" }, "state": "APPROVED", "body": "", "html_url": "https://github.com/acme/app/pull/101#pullrequestreview-1", "submitted_at": "2026-12-09T09:00:00Z" },
+  { "id": 2, "user": { "login": "reviewer1" }, "state": "COMMENTED", "body": "A few notes inline.", "html_url": "https://github.com/acme/app/pull/101#pullrequestreview-2", "submitted_at": "2026-12-09T10:00:00Z" },
+  { "id": 3, "user": { "login": "reviewer2" }, "state": "CHANGES_REQUESTED", "body": "", "html_url": "https://github.com/acme/app/pull/101#pullrequestreview-3", "submitted_at": "2026-12-09T11:00:00Z" },
+  { "id": 4, "user": { "login": "reviewer2" }, "state": "PENDING", "body": "draft", "html_url": "https://github.com/acme/app/pull/101#pullrequestreview-4", "submitted_at": null }
+]

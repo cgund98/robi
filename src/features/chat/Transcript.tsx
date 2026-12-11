@@ -11,6 +11,8 @@ import { WorktreeSetupItem } from './WorktreeSetupItem'
 import styles from './Transcript.module.css'
 import { AssistantMarkdown } from './AssistantMarkdown'
 import { AttachmentChip } from './AttachmentChip'
+import { FeedbackMessage } from './FeedbackMessage'
+import { parseFeedbackMessage } from './feedbackParse'
 import { CopyMarkdownButton } from './CopyMarkdownButton'
 import { ManageWorktreesButton } from './ManageWorktreesButton'
 import { ChevronDown, ChevronRight } from '../../components/ui/icons'
@@ -275,42 +277,53 @@ function TurnView(props: {
     <Show when={!start()?.compaction} fallback={<ContextCompactedDivider />}>
       <Show when={start()}>
         {(user) => (
-          <li class={styles.user}>
-            <Show when={user().images && user().images!.length > 0 && props.sessionId}>
-              <div class={styles.images}>
-                <For each={user().images ?? []}>
-                  {(image) => (
-                    <img src={imageUrl(props.sessionId!, image.id)} alt="" class={styles.bubble} />
+          <Show
+            when={parseFeedbackMessage(user().content)}
+            fallback={
+              <li class={styles.user}>
+                <Show when={user().images && user().images!.length > 0 && props.sessionId}>
+                  <div class={styles.images}>
+                    <For each={user().images ?? []}>
+                      {(image) => (
+                        <img
+                          src={imageUrl(props.sessionId!, image.id)}
+                          alt=""
+                          class={styles.bubble}
+                        />
+                      )}
+                    </For>
+                  </div>
+                </Show>
+                <Show when={user().files && user().files!.length > 0}>
+                  <div class={styles.files}>
+                    <For each={user().files ?? []}>
+                      {(file) => (
+                        <AttachmentChip
+                          name={file.name}
+                          path={file.path}
+                          startLine={file.start_line}
+                          endLine={file.end_line}
+                        />
+                      )}
+                    </For>
+                  </div>
+                </Show>
+                {user().content}
+                <For each={user().skills ?? []}>
+                  {(skill) => (
+                    <details class={styles.skill}>
+                      <summary>Using {skill.id}</summary>
+                      <p>{skill.description}</p>
+                      <p class={styles.skillPath}>{skill.directory}</p>
+                      <pre>{skill.body}</pre>
+                    </details>
                   )}
                 </For>
-              </div>
-            </Show>
-            <Show when={user().files && user().files!.length > 0}>
-              <div class={styles.files}>
-                <For each={user().files ?? []}>
-                  {(file) => (
-                    <AttachmentChip
-                      name={file.name}
-                      path={file.path}
-                      startLine={file.start_line}
-                      endLine={file.end_line}
-                    />
-                  )}
-                </For>
-              </div>
-            </Show>
-            {user().content}
-            <For each={user().skills ?? []}>
-              {(skill) => (
-                <details class={styles.skill}>
-                  <summary>Using {skill.id}</summary>
-                  <p>{skill.description}</p>
-                  <p class={styles.skillPath}>{skill.directory}</p>
-                  <pre>{skill.body}</pre>
-                </details>
-              )}
-            </For>
-          </li>
+              </li>
+            }
+          >
+            {(feedback) => <FeedbackMessage message={feedback()} />}
+          </Show>
         )}
       </Show>
       <Show when={assistant().length > 0}>

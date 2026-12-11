@@ -1,0 +1,9 @@
+[
+  {
+    "id": 9001,
+    "user": { "login": "reviewer2" },
+    "body": "Can this also cover the timeout path?",
+    "html_url": "https://github.com/acme/app/pull/101#issuecomment-9001",
+    "updated_at": "2026-12-09T11:00:00Z"
+  }
+]

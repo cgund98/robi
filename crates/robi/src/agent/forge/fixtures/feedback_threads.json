@@ -1,0 +1,61 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviewThreads": {
+          "nodes": [
+            {
+              "id": "PRRT_open",
+              "isResolved": false,
+              "isOutdated": false,
+              "path": "src/retry.rs",
+              "line": 52,
+              "startLine": 40,
+              "originalLine": 50,
+              "originalStartLine": 38,
+              "comments": {
+                "nodes": [
+                  {
+                    "author": { "login": "reviewer1" },
+                    "body": "This backoff never caps. Use the configured max.",
+                    "url": "https://github.com/acme/app/pull/101#discussion_r1",
+                    "updatedAt": "2026-12-09T10:00:00Z",
+                    "diffHunk": "@@ -38,6 +38,12 @@ fn retry() {\n+    delay *= 2;"
+                  },
+                  {
+                    "author": { "login": "author" },
+                    "body": "Good catch",
+                    "url": "https://github.com/acme/app/pull/101#discussion_r2",
+                    "updatedAt": "2026-12-09T10:05:00Z",
+                    "diffHunk": "@@ -38,6 +38,12 @@ fn retry() {\n+    delay *= 2;"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_done",
+              "isResolved": true,
+              "isOutdated": true,
+              "path": "README.md",
+              "line": null,
+              "startLine": null,
+              "originalLine": 7,
+              "originalStartLine": null,
+              "comments": {
+                "nodes": [
+                  {
+                    "author": { "login": "reviewer1" },
+                    "body": "Typo.",
+                    "url": "https://github.com/acme/app/pull/101#discussion_r3",
+                    "updatedAt": "2026-12-08T09:00:00Z",
+                    "diffHunk": "@@ -5,3 +5,3 @@\n-teh"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -6,6 +6,7 @@
 //! with git's own credentials, so it works without `gh`; the forge calls need
 //! `gh` signed in to the remote's host.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,7 +22,7 @@ use crate::agent::worktree::git;
 use crate::agent::worktree::history::history_blocked;
 use crate::agent::worktree::merge::Context;
 use crate::agent::worktree::service::Worktrees;
-use crate::domain::change_request::{ChangeRequestRecord, ChangeRequestRepository};
+use crate::domain::change_request::{ChangeRequestRecord, ChangeRequestRepository, FeedbackMarks};
 use crate::domain::chat_session::lease::{Resource, Scope};
 use crate::domain::error::ServiceError;
 use crate::domain::settings::keys;
@@ -57,6 +58,9 @@ pub struct ChangeRequestStatus {
     pub draft_default: bool,
     /// The session's latest change request, open or not.
     pub record: Option<ChangeRequestRecord>,
+    /// New, unresolved review feedback on the open request, as last read.
+    /// `None` until the feedback has been read in this process.
+    pub feedback_new: Option<usize>,
 }
 
 /// How a push ended.
@@ -105,22 +109,29 @@ struct Place {
 pub struct ChangeRequests {
     pub worktrees: Arc<Worktrees>,
     pub repo: Arc<dyn ChangeRequestRepository>,
+    /// What the user did with each piece of review feedback.
+    pub marks: Arc<dyn FeedbackMarks>,
     pub forges: Arc<dyn Forges>,
     /// The poll waits until this time after the forge rate limited it.
     backoff: Mutex<Option<DateTime<Utc>>>,
+    /// New feedback per session, as last read: the window bar's count.
+    pub(super) feedback_counts: Mutex<HashMap<SessionId, usize>>,
 }
 
 impl ChangeRequests {
     pub fn new(
         worktrees: Arc<Worktrees>,
         repo: Arc<dyn ChangeRequestRepository>,
+        marks: Arc<dyn FeedbackMarks>,
         forges: Arc<dyn Forges>,
     ) -> Self {
         Self {
             worktrees,
             repo,
+            marks,
             forges,
             backoff: Mutex::new(None),
+            feedback_counts: Mutex::new(HashMap::new()),
         }
     }
 
@@ -170,6 +181,16 @@ impl ChangeRequests {
             unavailable,
             ahead,
             uncommitted,
+            feedback_new: record
+                .as_ref()
+                .filter(|record| record.state.is_open())
+                .and_then(|_| {
+                    self.feedback_counts
+                        .lock()
+                        .expect("counts")
+                        .get(&session)
+                        .copied()
+                }),
             record,
         })
     }
@@ -399,12 +420,26 @@ impl ChangeRequests {
                     continue;
                 }
             };
-            match self.update_from(forge.as_ref(), &record).await {
-                Ok(Some(updated)) => {
-                    changed += 1;
-                    self.announce(record.session_id, Some(&updated));
+            let result = match self.update_from(forge.as_ref(), &record).await {
+                Ok(updated) => {
+                    let current = updated.clone().unwrap_or_else(|| record.clone());
+                    // New review feedback also moves the window bar's count.
+                    let counted = if current.state.is_open() {
+                        self.count_feedback(forge.as_ref(), &current).await
+                    } else {
+                        Ok(false)
+                    };
+                    counted.map(|moved| (updated, moved, current))
                 }
-                Ok(None) => {}
+                Err(err) => Err(err),
+            };
+            match result {
+                Ok((updated, moved, current)) => {
+                    if updated.is_some() || moved {
+                        changed += 1;
+                        self.announce(record.session_id, Some(&current));
+                    }
+                }
                 Err(ForgeError::RateLimited { until }) => {
                     let until = until.unwrap_or_else(|| Utc::now() + chrono::Duration::minutes(15));
                     tracing::info!(%until, "the forge rate limited the poll");
@@ -540,7 +575,7 @@ impl ChangeRequests {
         }
     }
 
-    async fn open_record(
+    pub(super) async fn open_record(
         &self,
         session: SessionId,
     ) -> Result<Option<ChangeRequestRecord>, ServiceError> {
@@ -639,7 +674,7 @@ impl ChangeRequests {
         Ok(changed.then_some(updated))
     }
 
-    fn announce(&self, session: SessionId, record: Option<&ChangeRequestRecord>) {
+    pub(super) fn announce(&self, session: SessionId, record: Option<&ChangeRequestRecord>) {
         self.worktrees.sessions.publish_change_request(
             session,
             record.map(|record| record.state.as_str()),
@@ -699,7 +734,7 @@ pub fn ticket_key(branch: &str) -> Option<String> {
     valid.then(|| format!("{}-{digits}", letters.to_ascii_uppercase()))
 }
 
-fn forge_error(err: ForgeError) -> ServiceError {
+pub(super) fn forge_error(err: ForgeError) -> ServiceError {
     match err {
         ForgeError::NotFound(message) => ServiceError::NotFound(message),
         ForgeError::RateLimited { until } => ServiceError::Conflict(match until {

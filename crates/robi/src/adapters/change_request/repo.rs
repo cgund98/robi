@@ -10,7 +10,8 @@ use tracing::error;
 use uuid::Uuid;
 
 use crate::domain::change_request::{
-    ChangeRequestRecord, ChangeRequestRepository, ChangeRequestState,
+    ChangeRequestRecord, ChangeRequestRepository, ChangeRequestState, FeedbackDisposition,
+    FeedbackMark, FeedbackMarks,
 };
 use crate::domain::error::ServiceError;
 
@@ -181,6 +182,56 @@ impl ChangeRequestRepository for SqliteChangeRequestRepository {
     }
 }
 
+#[async_trait]
+impl FeedbackMarks for SqliteChangeRequestRepository {
+    async fn marks(&self, change_request_id: &str) -> Result<Vec<FeedbackMark>, ServiceError> {
+        let rows = sqlx::query(
+            "SELECT feedback_id, updated_at, disposition, decided_at \
+             FROM change_request_feedback WHERE change_request_id = ?1",
+        )
+        .bind(change_request_id)
+        .fetch_all(self.pool.as_ref())
+        .await
+        .map_err(|err| log_unknown("marks", err))?;
+        rows.into_iter()
+            .map(|row| {
+                let disposition = text("marks", &row, "disposition")?;
+                Ok(FeedbackMark {
+                    feedback_id: text("marks", &row, "feedback_id")?,
+                    updated_at: text("marks", &row, "updated_at")?,
+                    disposition: FeedbackDisposition::parse(&disposition).ok_or_else(|| {
+                        log_unknown("marks", format!("unknown disposition {disposition}"))
+                    })?,
+                    decided_at: time("marks", &text("marks", &row, "decided_at")?)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn mark(&self, change_request_id: &str, mark: &FeedbackMark) -> Result<(), ServiceError> {
+        sqlx::query(
+            r#"
+            INSERT INTO change_request_feedback (
+                change_request_id, feedback_id, updated_at, disposition, decided_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5)
+            ON CONFLICT (change_request_id, feedback_id) DO UPDATE SET
+                updated_at = excluded.updated_at,
+                disposition = excluded.disposition,
+                decided_at = excluded.decided_at
+            "#,
+        )
+        .bind(change_request_id)
+        .bind(&mark.feedback_id)
+        .bind(&mark.updated_at)
+        .bind(mark.disposition.as_str())
+        .bind(mark.decided_at.to_rfc3339())
+        .execute(self.pool.as_ref())
+        .await
+        .map_err(|err| log_unknown("mark", err))?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,5 +330,31 @@ mod tests {
             vec![2]
         );
         drop(sessions);
+    }
+
+    #[tokio::test]
+    async fn a_feedback_mark_is_replaced_and_goes_with_its_request() {
+        let (repo, sessions, session) = setup().await;
+        let request = record(session, 7, ChangeRequestState::Open);
+        repo.insert(&request).await.unwrap();
+        let mark = |updated: &str, disposition| FeedbackMark {
+            feedback_id: "PRRT_1".into(),
+            updated_at: updated.into(),
+            disposition,
+            decided_at: Utc::now(),
+        };
+        repo.mark(&request.id, &mark("t1", FeedbackDisposition::Dismissed))
+            .await
+            .unwrap();
+        repo.mark(&request.id, &mark("t2", FeedbackDisposition::Sent))
+            .await
+            .unwrap();
+        let marks = repo.marks(&request.id).await.unwrap();
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].updated_at, "t2");
+        assert_eq!(marks[0].disposition, FeedbackDisposition::Sent);
+
+        sessions.delete_chat_session(session).await.unwrap();
+        assert!(repo.marks(&request.id).await.unwrap().is_empty());
     }
 }

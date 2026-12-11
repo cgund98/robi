@@ -261,6 +261,9 @@ pub struct App {
     /// The last `/commit` or `/squash` with a message, so a hook stop can put
     /// the line back and the same line again approves the hooks.
     last_commit: Option<LastCommit>,
+    /// The ids of the last `/feedback` list, numbered from 1, for the session
+    /// it was read for.
+    feedback_list: Option<(SessionId, Vec<String>)>,
     /// The sandbox the next chat runs in. `None` is Default: the first sandboxed
     /// command decides from the setting and `sandbox.toml`. Reset on every new
     /// chat, like the webview's menu: an override skips the workspace's own
@@ -360,6 +363,7 @@ impl App {
             draft_worktree: false,
             draft_branch: None,
             last_commit: None,
+            feedback_list: None,
             draft_sandbox: None,
             models: Vec::new(),
             defaults: None,
@@ -1459,6 +1463,7 @@ impl App {
             }
             BuiltIn::Push => self.push_command(run.argument),
             BuiltIn::PullRequest => self.pull_request_command(run.argument),
+            BuiltIn::Feedback => self.feedback_command(run.argument),
         }
         // `verdict` enforces `Arg::Required` and rejects a surplus word on
         // `Arg::None`; the arms above take the argument `None` or `Some`.
@@ -1818,6 +1823,132 @@ impl App {
             "pushing\u{2026}"
         }));
         self.actions.push(Action::Push { session, force });
+    }
+
+    /// `/feedback` reads the open pull request's feedback and puts the new
+    /// items in the field, one numbered line each, under `/feedback send`:
+    /// delete the lines not wanted and press Enter. `/feedback dismiss N…`
+    /// hides items by number. The numbers are the last list's.
+    fn feedback_command(&mut self, argument: Option<String>) {
+        let Some(session) = self.branch_session("read its pull request's feedback") else {
+            return;
+        };
+        let Some(text) = argument else {
+            self.notice = Some(Notice::info("reading the pull request\u{2026}"));
+            self.actions.push(Action::ReadFeedback { session });
+            return;
+        };
+        let (first, lines) = text.split_once('\n').unwrap_or((&text, ""));
+        let mut words = first.split_whitespace();
+        let verb = words.next().unwrap_or_default();
+        let numbers = match verb {
+            // The first line's numbers, then each later line's leading one.
+            "send" => words
+                .map(str::to_owned)
+                .chain(
+                    lines
+                        .lines()
+                        .filter_map(|line| line.split_whitespace().next().map(str::to_owned)),
+                )
+                .collect::<Vec<_>>(),
+            "dismiss" => words.map(str::to_owned).collect(),
+            other => {
+                self.notice = Some(Notice::error(format!(
+                    "/feedback takes send or dismiss, not {other}"
+                )));
+                return;
+            }
+        };
+        let list = match &self.feedback_list {
+            Some((listed, ids)) if *listed == session => ids.clone(),
+            _ => {
+                self.notice = Some(Notice::error("run /feedback first to number the items"));
+                return;
+            }
+        };
+        let mut ids = Vec::new();
+        for number in &numbers {
+            match number
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| list.get(n.wrapping_sub(1)))
+            {
+                Some(id) if !ids.contains(id) => ids.push(id.clone()),
+                Some(_) => {}
+                None => {
+                    self.notice = Some(Notice::error(format!(
+                        "{number} is not an item of the last /feedback list"
+                    )));
+                    return;
+                }
+            }
+        }
+        if ids.is_empty() {
+            self.notice = Some(Notice::error("name at least one item by its number"));
+            return;
+        }
+        if verb == "send" {
+            self.notice = Some(Notice::info("sending the feedback to the agent\u{2026}"));
+            self.actions.push(Action::SendFeedback { session, ids });
+        } else {
+            self.actions.push(Action::DismissFeedback { session, ids });
+        }
+    }
+
+    /// After a `/feedback` read, send, or dismiss.
+    fn on_feedback(
+        &mut self,
+        session: SessionId,
+        view: crate::agent::worktree::feedback::FeedbackView,
+        sent: usize,
+        dismissed: usize,
+    ) {
+        let fresh: Vec<_> = view.items.iter().filter(|item| item.new).collect();
+        // Numbered by the panel's order, so a dismiss can name one.
+        self.feedback_list = Some((
+            session,
+            fresh.iter().map(|item| item.feedback.id.clone()).collect(),
+        ));
+        let left = match fresh.len() {
+            0 => "nothing new".to_owned(),
+            1 => "1 new item".to_owned(),
+            n => format!("{n} new items"),
+        };
+        if sent > 0 {
+            self.notice = Some(Notice::info(format!(
+                "sent {sent} to the agent; {left} on #{}",
+                view.number
+            )));
+            return;
+        }
+        if dismissed > 0 {
+            self.notice = Some(Notice::info(format!(
+                "dismissed {dismissed}; {left} on #{}",
+                view.number
+            )));
+            return;
+        }
+        if fresh.is_empty() {
+            self.notice = Some(Notice::info(format!(
+                "nothing new on pull request #{}",
+                view.number
+            )));
+            return;
+        }
+        if Some(session) == self.view.open_session_id && self.composer.is_blank() {
+            let lines: Vec<String> = fresh
+                .iter()
+                .enumerate()
+                .map(|(i, item)| format!("{} {}", i + 1, feedback_line(&item.feedback)))
+                .collect();
+            self.composer
+                .restore(&format!("/feedback send\n{}", lines.join("\n")));
+        }
+        self.notice = Some(Notice::info(format!(
+            "{left} on #{}: delete the lines not to send, then press Enter. \
+             `/feedback dismiss N` hides one",
+            view.number
+        )));
     }
 
     /// `/pr` drafts a title and body into the field; `/pr <title>` with the
@@ -3916,6 +4047,12 @@ pushed, are lost, and robi cannot undo it. Press Enter to force push"
                     "edit the title and body, then press Enter to open the pull request",
                 ));
             }
+            ActionOutcome::Feedback {
+                session,
+                view,
+                sent,
+                dismissed,
+            } => self.on_feedback(session, view, sent, dismissed),
             ActionOutcome::PullRequestLinked {
                 number, url, state, ..
             } => {
@@ -5236,4 +5373,25 @@ struct LastCommit {
     line: String,
     /// The hooks asked for approval; the same line again approves them.
     awaiting_approval: bool,
+}
+
+/// One feedback item on one line: who, where, and the start of what they said.
+fn feedback_line(item: &crate::agent::forge::Feedback) -> String {
+    let place = match (&item.check, &item.location) {
+        (Some((name, status)), _) => format!("{name} {status}"),
+        (None, Some(location)) => match location.line.or(location.start_line) {
+            Some(line) => format!("{}:{line}", location.path),
+            None => location.path.clone(),
+        },
+        (None, None) => item.kind.as_str().replace('_', " "),
+    };
+    let said: String = item
+        .body
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(80)
+        .collect();
+    format!("{} {place}: {said}", item.author)
 }

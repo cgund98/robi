@@ -432,6 +432,63 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
             };
             linked(session, requests.link(session, &reference).await)
         }
+        Action::ReadFeedback { session } => {
+            let Some(requests) = state.change_requests.clone() else {
+                return unavailable(session, "pull requests are not available");
+            };
+            let read = tokio::spawn(async move { requests.feedback(session).await })
+                .await
+                .unwrap_or(Err(crate::domain::error::ServiceError::Unknown));
+            feedback(session, read, 0, 0)
+        }
+        Action::DismissFeedback { session, ids } => {
+            let Some(requests) = state.change_requests.clone() else {
+                return unavailable(session, "pull requests are not available");
+            };
+            let count = ids.len();
+            let read = tokio::spawn(async move { requests.dismiss_feedback(session, &ids).await })
+                .await
+                .unwrap_or(Err(crate::domain::error::ServiceError::Unknown));
+            feedback(session, read, 0, count)
+        }
+        Action::SendFeedback { session, ids } => {
+            if state.chat_message_service.runtime.is_busy(session).await {
+                return ActionOutcome::WorktreeFailed {
+                    session,
+                    message: BUSY.to_owned(),
+                };
+            }
+            let Some(requests) = state.change_requests.clone() else {
+                return unavailable(session, "pull requests are not available");
+            };
+            let count = ids.len();
+            let reader = std::sync::Arc::clone(&requests);
+            let prepared =
+                tokio::spawn(async move { reader.address_feedback(session, &ids).await })
+                    .await
+                    .unwrap_or(Err(crate::domain::error::ServiceError::Unknown));
+            let (text, addressing) = match prepared {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    return ActionOutcome::WorktreeFailed {
+                        session,
+                        message: error.user_message(),
+                    };
+                }
+            };
+            // Marked sent only once the message is accepted.
+            if let Err(error) = state
+                .chat_message_service
+                .submit_instruction(session, &text, Vec::new(), Vec::new())
+                .await
+            {
+                return ActionOutcome::WorktreeFailed {
+                    session,
+                    message: error.user_message(),
+                };
+            }
+            feedback(session, requests.addressed(addressing).await, count, 0)
+        }
         Action::Compact { session } => match state.chat_message_service.compact(session).await {
             Ok(()) => ActionOutcome::Compacted { session },
             Err(error) => ActionOutcome::failed(error.to_string()),
@@ -1300,6 +1357,29 @@ fn unavailable(session: robi_core::ids::SessionId, message: &str) -> ActionOutco
     ActionOutcome::WorktreeFailed {
         session,
         message: message.to_owned(),
+    }
+}
+
+fn feedback(
+    session: robi_core::ids::SessionId,
+    result: Result<
+        crate::agent::worktree::feedback::FeedbackView,
+        crate::domain::error::ServiceError,
+    >,
+    sent: usize,
+    dismissed: usize,
+) -> ActionOutcome {
+    match result {
+        Ok(view) => ActionOutcome::Feedback {
+            session,
+            view,
+            sent,
+            dismissed,
+        },
+        Err(error) => ActionOutcome::WorktreeFailed {
+            session,
+            message: error.user_message(),
+        },
     }
 }
 

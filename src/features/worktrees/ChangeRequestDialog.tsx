@@ -7,6 +7,7 @@ import {
   openChangeRequest,
   type ChangeRequestStatus
 } from '../../api/changeRequests'
+import { Busy } from '../../components/ui/Spinner'
 import styles from './Worktrees.module.css'
 
 export type ChangeRequestDialogMode = 'open' | 'link'
@@ -150,7 +151,15 @@ export function ChangeRequestDialog(props: ChangeRequestDialogProps) {
                   : 'The branch is pushed first.'}
               </p>
               <label class={styles.field}>
-                <span class={styles.label}>Title</span>
+                <span class={styles.label}>
+                  Title
+                  <Show when={drafting()}>
+                    {' '}
+                    <span class={styles.hint} data-testid="change-request-drafting">
+                      <Busy>drafting…</Busy>
+                    </span>
+                  </Show>
+                </span>
                 <input
                   class={styles.input}
                   type="text"
@@ -221,7 +230,9 @@ export function ChangeRequestDialog(props: ChangeRequestDialogProps) {
                 disabled={!canSubmit()}
                 data-testid="change-request-submit"
               >
-                {props.mode === 'link' ? 'Link' : busy() ? 'Opening…' : `Open ${noun()}`}
+                <Show when={busy()} fallback={props.mode === 'link' ? 'Link' : `Open ${noun()}`}>
+                  <Busy>{props.mode === 'link' ? 'Linking…' : 'Opening…'}</Busy>
+                </Show>
               </button>
             </div>
           </form>

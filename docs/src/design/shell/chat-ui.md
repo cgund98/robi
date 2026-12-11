@@ -189,7 +189,20 @@ replay deltas.
 An assistant message renders its text as Markdown, then one row per tool
 call. Headings, lists, tables, links, and fenced code are elements. Syntax
 highlighting is not applied. A `tool` message is not shown again; the result
-lives on the call. User text stays plain. The bottom of a finished turn is one row: **Worked for Ns** on the left, and a copy
+lives on the call. User text stays plain, and a word with no spaces, such as a
+long URL, breaks to fit the bubble.
+
+A user message sent by the feedback panel's **Address selected** is drawn as a
+card instead of text (`FeedbackMessage`, parsed by `feedbackParse.ts`). The
+header names the pull request and the item count. Each `<feedback>` item is one
+collapsed row: its kind, author, file and lines or check name, and the first
+line of its text. A row opens to the diff hunk, the full text, a check's log
+excerpt, and a link to the item; long text folds as it does in the panel. The
+framing the agent was given folds under
+**What the agent was told**. A message that does not parse stays plain text.
+The stored message, and what the agent reads, are unchanged.
+
+The bottom of a finished turn is one row: **Worked for Ns** on the left, and a copy
 icon on the right when that turn has assistant text. Hovering it says **Copy markdown**.
 After a click the tooltip says **Copied**. The button copies that message's
 Markdown as stored. A finished turn ends with a muted line, **Worked for
@@ -467,24 +480,83 @@ the editor submenu does) to keep the menu short. It holds **Commit (n)** (off,
 in `--ink-faint` with no hover and a "Nothing to commit" tooltip, when nothing
 is uncommitted), **Squash** once the branch has two commits, **Undo
 squash** while `undo_available`, **Sync with base**, **Change base…**, and **Rename branch**
-unless the branch existed before the session. Below a rule come **Push (n)**,
+unless the branch existed before the session. Below a rule come **Push (n)…**,
 off with a tooltip ("Commit first", "Up to date with origin", or no remote), and
 while no pull request is open, **Open pull request…** and **Link pull
 request…**, off with the reason and the `gh` command that fixes it when `gh`
-cannot reach the host. The submenu reads `GET …/change_request` on each open. A
-push refused as not a fast-forward opens `ForcePushDialog`, which warns that
-commits only on the remote will be lost and sends nothing until **Force push**.
+cannot reach the host. The submenu reads `GET …/change_request` on each open.
+While the menu's reads are in flight, **Changes** shows a spinner and
+"Reading…", and the Git submenu opens with a "Reading the branch…" row above
+its items. **Undo squash** and **Sync with base** run behind the closed menu:
+the chip swaps its branch icon for a spinner, with "Syncing with the base…" or
+"Undoing the squash…" as its tooltip, until they answer.
+
+**Push…** opens `PushDialog`, which reads `GET …/change_request` itself (a
+spinner and "Reading the remote…" until it lands), names the branch, the
+remote, and how many commits are ahead, and turns **Push** off with the reason
+when the tree is dirty, the branch is up to date, or there is no remote. While
+no pull request is open and the forge can open one, it offers **Then open a
+pull request**. A push refused as not a fast-forward closes it and opens
+`ForcePushDialog`, which warns that commits only on the remote will be lost and
+sends nothing until **Force push**; the choice carries over, so a forced push
+also goes on to the pull request dialog, which starts from the status the push
+returned.
 **Open pull request…** opens `ChangeRequestDialog`: title and description from
 the model's draft unless the user has typed, **Into**, and **Open as a draft**;
 **Link** takes a URL or number. The last row opens the tree.
 
-Beside the branch chip, `PullRequestChip` shows `#123 Open`, linking to the pull
-request, once the session has one. Its first read for a session is
-`POST …/change_request/refresh`; later reads follow
-`robi.session.v1.change_request` frames. A merged one adds **Clean up**, which
-removes the tree; a closed one is dimmed. The delete dialog adds "The pull
+Beside the branch chip, `PullRequestChip` shows `#123 Open` once the session has
+a pull request, with a badge for the count of new review items. Its first read
+for a session is `POST …/change_request/refresh`; later reads follow
+`robi.session.v1.change_request` frames. It is a menu like the branch chip's:
+the title, `branch into target`, then **Feedback** (open or draft only, with
+`n new`), **Open in GitHub**, and, once merged, **Clean up**, which removes the
+tree. A closed one is dimmed.
+
+**Feedback** opens `FeedbackPanel`: a sheet from the right edge with new items
+grouped by file, then the conversation, then checks. Review comments (threads
+and reviews) start ticked; conversation comments and checks do not. Each item
+shows its author, kind, lines, diff hunk, and text, with **Open**, **Quote**
+(appends it to the composer as a quote and closes the sheet), and **Dismiss**.
+A long text (more than 8 lines, or more than about 720 characters) folds to its
+first 8 lines with **Show more** and **Show less** (`ClampedText` in
+`src/components/ui/`); the whole text stays in the page, and Quote and Address
+selected always send all of it. Handled, resolved, and outdated items sit under **Earlier**. The footer has
+**Commit and push…** (`CommitDialog`, then a push; **Push** when nothing is
+uncommitted) and **Address selected (n)**.
+
+The sheet answers at once. It keeps, per session, the last view read and the
+ticks: a reopen draws both at once while it reads the forge again behind it,
+and that read keeps the user's ticks, ticking only review comments new since.
+A session with nothing kept shows nothing until its own read. The chip keeps
+the last status read per session (`changeRequests.status` in
+`src/state/changeRequestStore.ts`), so a switch back draws the chat's pull
+request at once while the fresh read runs behind it. A session never read
+shows no chip until its own read, so nothing of another chat shows, and a
+switch closes the menu and the sheet.
+**Dismiss** moves the item under **Earlier** before the request returns and
+puts it back with the error if refused. **Address selected** closes the sheet
+and shows a status note straight away; the send runs behind it, and a refusal
+shows as an error notice. Sends and dismisses in flight are held per session,
+so a reopen draws them done, and the chip's badge counts them down. The delete dialog adds "The pull
 request #123 stays open." while one is open. See
 [change-requests.md](../workspace/change-requests.md).
+
+Every git dialog shows a spinner (`Busy` in `src/components/ui/Spinner.tsx`)
+while it reads and on its primary button while it works: **Committing…**,
+**Squashing…**, **Pushing…**, **Force pushing…**, **Opening…**, **Linking…**,
+**Rebasing…**, **Renaming…**, and **Merging…**. The model drafts in the commit
+and pull request dialogs show a spinner and "drafting…" beside the field's
+label.
+
+The next-step checkboxes chain one dialog into the next: **Then push the
+branch** on Commit and on Squash opens `PushDialog` once the commit lands, and
+**Then open a pull request** on Push opens `ChangeRequestDialog` once the push
+lands. Each remembers its last value on this machine, in `localStorage` under
+`robi.nextStep.commit.push`, `robi.nextStep.squash.push`, and
+`robi.nextStep.push.openRequest` (`src/features/worktrees/nextStep.ts`), and
+starts off. The feedback panel's **Commit and push…** pushes on its own, so its
+commit dialog has no checkbox.
 
 **Commit** and **Squash** open `CommitDialog`, mounted while open. Commit lists
 the uncommitted files with checkboxes and statuses, the `+/-` totals, and, in
@@ -497,11 +569,12 @@ run. A `hooks_need_approval` answer swaps the footer for **Commit without
 hooks** and **Approve and commit**; a `refused` one shows the output with
 **Commit without hooks**, **Try again**, and **Ask the agent to fix**. **Undo
 squash** and **Sync with base** act at once and read the session row again; a
-sync conflict appears as the merge card, titled **Sync conflict**, with **Keep
-the base's**. **Change base…** opens `ChangeBaseDialog`: one field, starting on
+sync conflict appears as the merge card, titled **Sync conflict**, and opens
+the conflict panel, with **Keep the base's**. **Change base…** opens `ChangeBaseDialog`: one field, starting on
 the main checkout's branch with the local branches as suggestions, a line naming
 the current base, and **Rebase onto it**, which calls `POST …/worktree/base`. A
-refusal shows in the dialog; a conflict closes it and shows the merge card. That row is split: **Open in Zed**
+refusal shows in the dialog; a conflict closes it, shows the merge card, and
+opens the conflict panel. That row is split: **Open in Zed**
 (named for the resolved editor) opens the session's folder, and a chevron at its
 right edge opens, on hover, a submenu with the other detected editors and
 **Reveal in Finder**. The menu has no worktrees-list item; the sidebar's
@@ -537,11 +610,34 @@ Above the composer:
   status from `GET .../worktree/merge?target=<merge_target>` and again on each
   `robi.session.v1.updated` frame for the session. Refusals show in `--danger`
   under the buttons.
-  - `conflicted`: **Merge conflict**, with `· commit 2 of 5` during a rebase,
-    each file with **Keep the session's** and **Keep the target's**, the tree
-    path with **Copy path**, and **Abort**, **Continue**, and **Ask the agent to
-    resolve**. Asking posts `.../merge/ask` and says to click **Continue** once
-    the agent's turn ends.
+  - `conflicted`: a short card, **Merge conflict** (or **Sync conflict**) with
+    `· commit 2 of 5` during a rebase, `n files conflict merging into main`,
+    and **Abort**, **Continue**, and **Solve conflict…**, which opens the
+    conflict panel. The work happens in the panel (`ConflictPanel`), a sheet
+    from the right edge like the environment and feedback panels:
+    - the title in `--warn`, the step (`Commit 2 of 5`), and what stopped
+      where;
+    - **Files**, with `n of m resolved` and a bar. Each conflicting file has a
+      `--warn` dot, its path (a click opens it in the editor), and **Keep the
+      session's** and **Keep the target's** (**Keep the base's** for a sync). A
+      file kept by side stays in the list, checked and dimmed, until the rebase
+      stops on a later commit, which starts a new count. With two or more left,
+      **For all n** keeps one side for each in turn;
+    - **Resolve by hand**: the tree path with **Copy path** and **Open in Zed**;
+    - **Ask the agent to resolve**, which posts `.../merge/ask` and then says
+      to press **Continue** once the agent's turn ends;
+    - a footer with **Abort** and **Continue**.
+
+    Each button shows a spinner and its verb while it runs (**Keeping…**,
+    **Continuing…**, **Aborting…**, **Asking…**). The card owns the status
+    and the actions; the panel draws them, so both stay in step. A merge from
+    the merge dialog, **Sync with base**, or **Change base…** that stops on a
+    conflict opens the panel at once. It closes when the status is no longer
+    `conflicted`, and on a switch to another chat. The card records the latest
+    status per session in `worktrees.merges`, which the branch chip reads: while
+    the row has a `merge_target` and that status is `conflicted`, the chip
+    shows a `--warn` dot after the branch name and the menu leads with **Solve
+    conflict**, marked the same way, which reopens the panel.
   - `check_failed`: the check output in a code block, with **Abort**, **Land
     anyway**, **Continue**, and **Ask the agent to fix**.
   - `host_blocked`: the reason and the main checkout's files, with **Abort**

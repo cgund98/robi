@@ -50,6 +50,9 @@
   color: var(--ink-bright);
   border-radius: var(--radius-lg);
   white-space: pre-wrap;
+  /* A long path or URL with no spaces breaks instead of running out of the bubble. */
+  overflow-wrap: anywhere;
+  min-width: 0;
   box-sizing: border-box;
 }
 

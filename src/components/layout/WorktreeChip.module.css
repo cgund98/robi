@@ -229,3 +229,44 @@
   box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
   font-size: 13px;
 }
+
+/* The menu's reads in flight: a spinner and muted words where the counts go. */
+.reading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  color: var(--ink-faint);
+  font-size: 12px;
+}
+
+.valueReading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-faint);
+  font-size: 12px;
+}
+
+/* Something waits on the user, such as a conflict to solve: a yellow dot on
+   the chip and before the menu item. */
+.attention {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--warn);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 25%, transparent);
+}
+
+.urgent {
+  color: var(--warn);
+  font-weight: 560;
+}
+
+.urgentLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
