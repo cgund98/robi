@@ -1,5 +1,6 @@
 import { DropdownMenu } from '@kobalte/core/dropdown-menu'
 import { For, Show } from 'solid-js'
+import { Busy } from '../../components/ui/Spinner'
 
 import type { MergeStrategy } from '../../api/worktrees'
 import { Check, ChevronDown } from '../../components/ui/icons'
@@ -62,7 +63,9 @@ export function MergeButton(props: {
         onClick={() => props.onMerge()}
         data-testid="merge-submit"
       >
-        {props.busy ? 'Merging…' : mergeLabel(props.strategy)}
+        <Show when={props.busy} fallback={mergeLabel(props.strategy)}>
+          <Busy>Merging…</Busy>
+        </Show>
       </button>
       <DropdownMenu placement="bottom-end" gutter={4}>
         <DropdownMenu.Trigger

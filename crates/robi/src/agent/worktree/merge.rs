@@ -620,11 +620,14 @@ impl Worktrees {
             if !marked.is_empty() {
                 return Ok(false);
             }
-            for file in &files {
-                git::run(&ctx.tree, &["add", "--", file])
-                    .await
-                    .map_err(|err| ServiceError::Conflict(format!("git add {file}: {err}")))?;
-            }
+            // Everything in the tree, not only the conflicted files: a merge or
+            // sync starts from a clean tree, so every change since is part of
+            // the resolution, such as a caller the agent fixed, a formatter
+            // run, or a new test. Git refuses to go on while any of it is
+            // unstaged. `-A` also stages a conflicted file that was deleted.
+            git::run(&ctx.tree, &["add", "-A"])
+                .await
+                .map_err(|err| ServiceError::Conflict(format!("git add: {err}")))?;
             if let Err(err) = git::conclude(&ctx.tree, what).await {
                 if git::conflicted_files(&ctx.tree)
                     .await
@@ -729,7 +732,7 @@ impl Worktrees {
                     )
                 };
                 Ok(format!(
-                    "{how} stopped on conflicts in:\n\n{}\n\nResolve every conflict marker (`<<<<<<<`, `=======`, `>>>>>>>`) in those files, keeping the intent of both sides, then run the project's checks. Do not run `git add`, `git commit`, or `git merge --abort`: robi stages the files and finishes the merge when you are done.",
+                    "{how} stopped on conflicts in:\n\n{}\n\nResolve every conflict marker (`<<<<<<<`, `=======`, `>>>>>>>`) in those files, keeping the intent of both sides, then run the project's checks. Do not run `git add`, `git commit`, or `git merge --abort`: robi stages every change in the worktree, including any other files you edit, and finishes the merge when you are done.",
                     files
                         .iter()
                         .map(|file| format!("- {file}"))

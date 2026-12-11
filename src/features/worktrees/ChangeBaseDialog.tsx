@@ -1,8 +1,10 @@
 import { Dialog } from '@kobalte/core/dialog'
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { Busy } from '../../components/ui/Spinner'
 
 import { changeWorktreeBase, previewMerge } from '../../api/worktrees'
 import { announceSync } from '../../state/statusNotes'
+import { worktrees } from '../../state/worktreeStore'
 import styles from './Worktrees.module.css'
 
 export type ChangeBaseDialogProps = {
@@ -57,7 +59,9 @@ export function ChangeBaseDialog(props: ChangeBaseDialogProps) {
     setBusy(true)
     setError(null)
     try {
-      announceSync(await changeWorktreeBase(props.sessionId, next))
+      const status = await changeWorktreeBase(props.sessionId, next)
+      announceSync(status)
+      worktrees.noteMergeStatus(props.sessionId, status)
       props.onChanged()
       props.onClose()
     } catch (err) {
@@ -132,7 +136,9 @@ export function ChangeBaseDialog(props: ChangeBaseDialogProps) {
                 disabled={busy() || !base().trim()}
                 data-testid="change-base-submit"
               >
-                {busy() ? 'Rebasing…' : 'Rebase onto it'}
+                <Show when={busy()} fallback="Rebase onto it">
+                  <Busy>Rebasing…</Busy>
+                </Show>
               </button>
             </div>
           </form>

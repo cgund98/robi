@@ -408,7 +408,7 @@ agent only edits files. It can read git: the container sandbox mounts the main
 
 | Where it stopped | Actions |
 |---|---|
-| Conflicts in the tree | **Ask the agent to resolve** sends an instruction naming the files. **Keep the session's** or **Keep the target's** for one file. **Continue** stages files with no markers left and finishes git's step. **Abort** runs `git merge --abort` or `git rebase --abort`. |
+| Conflicts in the tree | **Ask the agent to resolve** sends an instruction naming the files. **Keep the session's** or **Keep the target's** for one file. **Continue**, once the conflicted files have no markers left, stages every change in the tree (`git add -A`: a merge or sync starts from a clean tree, so the agent's edits to other files, a formatter run, and a deleted file are all part of the resolution) and finishes git's step. **Abort** runs `git merge --abort` or `git rebase --abort`. |
 | `[worktrees.merge] check` failed | **Ask the agent to fix**. **Continue** commits what changed and runs the check again. **Land anyway** skips it. **Abort**. |
 | The main checkout refused | Commit or stash the named files there, then **Continue**. **Abort**. |
 
@@ -511,7 +511,8 @@ Otherwise it stores a `MergeRequest` with strategy `rebase` and
 `sync_ref: refs/remotes/<remote>/<branch>` and runs the merge flow's integrate
 step against that ref. A conflict stops exactly as a merge does, with the same
 card, keys, and routes (`continue`, `abort`, `side`, `ask`); the row's
-`merge_sync` is true so the card says **Sync conflict** and **Keep the base's**.
+`merge_sync` is true so the card and the conflict panel say **Sync conflict**
+and **Keep the base's**.
 Once integrated, a sync runs no check and lands nowhere: the row's `base`
 becomes the tip, `base_ref` the label, and the answer is `synced`. The row
 keeps no note: the shell shows the answer as a passing notice ("Synced onto
@@ -592,10 +593,11 @@ an existing local or remote branch, and renaming the branch before it is pushed.
 
 Also shipped: push with the force-push warning, opening and linking a pull
 request, following its state, and the `<git>` prompt block. They are in
-[push and pull requests](change-requests.md).
+[push and pull requests](change-requests.md), and review comments and failing
+checks come back as one message from the
+[feedback panel](change-requests.md#review-feedback).
 
-Not yet: per-workspace idle days, and review comments and check logs on the
-pull request.
+Not yet: per-workspace idle days.
 
 How to read a failure and fix the table is in the
 [worktrees guide](../../guides/worktrees.md).

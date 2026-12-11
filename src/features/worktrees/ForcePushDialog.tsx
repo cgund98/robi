@@ -1,7 +1,8 @@
 import { Dialog } from '@kobalte/core/dialog'
 import { createSignal, Show } from 'solid-js'
 
-import { pushBranch } from '../../api/changeRequests'
+import { pushBranch, type ChangeRequestStatus } from '../../api/changeRequests'
+import { Busy } from '../../components/ui/Spinner'
 import styles from './Worktrees.module.css'
 
 export type ForcePushDialogProps = {
@@ -11,7 +12,8 @@ export type ForcePushDialogProps = {
   /** Git's words from the refused push. */
   message: string | null
   onClose: () => void
-  onPushed: () => void
+  /** Called after the forced push landed, with the status it returned. */
+  onPushed: (status: ChangeRequestStatus) => void
 }
 
 /**
@@ -37,7 +39,7 @@ export function ForcePushDialog(props: ForcePushDialogProps) {
     try {
       const result = await pushBranch(props.sessionId, true)
       if (result.pushed) {
-        props.onPushed()
+        props.onPushed(result.status)
         props.onClose()
       } else {
         setError(result.message ?? 'The push was refused')
@@ -98,7 +100,9 @@ export function ForcePushDialog(props: ForcePushDialogProps) {
               data-testid="force-push-confirm"
               onClick={() => void force()}
             >
-              Force push
+              <Show when={busy()} fallback="Force push">
+                <Busy>Force pushing…</Busy>
+              </Show>
             </button>
           </div>
         </Dialog.Content>

@@ -11,6 +11,8 @@ import {
   type CommitResult,
   type HookMode
 } from '../../api/worktrees'
+import { Busy } from '../../components/ui/Spinner'
+import { createNextStep } from './nextStep'
 import styles from './Worktrees.module.css'
 import { plural } from './worktreeText'
 
@@ -22,6 +24,16 @@ export type CommitDialogProps = {
   onClose: () => void
   /** Called after the branch changed, so the session row is read again. */
   onChanged: (sessionId: string) => void
+  /**
+   * Called once a commit landed, before the dialog closes, with whether the
+   * user asked for the push dialog next.
+   */
+  onCommitted?: (pushNext: boolean) => void
+  /**
+   * Offer a "Then push" checkbox, remembered per mode on this machine. Off
+   * where the caller pushes on its own, as the feedback panel's Commit and push.
+   */
+  offerPush?: boolean
 }
 
 /** What stopped the last attempt, if anything. */
@@ -70,6 +82,9 @@ export function CommitDialog(props: CommitDialogProps) {
   const [error, setError] = createSignal<string | null>(null)
   const [stop, setStop] = createSignal<Stop>(null)
   const [asked, setAsked] = createSignal(false)
+  const [pushNext, setPushNext] = createNextStep(
+    props.mode === 'squash' ? 'squash.push' : 'commit.push'
+  )
 
   let drafts: AbortController | null = null
   onCleanup(() => drafts?.abort())
@@ -140,6 +155,7 @@ export function CommitDialog(props: CommitDialogProps) {
   const finish = (result: CommitResult) => {
     if (result.status === 'committed') {
       props.onChanged(props.sessionId)
+      props.onCommitted?.(Boolean(props.offerPush) && pushNext())
       props.onClose()
       return
     }
@@ -239,7 +255,14 @@ export function CommitDialog(props: CommitDialogProps) {
           <Show
             when={preview()}
             fallback={
-              <Show when={preview.error} fallback={<p class={styles.hint}>Reading the changes…</p>}>
+              <Show
+                when={preview.error}
+                fallback={
+                  <p class={styles.hint} data-testid="commit-reading">
+                    <Busy>Reading the changes…</Busy>
+                  </p>
+                }
+              >
                 <p class={styles.error} role="alert">
                   {errorText(preview.error, 'Failed to read the changes')}
                 </p>
@@ -337,7 +360,10 @@ export function CommitDialog(props: CommitDialogProps) {
                   <span class={styles.label}>
                     Message
                     <Show when={drafting()}>
-                      <span class={styles.hint}> · drafting…</span>
+                      {' '}
+                      <span class={styles.hint} data-testid="commit-drafting">
+                        <Busy>drafting…</Busy>
+                      </span>
                     </Show>
                     <Show when={!drafting()}>
                       {' '}
@@ -403,6 +429,18 @@ export function CommitDialog(props: CommitDialogProps) {
                   </p>
                 </Show>
 
+                <Show when={props.offerPush}>
+                  <label class={styles.check}>
+                    <input
+                      type="checkbox"
+                      checked={pushNext()}
+                      data-testid="commit-push-next"
+                      onChange={(event) => setPushNext(event.currentTarget.checked)}
+                    />
+                    Then push the branch
+                  </label>
+                </Show>
+
                 <div class={styles.actions}>
                   <button
                     type="button"
@@ -420,7 +458,12 @@ export function CommitDialog(props: CommitDialogProps) {
                         disabled={!canSubmit()}
                         data-testid="commit-submit"
                       >
-                        {commitLabel(current(), props.mode, chosen().length)}
+                        <Show
+                          when={busy()}
+                          fallback={commitLabel(current(), props.mode, chosen().length)}
+                        >
+                          <Busy>{props.mode === 'squash' ? 'Squashing…' : 'Committing…'}</Busy>
+                        </Show>
                       </button>
                     }
                   >

@@ -3,8 +3,10 @@
 //!
 //! The design is docs/src/design/workspace/change-requests.md.
 
+pub mod feedback;
 pub mod model;
 pub mod repo;
 
+pub use feedback::{FeedbackDisposition, FeedbackMark, FeedbackMarks};
 pub use model::{ChangeRequestRecord, ChangeRequestState};
 pub use repo::ChangeRequestRepository;

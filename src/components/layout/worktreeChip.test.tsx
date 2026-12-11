@@ -39,7 +39,12 @@ vi.mock('../../api/changeRequests', async (importOriginal) => ({
   draftChangeRequest: vi.fn()
 }))
 
-import { getChangeRequest, pushBranch, type ChangeRequestStatus } from '../../api/changeRequests'
+import {
+  draftChangeRequest,
+  getChangeRequest,
+  pushBranch,
+  type ChangeRequestStatus
+} from '../../api/changeRequests'
 import { openInEditor } from '../../api/editors'
 import { renameWorktreeBranch, syncWorktree, undoSquash } from '../../api/worktrees'
 import { getWorktree } from '../../api/sessions'
@@ -258,7 +263,34 @@ describe('WorktreeChip', () => {
     expect(commit.getAttribute('title')).toBe('Nothing to commit')
   })
 
-  it('pushes, and asks before a force push', async () => {
+  it('marks a conflict on the chip and leads the menu with Solve conflict', async () => {
+    vi.mocked(getWorktree).mockResolvedValue(detail)
+    patchWorktrees({ merges: { s1: { status: 'conflicted', files: ['a.ts'] } } })
+    const container = mount(() => (
+      <WorktreeChip sessionId="s1" worktree={worktree({ merge_target: 'main' })} />
+    ))
+    expect(container.querySelector('[data-testid="worktree-conflict-dot"]')).not.toBeNull()
+    const trigger = container.querySelector('[data-testid="worktree-chip"]')!
+    expect(trigger.getAttribute('aria-label')).toContain('conflict to solve')
+    const menu = openMenu(container)
+    await settle()
+    const solve = menu.querySelector<HTMLElement>('[data-testid="worktree-solve-conflict"]')!
+    expect(solve.textContent).toContain('Solve conflict')
+    choose(solve)
+    await settle()
+    expect(worktrees.conflictSessionId).toBe('s1')
+    patchWorktrees({ merges: {}, conflictSessionId: null })
+  })
+
+  it('shows no conflict mark once the merge is gone from the row', () => {
+    patchWorktrees({ merges: { s1: { status: 'conflicted', files: ['a.ts'] } } })
+    const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
+    expect(container.querySelector('[data-testid="worktree-conflict-dot"]')).toBeNull()
+    patchWorktrees({ merges: {} })
+  })
+
+  it('pushes from its dialog, and asks before a force push', async () => {
+    localStorage.removeItem('robi.nextStep.push.openRequest')
     vi.mocked(getWorktree).mockResolvedValue({ ...detail, uncommitted: 0 })
     vi.mocked(pushBranch)
       .mockResolvedValueOnce({
@@ -279,9 +311,17 @@ describe('WorktreeChip', () => {
     ))
     const menu = openMenu(container)
     await settle()
-    choose(menuItem(await openGit(menu), 'Push (2)')!)
+    choose(menuItem(await openGit(menu), 'Push (2)…')!)
+    await settle()
+    const pushDialog = document.querySelector<HTMLElement>('[data-testid="push-dialog"]')!
+    expect(pushDialog.textContent).toContain('2 commits ahead')
+    expect(
+      document.querySelector<HTMLInputElement>('[data-testid="push-open-request-next"]')!.checked
+    ).toBe(false)
+    document.querySelector<HTMLButtonElement>('[data-testid="push-submit"]')!.click()
     await settle()
     expect(pushBranch).toHaveBeenCalledWith('s1')
+    expect(document.querySelector('[data-testid="push-dialog"]')).toBeNull()
     const dialog = document.querySelector<HTMLElement>('[data-testid="force-push-dialog"]')!
     expect(dialog.textContent).toContain('Force push robi/fix-login-0193ab12?')
     expect(dialog.textContent).toContain('will be lost')
@@ -290,6 +330,49 @@ describe('WorktreeChip', () => {
     await settle()
     expect(pushBranch).toHaveBeenLastCalledWith('s1', true)
     expect(changed).toEqual(['s1'])
+    expect(document.querySelector('[data-testid="change-request-dialog"]')).toBeNull()
+  })
+
+  it('opens the pull request dialog after the push when asked, and remembers the choice', async () => {
+    localStorage.removeItem('robi.nextStep.push.openRequest')
+    vi.mocked(getWorktree).mockResolvedValue({ ...detail, uncommitted: 0 })
+    vi.mocked(draftChangeRequest).mockResolvedValue({
+      title: 'Fix login',
+      body: '',
+      target: 'main'
+    })
+    vi.mocked(pushBranch).mockResolvedValue({
+      pushed: true,
+      needs_force: false,
+      message: null,
+      status: { ...remoteStatus, ahead: 0 }
+    })
+    const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
+    const menu = openMenu(container)
+    await settle()
+    choose(menuItem(await openGit(menu), 'Push (2)…')!)
+    await settle()
+    document.querySelector<HTMLInputElement>('[data-testid="push-open-request-next"]')!.click()
+    await settle()
+    expect(localStorage.getItem('robi.nextStep.push.openRequest')).toBe('1')
+    document.querySelector<HTMLButtonElement>('[data-testid="push-submit"]')!.click()
+    await settle()
+    const request = document.querySelector<HTMLElement>('[data-testid="change-request-dialog"]')!
+    expect(request.textContent).toContain('Open pull request')
+    expect(request.textContent).toContain('The branch is pushed.')
+    localStorage.removeItem('robi.nextStep.push.openRequest')
+  })
+
+  it('says the Git submenu is reading while its counts are in flight', async () => {
+    vi.mocked(getWorktree).mockReturnValue(new Promise(() => {}))
+    const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
+    const menu = openMenu(container)
+    await settle()
+    expect(menu.querySelector('[data-testid="worktree-reading"]')).not.toBeNull()
+    const git = await openGit(menu)
+    expect(git.querySelector('[data-testid="worktree-git-reading"]')!.textContent).toContain(
+      'Reading the branch…'
+    )
   })
 
   it('turns the pull request items off with the fix when gh is not signed in', async () => {

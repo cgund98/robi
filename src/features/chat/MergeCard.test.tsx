@@ -86,7 +86,7 @@ afterEach(() => {
   for (const mock of [previewMerge, continueMerge, abortMerge, takeMergeSide, askAgentToMerge]) {
     vi.mocked(mock).mockReset()
   }
-  patchWorktrees({ landed: {}, ticks: {} })
+  patchWorktrees({ landed: {}, ticks: {}, merges: {}, conflictSessionId: null })
 })
 
 describe('MergeCard', () => {
@@ -96,7 +96,7 @@ describe('MergeCard', () => {
     expect(previewMerge).not.toHaveBeenCalled()
   })
 
-  it('lists conflicting files and resolves one with a side', async () => {
+  it('sums the conflict in the card, and solves it file by file in the panel', async () => {
     vi.mocked(previewMerge).mockResolvedValue(
       withStatus({
         status: 'conflicted',
@@ -111,37 +111,116 @@ describe('MergeCard', () => {
     expect(previewMerge).toHaveBeenCalledWith('s1', { target: 'main' })
     const card = container.querySelector<HTMLElement>('[data-testid="merge-conflict"]')!
     expect(card.textContent).toContain('Merge conflict · commit 2 of 5')
-    expect(card.textContent).toContain('src/login.ts')
-    expect(card.textContent).toContain('/work/app/.robi/worktrees/0193ab12')
-    expect(button(card, 'Ask the agent to resolve')).toBeDefined()
+    expect(card.textContent).toContain('2 files conflict merging into main')
     expect(button(card, 'Continue')).toBeDefined()
     expect(button(card, 'Abort')).toBeDefined()
+    // The store marks it for the branch chip, without opening the panel.
+    expect(worktrees.merges.s1?.status).toBe('conflicted')
+    expect(document.querySelector('[data-testid="conflict-panel"]')).toBeNull()
 
-    const lock = [...card.querySelectorAll('li')].find((row) =>
+    button(card, 'Solve conflict…')!.click()
+    await settle()
+    const panel = document.querySelector<HTMLElement>('[data-testid="conflict-panel"]')!
+    expect(panel.textContent).toContain('Commit 2 of 5')
+    expect(panel.textContent).toContain('/work/app/.robi/worktrees/0193ab12')
+    expect(panel.querySelector('[data-testid="conflict-progress"]')!.textContent).toBe(
+      '0 of 2 resolved'
+    )
+    const lock = [...panel.querySelectorAll('li')].find((row) =>
       row.textContent?.includes('pnpm-lock.yaml')
     )!
     button(lock, "Keep the target's")!.click()
     await settle()
     expect(takeMergeSide).toHaveBeenCalledWith('s1', 'pnpm-lock.yaml', 'target')
     expect(changed).toEqual(['s1'])
-    const after = container.querySelector<HTMLElement>('[data-testid="merge-conflict"]')!
-    expect(after.textContent).not.toContain('pnpm-lock.yaml')
+    // Kept by side: still listed, as resolved.
+    expect(panel.querySelector('[data-testid="conflict-progress"]')!.textContent).toBe(
+      '1 of 2 resolved'
+    )
+    const resolved = [...panel.querySelectorAll('li')].find((row) =>
+      row.textContent?.includes('pnpm-lock.yaml')
+    )!
+    expect(resolved.hasAttribute('data-resolved')).toBe(true)
+    expect(button(resolved, "Keep the target's")).toBeUndefined()
 
-    button(after, 'Copy path')!.click()
+    button(panel, 'Copy path')!.click()
     expect(writeText).toHaveBeenCalledWith('/work/app/.robi/worktrees/0193ab12')
   })
 
-  it('asks the agent to resolve, then says to continue', async () => {
+  it('keeps one side for every file, and closes once the sync finishes', async () => {
+    vi.mocked(previewMerge).mockResolvedValue(
+      withStatus({ status: 'conflicted', files: ['a.ts', 'b.ts'] })
+    )
+    vi.mocked(takeMergeSide)
+      .mockResolvedValueOnce({ status: 'conflicted', files: ['b.ts'] })
+      .mockResolvedValueOnce({ status: 'conflicted', files: [] })
+    vi.mocked(continueMerge).mockResolvedValue({ status: 'synced', files: [], already: false })
+    mount(worktree({ merge_sync: true }))
+    await settle()
+    worktrees.openConflicts('s1')
+    await settle()
+    const panel = document.querySelector<HTMLElement>('[data-testid="conflict-panel"]')!
+    expect(panel.textContent).toContain('Sync conflict')
+    panel.querySelector<HTMLButtonElement>('[data-testid="conflict-all-session"]')!.click()
+    await settle()
+    expect(vi.mocked(takeMergeSide).mock.calls).toEqual([
+      ['s1', 'a.ts', 'session'],
+      ['s1', 'b.ts', 'session']
+    ])
+    expect(panel.querySelector('[data-testid="conflict-progress"]')!.textContent).toBe(
+      '2 of 2 resolved'
+    )
+    panel.querySelector<HTMLButtonElement>('[data-testid="conflict-continue"]')!.click()
+    await settle()
+    expect(continueMerge).toHaveBeenCalledWith('s1', false)
+    expect(document.querySelector('[data-testid="conflict-panel"]')).toBeNull()
+    expect(worktrees.conflictSessionId).toBeNull()
+  })
+
+  it('starts a new count when the rebase stops on a later commit', async () => {
+    vi.mocked(previewMerge).mockResolvedValue(
+      withStatus({ status: 'conflicted', files: ['a.ts'], rebase_step: 1, rebase_total: 3 })
+    )
+    vi.mocked(takeMergeSide).mockResolvedValue({ status: 'conflicted', files: [] })
+    vi.mocked(continueMerge).mockResolvedValue({
+      status: 'conflicted',
+      files: ['c.ts'],
+      rebase_step: 2,
+      rebase_total: 3
+    })
+    mount(worktree({ merge_sync: true }))
+    await settle()
+    worktrees.openConflicts('s1')
+    await settle()
+    const panel = document.querySelector<HTMLElement>('[data-testid="conflict-panel"]')!
+    button(panel, "Keep the base's")!.click()
+    await settle()
+    expect(panel.querySelector('[data-testid="conflict-progress"]')!.textContent).toBe(
+      '1 of 1 resolved'
+    )
+    panel.querySelector<HTMLButtonElement>('[data-testid="conflict-continue"]')!.click()
+    await settle()
+    expect(panel.textContent).toContain('Commit 2 of 3')
+    expect(panel.querySelector('[data-testid="conflict-progress"]')!.textContent).toBe(
+      '0 of 1 resolved'
+    )
+    expect(panel.textContent).not.toContain('a.ts')
+  })
+
+  it('asks the agent to resolve from the panel, then says to continue', async () => {
     vi.mocked(previewMerge).mockResolvedValue(
       withStatus({ status: 'conflicted', files: ['src/login.ts'] })
     )
     vi.mocked(askAgentToMerge).mockResolvedValue()
-    const container = mount(worktree())
+    mount(worktree())
     await settle()
-    button(container, 'Ask the agent to resolve')!.click()
+    worktrees.openConflicts('s1')
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-testid="conflict-ask"]')!.click()
     await settle()
     expect(askAgentToMerge).toHaveBeenCalledWith('s1', 'resolve')
-    expect(container.querySelector('[data-testid="merge-asked"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="conflict-asked"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="merge-asked"]')).not.toBeNull()
   })
 
   it('shows a refusal inline', async () => {

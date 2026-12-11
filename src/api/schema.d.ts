@@ -68,6 +68,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat_sessions/{id}/change_request/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["change_request_feedback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/change_request/feedback/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["dismiss_feedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat_sessions/{id}/change_request/feedback/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["send_feedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat_sessions/{id}/change_request/link": {
         parameters: {
             query?: never;
@@ -822,6 +870,11 @@ export interface components {
             change_request?: null | components["schemas"]["ChangeRequestBody"];
             default_target: string;
             draft_default: boolean;
+            /**
+             * @description New, unresolved review feedback on the open pull request, as last read
+             *     by the panel or the poll. Absent until it has been read.
+             */
+            feedback_new?: number | null;
             /** @description `github` when `gh` can reach the remote's host. */
             forge?: string | null;
             host?: string | null;
@@ -1102,6 +1155,52 @@ export interface components {
             known: components["schemas"]["EditorEntry"][];
             /** @description What a click opens with now. */
             resolved: components["schemas"]["EditorEntry"];
+        };
+        /** @description The open pull request's review feedback. */
+        FeedbackBody: {
+            /** @description Review threads by file, then comments and reviews, then checks. */
+            items: components["schemas"]["FeedbackItemBody"][];
+            new_count: number;
+            /** Format: int64 */
+            number: number;
+            title: string;
+            url: string;
+        };
+        /** @description The feedback items to send or dismiss, by id. */
+        FeedbackIds: {
+            ids: string[];
+        };
+        /**
+         * @description One piece of review feedback. The text is the reviewer's or CI's, as
+         *     written.
+         */
+        FeedbackItemBody: {
+            author: string;
+            /** @description Markdown. */
+            body: string;
+            /** @description A check's name. */
+            check_name?: string | null;
+            /** @description A check's conclusion: `failure`, `timed_out`, `cancelled`, ... */
+            check_status?: string | null;
+            diff_hunk?: string | null;
+            /** @description `sent` or `dismissed`, when the user handled it since its last edit. */
+            disposition?: string | null;
+            /** @description The check has a CI log robi quotes when it is sent. */
+            has_log: boolean;
+            id: string;
+            /** @description `review_thread`, `comment`, `review`, or `check`. */
+            kind: string;
+            /** Format: int64 */
+            line?: number | null;
+            /** @description Unresolved, not outdated, and not handled. */
+            new: boolean;
+            outdated: boolean;
+            path?: string | null;
+            resolved: boolean;
+            /** Format: int64 */
+            start_line?: number | null;
+            updated_at: string;
+            url: string;
         };
         /**
          * @description One file attachment as the client sends it. The client sends the file's raw
@@ -1846,6 +1945,118 @@ export interface operations {
                 };
             };
             /** @description No commits beyond the base, or the model gave no draft in time */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    change_request_feedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open pull request's review threads, comments, reviews, and failing checks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackBody"];
+                };
+            };
+            /** @description No open pull request, gh cannot reach the host, or GitHub refused */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    dismiss_feedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackIds"];
+            };
+        };
+        responses: {
+            /** @description Marked dismissed; an edit on the forge makes an item new again */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackBody"];
+                };
+            };
+            /** @description No items picked */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An item is gone, or the forge refused */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    send_feedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Chat session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackIds"];
+            };
+        };
+        responses: {
+            /** @description Sent to the agent as one message; the items are marked sent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackBody"];
+                };
+            };
+            /** @description No items picked */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A turn is running, an item is gone, or the forge refused */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -14,6 +14,13 @@ export type WorktreeState = {
   listOpen: boolean
   /** The session the merge dialog is open for. */
   mergeSessionId: string | null
+  /** The session the conflict panel is open for. */
+  conflictSessionId: string | null
+  /**
+   * The last stopped merge read per session, while its row has a
+   * `merge_target`: the branch chip marks a conflict from it.
+   */
+  merges: Record<string, MergeStatus>
   /**
    * Bumped per session on each `robi.session.v1.updated` frame, so a card or a
    * dialog showing that session's merge can read it again.
@@ -32,6 +39,15 @@ export type WorktreeState = {
   closeList: () => void
   openMerge: (sessionId: string) => void
   closeMerge: () => void
+  openConflicts: (sessionId: string) => void
+  closeConflicts: () => void
+  /**
+   * Keep the merge's latest status for the chip, and open the conflict panel
+   * when a merge, sync, or base change just stopped on one. `open: false`
+   * records without opening, as a read of a merge already stopped does.
+   * Null forgets it.
+   */
+  noteMergeStatus: (sessionId: string, status: MergeStatus | null, open?: boolean) => void
   noteLanded: (sessionId: string, status: MergeStatus | null) => void
 }
 
@@ -77,6 +93,8 @@ export function createWorktreeState(
     error: null,
     listOpen: false,
     mergeSessionId: null,
+    conflictSessionId: null,
+    merges: {},
     ticks: {},
     landed: {},
     load,
@@ -106,6 +124,30 @@ export function createWorktreeState(
     closeList: () => set({ listOpen: false }),
     openMerge: (sessionId) => set({ mergeSessionId: sessionId }),
     closeMerge: () => set({ mergeSessionId: null }),
+    openConflicts: (sessionId) => set({ conflictSessionId: sessionId }),
+    closeConflicts: () => set({ conflictSessionId: null }),
+    noteMergeStatus: (sessionId, status, open = true) => {
+      set((state) => {
+        const merges = { ...state.merges }
+        if (
+          status &&
+          status.status !== 'idle' &&
+          status.status !== 'merged' &&
+          status.status !== 'synced'
+        ) {
+          merges[sessionId] = status
+        } else {
+          delete merges[sessionId]
+        }
+        const opens = open && status?.status === 'conflicted'
+        const closes = status?.status !== 'conflicted' && state.conflictSessionId === sessionId
+        return {
+          merges,
+          ...(opens ? { conflictSessionId: sessionId } : {}),
+          ...(closes ? { conflictSessionId: null } : {})
+        }
+      })
+    },
     noteLanded: (sessionId, status) => {
       set((state) => {
         const next = { ...state.landed }

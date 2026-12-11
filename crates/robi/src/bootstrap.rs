@@ -252,12 +252,15 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
         config.settings_dir,
         Arc::clone(&event_bus),
     ));
+    let change_request_store = Arc::new(
+        crate::adapters::change_request::repo::SqliteChangeRequestRepository::new(Arc::clone(
+            &pool,
+        )),
+    );
     let change_request_repo: Arc<dyn crate::domain::change_request::ChangeRequestRepository> =
-        Arc::new(
-            crate::adapters::change_request::repo::SqliteChangeRequestRepository::new(Arc::clone(
-                &pool,
-            )),
-        );
+        Arc::clone(&change_request_store) as _;
+    let feedback_marks: Arc<dyn crate::domain::change_request::FeedbackMarks> =
+        change_request_store;
     // The worktree harness. It needs the user's home for the setup environment,
     // and the session service to write the row and publish the update.
     let worktrees: Option<Arc<crate::agent::worktree::Worktrees>> =
@@ -336,6 +339,7 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
         Arc::new(crate::agent::worktree::change_request::ChangeRequests::new(
             Arc::clone(worktrees),
             Arc::clone(&change_request_repo),
+            Arc::clone(&feedback_marks),
             Arc::new(crate::agent::forge::HostForges::new()),
         ))
     });

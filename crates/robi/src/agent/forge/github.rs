@@ -23,12 +23,21 @@ use crate::agent::forge::{
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct GitHub {
-    host: String,
-    api: String,
+    pub(super) host: String,
+    pub(super) api: String,
     client: reqwest::Client,
     tokens: Arc<GhTokens>,
     /// The last answer to each `get`, by URL, with its `ETag`.
     etags: tokio::sync::Mutex<HashMap<String, (String, ChangeRequest)>>,
+}
+
+/// The GraphQL endpoint for a host.
+pub fn graphql_url(host: &str) -> String {
+    if host == "github.com" {
+        "https://api.github.com/graphql".to_owned()
+    } else {
+        format!("https://{host}/api/graphql")
+    }
 }
 
 /// The REST root for a host: `api.github.com` for github.com, `/api/v3` on an
@@ -56,7 +65,8 @@ impl GitHub {
         }
     }
 
-    async fn send(
+    /// A REST call: `path` is under the host's API root.
+    pub(super) async fn send(
         &self,
         method: Method,
         path: &str,
@@ -64,6 +74,17 @@ impl GitHub {
         etag: Option<&str>,
     ) -> Result<reqwest::Response, ForgeError> {
         let url = format!("{}{path}", self.api);
+        self.send_to(method, &url, body, etag).await
+    }
+
+    /// A call to a full URL on this host, such as the GraphQL endpoint.
+    pub(super) async fn send_to(
+        &self,
+        method: Method,
+        url: &str,
+        body: Option<&Value>,
+        etag: Option<&str>,
+    ) -> Result<reqwest::Response, ForgeError> {
         for attempt in 0..2 {
             let token = self
                 .tokens
@@ -72,7 +93,7 @@ impl GitHub {
                 .map_err(|unavailable| ForgeError::Unauthorized(unavailable.reason))?;
             let mut request = self
                 .client
-                .request(method.clone(), &url)
+                .request(method.clone(), url)
                 .bearer_auth(token)
                 .header(header::ACCEPT, "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
@@ -100,7 +121,7 @@ impl GitHub {
         )))
     }
 
-    async fn json(&self, response: reqwest::Response) -> Result<Value, ForgeError> {
+    pub(super) async fn json(&self, response: reqwest::Response) -> Result<Value, ForgeError> {
         let status = response.status();
         let reset = rate_limit_reset(response.headers());
         let limited = response
@@ -314,6 +335,18 @@ impl Forge for GitHub {
             self.etags.lock().await.insert(path, (etag, pull.clone()));
         }
         Ok(pull)
+    }
+
+    async fn feedback(
+        &self,
+        project: &Project,
+        number: u64,
+    ) -> Result<Vec<crate::agent::forge::Feedback>, ForgeError> {
+        self.fetch_feedback(project, number).await
+    }
+
+    async fn check_log(&self, project: &Project, job: u64) -> Result<String, ForgeError> {
+        self.fetch_log(project, job).await
     }
 }
 

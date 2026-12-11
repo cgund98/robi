@@ -6795,3 +6795,100 @@ fn slash_sync_with_a_branch_changes_the_base() {
         .notice()
         .is_some_and(|notice| notice.text.contains("rebasing onto main")));
 }
+
+#[test]
+fn slash_feedback_lists_new_items_to_send_or_dismiss() {
+    use crate::agent::worktree::feedback::tests::{check, thread};
+    use crate::agent::worktree::feedback::{FeedbackItem, FeedbackView};
+    let mut app = with_messages(100, 24, vec![Message::user("hi")]);
+    let session = with_worktree(&mut app, WorktreeState::Ready, None);
+    app.take_actions();
+    command(&mut app, "/feedback dismiss 1");
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.text.contains("run /feedback first")));
+
+    command(&mut app, "/feedback");
+    assert_eq!(
+        actions_matching(&mut app, |action| matches!(
+            action,
+            Action::ReadFeedback { .. }
+        )),
+        vec![Action::ReadFeedback { session }]
+    );
+    let item = |feedback, new| FeedbackItem {
+        feedback,
+        disposition: None,
+        new,
+    };
+    let mut resolved = thread("PRRT_old", "src/a.rs", 1);
+    resolved.resolved = true;
+    let view = FeedbackView {
+        number: 42,
+        title: "ENG-1: Retry".into(),
+        url: "https://github.com/acme/app/pull/42".into(),
+        items: vec![
+            item(resolved, false),
+            item(thread("PRRT_a", "src/retry.rs", 40), true),
+            item(check("check:5", Some(5)), true),
+        ],
+        new_count: 2,
+    };
+    app.update(Msg::Done(ActionOutcome::Feedback {
+        session,
+        view: view.clone(),
+        sent: 0,
+        dismissed: 0,
+    }));
+    assert_eq!(
+        app.composer().text(),
+        "/feedback send\n\
+         1 reviewer1 src/retry.rs:52: This backoff never caps.\n\
+         2 github-actions clippy failure: 3 errors"
+    );
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.text.contains("2 new items on #42")));
+
+    app.update(typing(KeyCode::Enter));
+    assert_eq!(
+        actions_matching(&mut app, |action| matches!(
+            action,
+            Action::SendFeedback { .. }
+        )),
+        vec![Action::SendFeedback {
+            session,
+            ids: vec!["PRRT_a".into(), "check:5".into()],
+        }]
+    );
+
+    command(&mut app, "/feedback dismiss 2");
+    assert_eq!(
+        actions_matching(&mut app, |action| matches!(
+            action,
+            Action::DismissFeedback { .. }
+        )),
+        vec![Action::DismissFeedback {
+            session,
+            ids: vec!["check:5".into()],
+        }]
+    );
+    command(&mut app, "/feedback dismiss 7");
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.text.contains("7 is not an item")));
+    command(&mut app, "/feedback resolve 1");
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.text.contains("send or dismiss")));
+
+    app.update(Msg::Done(ActionOutcome::Feedback {
+        session,
+        view,
+        sent: 2,
+        dismissed: 0,
+    }));
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.text.contains("sent 2 to the agent")));
+}

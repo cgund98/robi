@@ -6,6 +6,8 @@ export type ChangeRequest = components['schemas']['ChangeRequestBody']
 export type ChangeRequestStatus = components['schemas']['ChangeRequestStatusBody']
 export type PushResult = components['schemas']['PushResultBody']
 export type ChangeRequestDraft = components['schemas']['ChangeRequestDraftBody']
+export type Feedback = components['schemas']['FeedbackBody']
+export type FeedbackItem = components['schemas']['FeedbackItemBody']
 
 export type OpenChangeRequestOptions = {
   title: string
@@ -94,4 +96,43 @@ export async function refreshChangeRequest(sessionId: string): Promise<ChangeReq
     return result.data
   }
   return fail(result.response, result.error, 'Failed to refresh the pull request')
+}
+
+/** The open pull request's review threads, comments, reviews, and failing checks. */
+export async function getFeedback(sessionId: string, signal?: AbortSignal): Promise<Feedback> {
+  const result = await api.GET('/api/v1/chat_sessions/{id}/change_request/feedback', {
+    params: { path: { id: sessionId } },
+    signal
+  })
+  if (result.data) {
+    return result.data
+  }
+  return fail(result.response, result.error, 'Failed to read the review feedback')
+}
+
+/**
+ * Send the picked items to the agent as one message. They are marked sent once
+ * the message is accepted.
+ */
+export async function sendFeedback(sessionId: string, ids: string[]): Promise<Feedback> {
+  const result = await api.POST('/api/v1/chat_sessions/{id}/change_request/feedback/send', {
+    params: { path: { id: sessionId } },
+    body: { ids }
+  })
+  if (result.data) {
+    return result.data
+  }
+  return fail(result.response, result.error, 'Failed to send the feedback')
+}
+
+/** Hide the picked items from the new count until they are edited. */
+export async function dismissFeedback(sessionId: string, ids: string[]): Promise<Feedback> {
+  const result = await api.POST('/api/v1/chat_sessions/{id}/change_request/feedback/dismiss', {
+    params: { path: { id: sessionId } },
+    body: { ids }
+  })
+  if (result.data) {
+    return result.data
+  }
+  return fail(result.response, result.error, 'Failed to dismiss the feedback')
 }

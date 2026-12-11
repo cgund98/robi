@@ -45,6 +45,18 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/chat_sessions/{id}/change_request/refresh",
             post(refresh_change_request),
         )
+        .route(
+            "/api/v1/chat_sessions/{id}/change_request/feedback",
+            get(change_request_feedback),
+        )
+        .route(
+            "/api/v1/chat_sessions/{id}/change_request/feedback/send",
+            post(send_feedback),
+        )
+        .route(
+            "/api/v1/chat_sessions/{id}/change_request/feedback/dismiss",
+            post(dismiss_feedback),
+        )
         .with_state(state)
 }
 
@@ -116,6 +128,9 @@ pub struct ChangeRequestStatusBody {
     pub draft_default: bool,
     /// The latest change request, open or not.
     pub change_request: Option<ChangeRequestBody>,
+    /// New, unresolved review feedback on the open pull request, as last read
+    /// by the panel or the poll. Absent until it has been read.
+    pub feedback_new: Option<usize>,
 }
 
 impl From<ChangeRequestStatus> for ChangeRequestStatusBody {
@@ -142,8 +157,108 @@ impl From<ChangeRequestStatus> for ChangeRequestStatusBody {
             default_target: status.default_target,
             draft_default: status.draft_default,
             change_request: status.record.map(ChangeRequestBody::from),
+            feedback_new: status.feedback_new,
         }
     }
+}
+
+/// One piece of review feedback. The text is the reviewer's or CI's, as
+/// written.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct FeedbackItemBody {
+    pub id: String,
+    /// `review_thread`, `comment`, `review`, or `check`.
+    pub kind: String,
+    pub author: String,
+    /// Markdown.
+    pub body: String,
+    pub path: Option<String>,
+    pub start_line: Option<u64>,
+    pub line: Option<u64>,
+    pub diff_hunk: Option<String>,
+    pub resolved: bool,
+    pub outdated: bool,
+    /// A check's name.
+    pub check_name: Option<String>,
+    /// A check's conclusion: `failure`, `timed_out`, `cancelled`, ...
+    pub check_status: Option<String>,
+    /// The check has a CI log robi quotes when it is sent.
+    pub has_log: bool,
+    pub url: String,
+    pub updated_at: String,
+    /// `sent` or `dismissed`, when the user handled it since its last edit.
+    pub disposition: Option<String>,
+    /// Unresolved, not outdated, and not handled.
+    pub new: bool,
+}
+
+impl From<crate::agent::worktree::feedback::FeedbackItem> for FeedbackItemBody {
+    fn from(item: crate::agent::worktree::feedback::FeedbackItem) -> Self {
+        let feedback = item.feedback;
+        let (check_name, check_status) = match feedback.check {
+            Some((name, status)) => (Some(name), Some(status)),
+            None => (None, None),
+        };
+        Self {
+            id: feedback.id,
+            kind: feedback.kind.as_str().to_owned(),
+            author: feedback.author,
+            body: feedback.body,
+            path: feedback
+                .location
+                .as_ref()
+                .map(|location| location.path.clone()),
+            start_line: feedback
+                .location
+                .as_ref()
+                .and_then(|location| location.start_line),
+            line: feedback
+                .location
+                .as_ref()
+                .and_then(|location| location.line),
+            diff_hunk: feedback.diff_hunk,
+            resolved: feedback.resolved,
+            outdated: feedback.outdated,
+            check_name,
+            check_status,
+            has_log: feedback.log_job.is_some(),
+            url: feedback.url,
+            updated_at: feedback.updated_at,
+            disposition: item
+                .disposition
+                .map(|disposition| disposition.as_str().to_owned()),
+            new: item.new,
+        }
+    }
+}
+
+/// The open pull request's review feedback.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct FeedbackBody {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    /// Review threads by file, then comments and reviews, then checks.
+    pub items: Vec<FeedbackItemBody>,
+    pub new_count: usize,
+}
+
+impl From<crate::agent::worktree::feedback::FeedbackView> for FeedbackBody {
+    fn from(view: crate::agent::worktree::feedback::FeedbackView) -> Self {
+        Self {
+            number: view.number,
+            title: view.title,
+            url: view.url,
+            items: view.items.into_iter().map(FeedbackItemBody::from).collect(),
+            new_count: view.new_count,
+        }
+    }
+}
+
+/// The feedback items to send or dismiss, by id.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct FeedbackIds {
+    pub ids: Vec<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, utoipa::ToSchema)]
@@ -345,4 +460,82 @@ pub async fn refresh_change_request(
     let requests = service(&state)?;
     let status = to_completion(async move { requests.refresh(session).await }).await?;
     Ok(Json(status.into()))
+}
+
+#[axum::debug_handler]
+#[utoipa::path(
+    get,
+    path = "/api/v1/chat_sessions/{id}/change_request/feedback",
+    params(("id" = String, Path, description = "Chat session id")),
+    responses(
+        (status = 200, description = "The open pull request's review threads, comments, reviews, and failing checks", body = FeedbackBody),
+        (status = 409, description = "No open pull request, gh cannot reach the host, or GitHub refused")
+    )
+)]
+pub async fn change_request_feedback(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<FeedbackBody>, ServiceError> {
+    let session = parse_chat_session_id(&id)?;
+    let requests = service(&state)?;
+    let view = to_completion(async move { requests.feedback(session).await }).await?;
+    Ok(Json(view.into()))
+}
+
+#[axum::debug_handler]
+#[utoipa::path(
+    post,
+    path = "/api/v1/chat_sessions/{id}/change_request/feedback/send",
+    params(("id" = String, Path, description = "Chat session id")),
+    request_body = FeedbackIds,
+    responses(
+        (status = 200, description = "Sent to the agent as one message; the items are marked sent", body = FeedbackBody),
+        (status = 400, description = "No items picked"),
+        (status = 409, description = "A turn is running, an item is gone, or the forge refused")
+    )
+)]
+pub async fn send_feedback(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<FeedbackIds>,
+) -> Result<Json<FeedbackBody>, ServiceError> {
+    let session = parse_chat_session_id(&id)?;
+    idle(&state, session).await?;
+    let requests = service(&state)?;
+    let reader = Arc::clone(&requests);
+    let ids = body.ids;
+    let (instruction, addressing) =
+        to_completion(async move { reader.address_feedback(session, &ids).await }).await?;
+    // Marked only once the message is accepted, so a refused send leaves the
+    // items new.
+    state
+        .chat_message_service
+        .submit_instruction(session, &instruction, Vec::new(), Vec::new())
+        .await?;
+    let view = requests.addressed(addressing).await?;
+    Ok(Json(view.into()))
+}
+
+#[axum::debug_handler]
+#[utoipa::path(
+    post,
+    path = "/api/v1/chat_sessions/{id}/change_request/feedback/dismiss",
+    params(("id" = String, Path, description = "Chat session id")),
+    request_body = FeedbackIds,
+    responses(
+        (status = 200, description = "Marked dismissed; an edit on the forge makes an item new again", body = FeedbackBody),
+        (status = 400, description = "No items picked"),
+        (status = 409, description = "An item is gone, or the forge refused")
+    )
+)]
+pub async fn dismiss_feedback(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<FeedbackIds>,
+) -> Result<Json<FeedbackBody>, ServiceError> {
+    let session = parse_chat_session_id(&id)?;
+    let requests = service(&state)?;
+    let ids = body.ids;
+    let view = to_completion(async move { requests.dismiss_feedback(session, &ids).await }).await?;
+    Ok(Json(view.into()))
 }

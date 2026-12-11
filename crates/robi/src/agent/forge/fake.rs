@@ -5,20 +5,28 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use crate::agent::forge::{
-    ChangeRequest, ChangeRequestState, Forge, ForgeError, ForgeKind, Forges, NewChangeRequest,
-    Project, Unavailable,
+    ChangeRequest, ChangeRequestState, Feedback, Forge, ForgeError, ForgeKind, Forges,
+    NewChangeRequest, Project, Unavailable,
 };
 
 #[derive(Default)]
 pub struct FakeForge {
     pub pulls: Mutex<Vec<(Project, ChangeRequest)>>,
     pub created: Mutex<Vec<NewChangeRequest>>,
+    /// Feedback by pull request number.
+    pub feedback: Mutex<Vec<(u64, Feedback)>>,
+    /// Job logs by job id.
+    pub logs: Mutex<Vec<(u64, String)>>,
 }
 
 impl FakeForge {
     /// Put a pull request on the fake, as if someone opened it by hand.
     pub fn add(&self, project: &Project, pull: ChangeRequest) {
         self.pulls.lock().unwrap().push((project.clone(), pull));
+    }
+
+    pub fn add_feedback(&self, number: u64, item: Feedback) {
+        self.feedback.lock().unwrap().push((number, item));
     }
 
     pub fn set_state(&self, number: u64, state: ChangeRequestState) {
@@ -82,6 +90,27 @@ impl Forge for FakeForge {
             .find(|(at, pull)| at == project && pull.number == number)
             .map(|(_, pull)| pull.clone())
             .ok_or_else(|| ForgeError::NotFound(format!("#{number}")))
+    }
+
+    async fn feedback(&self, _project: &Project, number: u64) -> Result<Vec<Feedback>, ForgeError> {
+        Ok(self
+            .feedback
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(at, _)| *at == number)
+            .map(|(_, item)| item.clone())
+            .collect())
+    }
+
+    async fn check_log(&self, _project: &Project, job: u64) -> Result<String, ForgeError> {
+        self.logs
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(id, _)| *id == job)
+            .map(|(_, log)| log.clone())
+            .ok_or_else(|| ForgeError::NotFound(format!("job {job}")))
     }
 }
 

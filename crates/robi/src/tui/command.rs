@@ -45,6 +45,7 @@ pub enum BuiltIn {
     Sync,
     Push,
     PullRequest,
+    Feedback,
 }
 
 /// How many arguments a command takes.
@@ -246,6 +247,13 @@ pub const BUILT_INS: &[CommandSpec] = &[
         key: "",
         about: "open a pull request: a title, then the body on the next lines, or a draft; `link URL` links one",
         built_in: BuiltIn::PullRequest,
+    },
+    CommandSpec {
+        name: "feedback",
+        arg: Arg::Optional,
+        key: "",
+        about: "list the pull request's new review feedback to send to the agent; `dismiss N…` hides items",
+        built_in: BuiltIn::Feedback,
     },
 ];
 
@@ -451,6 +459,7 @@ mod tests {
                     | BuiltIn::Sync
                     | BuiltIn::Push
                     | BuiltIn::PullRequest
+                    | BuiltIn::Feedback
             ) {
                 assert_eq!(spec.key, "", "/{} is not a keybinding's twin", spec.name);
             } else {

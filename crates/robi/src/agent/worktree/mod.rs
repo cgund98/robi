@@ -12,6 +12,7 @@
 mod branch;
 pub mod change_request;
 pub mod config;
+pub mod feedback;
 pub mod git;
 pub mod history;
 pub mod include;

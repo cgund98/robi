@@ -1,0 +1,35 @@
+{
+  "total_count": 3,
+  "check_runs": [
+    {
+      "id": 555,
+      "name": "clippy",
+      "status": "completed",
+      "conclusion": "failure",
+      "html_url": "https://github.com/acme/app/actions/runs/1/job/555",
+      "completed_at": "2026-12-09T12:00:00Z",
+      "app": { "slug": "github-actions" },
+      "output": { "title": "3 errors", "summary": "clippy found 3 errors" }
+    },
+    {
+      "id": 556,
+      "name": "tests",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/acme/app/actions/runs/1/job/556",
+      "completed_at": "2026-12-09T12:00:00Z",
+      "app": { "slug": "github-actions" },
+      "output": { "title": null, "summary": null }
+    },
+    {
+      "id": 777,
+      "name": "codecov/patch",
+      "status": "completed",
+      "conclusion": "failure",
+      "html_url": "https://codecov.io/x",
+      "completed_at": "2026-12-09T12:01:00Z",
+      "app": { "slug": "codecov" },
+      "output": { "title": "60% of diff hit", "summary": "" }
+    }
+  ]
+}

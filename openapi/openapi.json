@@ -289,6 +289,134 @@
         }
       }
     },
+    "/api/v1/chat_sessions/{id}/change_request/feedback": {
+      "get": {
+        "tags": [
+          "change_request"
+        ],
+        "operationId": "change_request_feedback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The open pull request's review threads, comments, reviews, and failing checks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No open pull request, gh cannot reach the host, or GitHub refused"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/change_request/feedback/dismiss": {
+      "post": {
+        "tags": [
+          "change_request"
+        ],
+        "operationId": "dismiss_feedback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Marked dismissed; an edit on the forge makes an item new again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No items picked"
+          },
+          "409": {
+            "description": "An item is gone, or the forge refused"
+          }
+        }
+      }
+    },
+    "/api/v1/chat_sessions/{id}/change_request/feedback/send": {
+      "post": {
+        "tags": [
+          "change_request"
+        ],
+        "operationId": "send_feedback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Sent to the agent as one message; the items are marked sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No items picked"
+          },
+          "409": {
+            "description": "A turn is running, an item is gone, or the forge refused"
+          }
+        }
+      }
+    },
     "/api/v1/chat_sessions/{id}/change_request/link": {
       "post": {
         "tags": [
@@ -2440,6 +2568,14 @@
           "draft_default": {
             "type": "boolean"
           },
+          "feedback_new": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "New, unresolved review feedback on the open pull request, as last read\nby the panel or the poll. Absent until it has been read.",
+            "minimum": 0
+          },
           "forge": {
             "type": [
               "string",
@@ -3266,6 +3402,157 @@
           "resolved": {
             "$ref": "#/components/schemas/EditorEntry",
             "description": "What a click opens with now."
+          }
+        }
+      },
+      "FeedbackBody": {
+        "type": "object",
+        "description": "The open pull request's review feedback.",
+        "required": [
+          "number",
+          "title",
+          "url",
+          "items",
+          "new_count"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeedbackItemBody"
+            },
+            "description": "Review threads by file, then comments and reviews, then checks."
+          },
+          "new_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "FeedbackIds": {
+        "type": "object",
+        "description": "The feedback items to send or dismiss, by id.",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "FeedbackItemBody": {
+        "type": "object",
+        "description": "One piece of review feedback. The text is the reviewer's or CI's, as\nwritten.",
+        "required": [
+          "id",
+          "kind",
+          "author",
+          "body",
+          "resolved",
+          "outdated",
+          "has_log",
+          "url",
+          "updated_at",
+          "new"
+        ],
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "check_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A check's name."
+          },
+          "check_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A check's conclusion: `failure`, `timed_out`, `cancelled`, ..."
+          },
+          "diff_hunk": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disposition": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`sent` or `dismissed`, when the user handled it since its last edit."
+          },
+          "has_log": {
+            "type": "boolean",
+            "description": "The check has a CI log robi quotes when it is sent."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`review_thread`, `comment`, `review`, or `check`."
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "new": {
+            "type": "boolean",
+            "description": "Unresolved, not outdated, and not handled."
+          },
+          "outdated": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resolved": {
+            "type": "boolean"
+          },
+          "start_line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
           }
         }
       },

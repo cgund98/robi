@@ -107,6 +107,48 @@ describe('commitLabel', () => {
 })
 
 describe('CommitDialog', () => {
+  it('offers "Then push", remembered per mode, and says so once committed', async () => {
+    localStorage.setItem('robi.nextStep.squash.push', '1')
+    localStorage.removeItem('robi.nextStep.commit.push')
+    vi.mocked(previewCommit).mockResolvedValue(preview())
+    vi.mocked(draftCommitMessage).mockResolvedValue('Fix the login form')
+    vi.mocked(commitChanges).mockResolvedValue(result({}))
+    const committed: boolean[] = []
+    mount(() => (
+      <CommitDialog
+        sessionId="s1"
+        mode="commit"
+        offerPush
+        onClose={() => {}}
+        onChanged={() => {}}
+        onCommitted={(pushNext) => committed.push(pushNext)}
+      />
+    ))
+    await settle()
+    const box = byTestId<HTMLInputElement>('commit-push-next')!
+    // The squash's choice is its own.
+    expect(box.checked).toBe(false)
+    box.click()
+    expect(localStorage.getItem('robi.nextStep.commit.push')).toBe('1')
+    byTestId<HTMLButtonElement>('commit-submit')!.click()
+    await settle()
+    expect(committed).toEqual([true])
+    localStorage.removeItem('robi.nextStep.squash.push')
+    localStorage.removeItem('robi.nextStep.commit.push')
+  })
+
+  it('shows a spinner while it reads, and none of "Then push" unless offered', async () => {
+    vi.mocked(previewCommit).mockReturnValue(new Promise(() => {}))
+    mount(() => (
+      <CommitDialog sessionId="s1" mode="commit" onClose={() => {}} onChanged={() => {}} />
+    ))
+    await settle()
+    const reading = byTestId('commit-reading')!
+    expect(reading.textContent).toContain('Reading the changes…')
+    expect(reading.querySelector('[data-testid="spinner"]')).not.toBeNull()
+    expect(byTestId('commit-push-next')).toBeNull()
+  })
+
   it('fills the draft, commits only the checked files, and closes', async () => {
     vi.mocked(previewCommit).mockResolvedValue(preview())
     vi.mocked(draftCommitMessage).mockResolvedValue('Fix the login form')

@@ -129,8 +129,11 @@ onto it. The old branch's commits, which `main` already has, are left behind.
 
 ## Pushing and pull requests
 
-**Git → Push** (`/push`) pushes the session's branch to its remote with your own
-git credentials. Commit first. After a squash, the remote branch has commits
+**Git → Push…** (`/push`) pushes the session's branch to its remote with your own
+git credentials. Commit first. Tick **Then push the branch** in the commit or
+squash dialog to go straight on to the push, and **Then open a pull request**
+in the push dialog to go on to the pull request; robi remembers each choice for
+next time. After a squash, the remote branch has commits
 your branch does not, so the push is refused and robi asks before a force push:
 it names the remote, says that commits only there (including someone else's)
 will be lost, and waits for **Force push**. In the terminal the warning shows
@@ -156,11 +159,31 @@ gh auth login --hostname github.com
 Robi reads the token with `gh auth token` and stores none. Without `gh`, the
 menu turns these items off and says what to run; push still works.
 
-The window bar shows the pull request's number and state beside the branch, and
-it links to the pull request. Robi checks its state every five minutes for chats
+The window bar shows the pull request's number and state beside the branch; its
+menu has **Open in GitHub**. Robi checks its state every five minutes for chats
 you used in the last day (**Check pull requests every** in settings; 0 turns it
 off). Once it merges, **Clean up** removes the tree and the local branch, since
 the remote has every commit. Deleting the chat leaves the pull request open.
+
+### Review feedback
+
+While the pull request is open, the pull request chip in the window bar shows
+how many review comments and failing checks are new. Choose **Feedback** from
+its menu to see them grouped by file, then the conversation, then checks.
+Review comments start ticked; tick any conversation comment or check you also
+want handled, and press **Address selected**: robi sends them to the agent as one message, with the diff each
+comment is on and the end of a failing GitHub Actions job's log. The agent is
+told the comments are from reviewers and CI, to weigh them rather than obey
+them, and not to commit or push. When it is done, **Commit and push…** in the
+same sheet commits and pushes.
+
+**Dismiss** hides an item until someone edits or replies to it. **Quote** puts
+an item in the composer so you can write your own message around it. Resolved
+and outdated threads, and items you already handled, sit under **Earlier**.
+
+In the terminal, `/feedback` puts the new items in the field, one numbered line
+each, under `/feedback send`. Delete the lines you do not want and press Enter.
+`/feedback dismiss 2` hides the second.
 
 Set **Ticket link** to a URL with `{key}`, such as
 `https://linear.app/acme/issue/{key}`, and a drafted description links the ticket
@@ -186,11 +209,16 @@ The session's tree must have no uncommitted changes. **Commit them** in the
 dialog commits everything with the message you wrote.
 
 Robi merges your target into the session's tree first, so a conflict shows up
-there and never in your main checkout. The card above the composer lists the
-files. **Ask the agent to resolve** has the agent edit them. **Keep the
-session's** or **Keep the target's** takes one side of a file whole. When the
-files are fixed, **Continue** finishes the merge. **Abort** puts the tree back
-and lands nothing. In the terminal the keys are `a`, `o`, `t`, `c`, and `x`.
+there and never in your main checkout. A card above the composer says how many
+files conflict, the branch chip shows a yellow dot, and the conflict panel opens
+from the right edge. Close it and reopen it with **Solve conflict…** on the
+card or **Solve conflict** at the top of the branch menu. The panel lists the
+files and counts the ones you have resolved. Click a path to open it in your
+editor. **Keep the session's** or **Keep the target's** takes one side of a
+file whole, or of every file at once. **Ask the agent to resolve** has the agent
+edit them. When the files are fixed, **Continue** finishes the merge, or moves
+on to the next commit of a rebase. **Abort** puts the tree back and lands
+nothing. In the terminal the keys are `a`, `o`, `t`, `c`, and `x`.
 
 If your main checkout has uncommitted changes in files the merge touches, robi
 stops before landing and names them. Commit or stash them, then **Continue**.
