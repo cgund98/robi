@@ -4,7 +4,7 @@ use robi_core::ids::{SessionId, WorkspaceId};
 
 use crate::domain::{
     chat_session::model::{
-        ChatSession, CreateChatSessionCommand, MergeRequest, SetupPhase, TurnDisplay,
+        BranchSource, ChatSession, CreateChatSessionCommand, MergeRequest, SetupPhase, TurnDisplay,
         UpdateChatSessionCommand, Worktree, WorktreeState,
     },
     error::ServiceError,
@@ -118,9 +118,15 @@ pub trait ChatSessionRepository: Send + Sync {
         Err(unsupported_worktree())
     }
 
-    /// Rename the stored branch. The worktree's `git branch -m` already ran.
-    async fn set_worktree_branch(&self, id: SessionId, branch: String) -> Result<(), ServiceError> {
-        let _ = (id, branch);
+    /// Rename the stored branch and record where the name came from. The
+    /// worktree's `git branch -m` already ran.
+    async fn set_worktree_branch(
+        &self,
+        id: SessionId,
+        branch: String,
+        source: BranchSource,
+    ) -> Result<(), ServiceError> {
+        let _ = (id, branch, source);
         Err(unsupported_worktree())
     }
 

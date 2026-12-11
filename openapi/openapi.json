@@ -538,6 +538,53 @@
         }
       }
     },
+    "/api/v1/chat_sessions/{id}/worktree/branch": {
+      "post": {
+        "tags": [
+          "worktree"
+        ],
+        "operationId": "rename_worktree_branch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameBranch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The branch was renamed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorktreeDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The name is not a valid branch name, or does not match the branch pattern"
+          },
+          "409": {
+            "description": "The tree is not ready, a turn or merge is running, the branch was pushed or existed before the session, or the name is taken"
+          }
+        }
+      }
+    },
     "/api/v1/chat_sessions/{id}/worktree/commit": {
       "post": {
         "tags": [
@@ -2179,6 +2226,13 @@
           "workspace_id"
         ],
         "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The worktree's branch name, used as typed: no prefix is added and robi\nnever renames it. Needs `worktree: true`. Omitted, null, or empty lets\nrobi name it. A name that exists as a local branch, or only on a\nremote, is checked out (tracking the remote one) instead of made, and\nrobi never deletes it. Rejected when `git check-ref-format --branch`\nrefuses it, when it does not match `worktree_branch_pattern` (or the\ntable's `branch_pattern`), when another session's worktree owns it, or\nwhen it is checked out somewhere."
+          },
           "mode": {
             "type": [
               "string",
@@ -2797,6 +2851,18 @@
           }
         }
       },
+      "RenameBranch": {
+        "type": "object",
+        "description": "A new name for the session's branch, used as typed.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "ResolvePaths": {
         "type": "object",
         "required": [
@@ -3260,7 +3326,8 @@
           "branch",
           "base",
           "base_ref",
-          "state"
+          "state",
+          "branch_source"
         ],
         "properties": {
           "base": {
@@ -3274,6 +3341,10 @@
           "branch": {
             "type": "string",
             "description": "The branch, for example `robi/0193ab12`."
+          },
+          "branch_source": {
+            "type": "string",
+            "description": "Where the branch name came from: `generated` (robi named it and renames\nit once from the first title), `user` (typed at create or renamed; never\nrenamed by robi), or `existing` (the branch was there before the\nsession; never renamed or deleted by robi)."
           },
           "merge_target": {
             "type": [

@@ -1,0 +1,185 @@
+/* The new chat's environment, between the greeting and the composer. */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+/* Matches the sandbox menu's trigger, so the two read as one row of choices. */
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.trigger:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--ink-faint);
+}
+
+.trigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.triggerLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chevron {
+  flex-shrink: 0;
+  color: var(--ink-faint);
+}
+
+.trigger[data-expanded] .chevron {
+  transform: rotate(180deg);
+}
+
+.panel {
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 18rem;
+  padding: var(--space-2);
+  background: var(--bg-canvas);
+  border: 1px solid var(--ink-faint);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.switchRow:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+}
+
+.switchRow:disabled {
+  cursor: not-allowed;
+}
+
+/* Locked on rather than unavailable: the detail line says why it will not move. */
+.switchRow:disabled:not([data-locked='true']) {
+  opacity: 0.4;
+}
+
+.switchCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.switchLabel {
+  font-size: 13px;
+}
+
+.switchDetail {
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.track {
+  position: relative;
+  flex-shrink: 0;
+  width: 22px;
+  height: 12px;
+  border-radius: 6px;
+  background: var(--rule);
+  transition: background 120ms ease;
+}
+
+.thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-faint);
+  transition:
+    transform 120ms ease,
+    background 120ms ease;
+}
+
+.switchRow[aria-checked='true'] .track {
+  background: var(--accent-muted);
+}
+
+.switchRow[aria-checked='true'] .thumb {
+  transform: translateX(10px);
+  background: var(--accent);
+}
+
+.branch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) var(--space-1);
+}
+
+.branchLabel {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.branchInput {
+  width: 100%;
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.branchInput::placeholder {
+  color: var(--ink-faint);
+  font-family: var(--font-ui);
+}
+
+.branchInput:focus {
+  border-color: var(--ink-faint);
+}
+
+.branchInput:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.branchHint {
+  color: var(--ink-faint);
+  font-size: 11px;
+  line-height: 1.4;
+}

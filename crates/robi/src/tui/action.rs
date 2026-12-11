@@ -121,6 +121,9 @@ pub enum Action {
         /// Whether the chat gets its own worktree. Off unless `/worktree` was
         /// run on the landing page.
         worktree: bool,
+        /// The worktree's branch, from `/worktree <name>` or `/branch <name>`
+        /// on the landing page. `None` lets robi name it.
+        branch: Option<String>,
         /// The sandbox this chat runs in. `None` is Default: the first
         /// sandboxed command decides from the settings and `sandbox.toml`.
         sandbox: Option<Mechanism>,
@@ -218,6 +221,8 @@ pub enum Action {
     },
     /// Take a session's tree off disk, keeping the chat and the branch.
     RemoveWorktree { session: SessionId },
+    /// Rename a session's worktree branch to a name the user typed.
+    RenameBranch { session: SessionId, name: String },
     /// Remove a directory under `.robi/worktrees` that no session accounts for.
     RemoveOrphan {
         workspace: WorkspaceId,
@@ -449,6 +454,11 @@ pub enum ActionOutcome {
         session: SessionId,
         detail: Box<crate::agent::worktree::Detail>,
     },
+    /// The branch was renamed. The row's update carries the new name.
+    BranchRenamed {
+        session: SessionId,
+        branch: String,
+    },
     /// The decision was stored. The row's next update says what followed.
     WorktreeDecided {
         session: SessionId,
@@ -555,6 +565,7 @@ impl Action {
             Action::DecideWorktree { .. } => "worktree decision",
             Action::LoadWorktrees { .. } => "worktrees",
             Action::RemoveWorktree { .. } => "remove worktree",
+            Action::RenameBranch { .. } => "rename branch",
             Action::RemoveOrphan { .. } => "remove leftover worktree",
             Action::LoadMergePreview { .. } => "merge preview",
             Action::CommitTree { .. } => "commit worktree",
@@ -674,6 +685,7 @@ impl ActionOutcome {
                 detail.worktree.state.as_str().to_owned()
             }
             ActionOutcome::WorktreeDecided { .. } => "decided".to_owned(),
+            ActionOutcome::BranchRenamed { branch, .. } => format!("branch {branch}"),
             ActionOutcome::WorktreeFailed { message, .. } => message.clone(),
             ActionOutcome::WorktreeRefused { message } => message.clone(),
             ActionOutcome::Worktrees { list, .. } => {

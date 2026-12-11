@@ -1059,7 +1059,8 @@ it is answered with a notice rather than a decision.
 | `/detach` | optional `name` | — | take that attachment off, or every one |
 | `/open` | optional `path` | — | open a path, or the session's folder, in the editor |
 | `/sandbox` | optional `default`\|`os`\|`container`\|`microvm` | — | the sandbox the next chat runs in; cycles the four with no argument. `microvm` turns `/worktree` on and holds it |
-| `/worktree` | none | — | give the next chat its own worktree, or take that back. Refused while `/sandbox` is `microvm` |
+| `/worktree` | optional branch | — | give the next chat its own worktree, or take that back. With a name, turns it on and names the next chat's branch. Taking it back is refused while `/sandbox` is `microvm` |
+| `/branch` | `<name>` | — | rename the open chat's worktree branch; on the landing page, the same as `/worktree <name>` |
 | `/worktrees` | none | — | the worktrees list for the open workspace |
 | `/merge` | optional branch | — | the merge view for the open session, targeting that branch or the main checkout's |
 
@@ -1067,7 +1068,7 @@ it is answered with a notice rather than a decision.
 A twin is the discoverable spelling of a key a reader may not know yet, and
 `state/help.rs` prints the pair. `/attach`, `/detach`, and `/open` have a `—` in
 the Key column because what they need is a path, and a keystroke has nowhere to
-put one. `/merge` takes a branch the same way. `/worktree`, `/worktrees`, and
+put one. `/merge` and `/branch` take a branch the same way. `/worktree`, `/worktrees`, and
 `/sandbox` with no argument are the exceptions: every chord worth giving them is taken, and the
 list is opened rarely enough that the command is the way in. They print no key in the menu, because `· ` with nothing after it reads as a
 column that failed to render.

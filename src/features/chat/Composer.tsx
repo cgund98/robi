@@ -1,9 +1,9 @@
-import { GitBranch, PaperClip } from '../../components/ui/icons'
+import { PaperClip } from '../../components/ui/icons'
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 
 import { modelDisplayName, type CatalogModel } from '../../api/models'
 import type { ChatMessage } from '../../api/messages'
-import type { AgentMode, SandboxChoice } from '../../api/sessions'
+import type { AgentMode } from '../../api/sessions'
 import { pickAttachmentFiles, type PickedAttachment } from '../../infra/pickAttachmentFiles'
 import {
   readComposerDraft,
@@ -32,7 +32,6 @@ import { ClearComposerDialog } from './ClearComposerDialog'
 import { ContextMeter } from './ContextMeter'
 import { ModelEffortMenu } from './ModelEffortMenu'
 import { SkillMenu } from './SkillMenu'
-import { SandboxMenu } from '../sandbox/SandboxMenu'
 
 const MODES: { value: AgentMode; label: string; tone: AgentMode }[] = [
   { value: 'ask', label: 'Ask', tone: 'ask' },
@@ -106,34 +105,10 @@ export function Composer(props: {
   workspaceId?: string | null
   onCompact?: () => void
   /**
-   * The new-chat worktree switch, shown only on the welcome composer and only
-   * when the workspace uses worktrees. Off makes the session work in the
-   * workspace root.
-   */
-  worktreeToggle?: {
-    on: boolean
-    onToggle: (on: boolean) => void
-    /**
-     * The switch is forced on and cannot be turned off, because the chosen
-     * sandbox cannot run without a worktree. `lockedReason` says which.
-     */
-    locked?: boolean
-    lockedReason?: string
-  }
-  /**
    * Why Send is disabled for this draft, beyond `disabled`. Shown under the
    * welcome card. Null or absent when the draft can be sent.
    */
   blocked?: string | null
-  /**
-   * The new-chat sandbox menu, on the welcome composer only. `default` lets the
-   * first sandboxed command decide from the settings and the workspace file.
-   */
-  sandbox?: {
-    workspaceId: string | null
-    value: SandboxChoice
-    onSelect: (choice: SandboxChoice) => void
-  }
   compacting?: boolean
 }) {
   const [draft, setDraft] = createSignal(readComposerDraft(props.draftKey))
@@ -385,44 +360,6 @@ export function Composer(props: {
         onEffortSelect={props.onEffortChange}
         triggerClassName={`${styles.control} ${styles.modelEffort}`}
       />
-      <Show when={welcome() && props.sandbox}>
-        {(sandbox) => (
-          <SandboxMenu
-            workspaceId={sandbox().workspaceId}
-            value={sandbox().value}
-            onSelect={sandbox().onSelect}
-            disabled={props.disabled}
-          />
-        )}
-      </Show>
-      <Show when={welcome() && props.worktreeToggle}>
-        {(worktree) => (
-          <button
-            type="button"
-            class={styles.worktreeToggle}
-            role="switch"
-            aria-checked={worktree().on}
-            aria-disabled={worktree().locked ? 'true' : undefined}
-            aria-label="Worktree"
-            title={
-              worktree().locked
-                ? (worktree().lockedReason ?? 'This chat needs its own worktree')
-                : worktree().on
-                  ? 'This chat gets its own worktree and branch. Click to work in the workspace root'
-                  : 'This chat works in the workspace root. Click to give it its own worktree'
-            }
-            disabled={props.disabled || worktree().locked}
-            onClick={() => worktree().onToggle(!worktree().on)}
-            data-testid="worktree-toggle"
-            data-locked={worktree().locked ? 'true' : undefined}
-          >
-            <GitBranch size={14} />
-            <span class={styles.worktreeTrack} aria-hidden="true">
-              <span class={styles.worktreeThumb} />
-            </span>
-          </button>
-        )}
-      </Show>
       <button
         type="button"
         class={styles.attach}

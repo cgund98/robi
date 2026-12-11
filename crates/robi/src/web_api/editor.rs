@@ -339,6 +339,7 @@ mod tests {
                         message: None,
                         phase_started_at: None,
                         merge: None,
+                        branch_source: Default::default(),
                     },
                 )
                 .await

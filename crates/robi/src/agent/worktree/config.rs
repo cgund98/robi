@@ -52,6 +52,9 @@ pub struct WorktreesTable {
     pub include: Vec<String>,
     /// Overrides `worktree_branch_prefix` for this repository.
     pub branch_prefix: Option<String>,
+    /// Overrides `worktree_branch_pattern` for this repository. An empty
+    /// string turns the check off here even when the setting has one.
+    pub branch_pattern: Option<String>,
     /// The ref the branch starts from, resolved in the main checkout.
     pub base: Option<String>,
     /// Secret-named variables passed to both setups. Names only.
@@ -158,6 +161,8 @@ pub enum WorktreeConfigError {
     Outside(String),
     #[error("[worktrees] `branch_prefix` {0}")]
     Prefix(String),
+    #[error("[worktrees] `branch_pattern` {0}")]
+    BranchPattern(String),
     #[error("[worktrees] `base` `{0}` must be a ref name, not an option")]
     Base(String),
     #[error("[worktrees] `pass_env` entry `{0}` is not a variable name")]
@@ -181,6 +186,9 @@ pub struct Resolved {
     pub workspace: PathBuf,
     pub include: Vec<String>,
     pub branch_prefix: Option<String>,
+    /// Not part of the digest: it decides which names a user may type, and
+    /// changing it runs nothing.
+    pub branch_pattern: Option<String>,
     /// `HEAD` when the table says nothing.
     pub base: String,
     pub pass_env: Vec<String>,
@@ -358,6 +366,14 @@ fn resolve(workspace: &Path, table: WorktreesTable) -> Result<Resolved, Worktree
     if let Some(prefix) = &table.branch_prefix {
         keys::validate_worktree_prefix(prefix).map_err(WorktreeConfigError::Prefix)?;
     }
+    if let Some(pattern) = &table.branch_pattern {
+        keys::validate_branch_pattern(pattern).map_err(|err| {
+            WorktreeConfigError::BranchPattern(
+                err.trim_start_matches("worktree_branch_pattern ")
+                    .to_owned(),
+            )
+        })?;
+    }
     let base = table.base.unwrap_or_else(|| "HEAD".to_owned());
     if base.trim().is_empty() || base.starts_with('-') {
         return Err(WorktreeConfigError::Base(base));
@@ -434,6 +450,7 @@ fn resolve(workspace: &Path, table: WorktreesTable) -> Result<Resolved, Worktree
         workspace: root,
         include: table.include,
         branch_prefix: table.branch_prefix,
+        branch_pattern: table.branch_pattern,
         base,
         pass_env: table.pass_env,
         host,

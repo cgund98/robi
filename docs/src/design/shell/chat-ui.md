@@ -36,29 +36,43 @@ the new session is listed and they stay where they are. If the post fails, the
 shell deletes the empty session and the greeting keeps the text and its
 attachments.
 
-When the workspace list reports `enabled`, the greeting's composer shows a
-worktree switch (`role="switch"`, `data-testid worktree-toggle`) just left of
-the attach button. The switch starts off, so a new chat works in the workspace
+Between the greeting and its composer sits the new-chat options row
+(`NewChatOptions`), centred, with the stack's one gap above and below it. It
+holds the **Sandbox** menu and, when the workspace list reports `enabled`, the
+**Worktree** menu. Neither is in the composer, and the docked composer of an
+existing chat shows neither.
+
+The Worktree menu is a Kobalte popover rather than a dropdown menu, so its text
+field takes every key. Its trigger reads `Worktree · Off`, `Worktree · On`, or
+`Worktree · <branch>` once a name is typed. Inside are a switch
+(`role="switch"`, `data-testid worktree-toggle`) and a labelled **Branch name**
+field (`data-testid worktree-branch`), disabled while the switch is off; an empty
+field lets robi name the branch. The switch starts off, so a new chat works in the workspace
 root; turning it on sends `worktree: true` on the create post, which makes a tree
 from the workspace's `[worktrees]` table or from the defaults when there is none.
-The position is the store's `draftWorktree`, read from and written to
-localStorage under `robi.newChatWorktree`, so it holds across new chats and
-reloads. The docked composer of an existing chat does not show it.
+The position is the store's `draftWorktree`. It and the sandbox choice are kept
+in localStorage per workspace, under `robi.newChat.<workspace id>` as
+`{"worktree", "sandbox"}` (`src/state/newChatChoices.ts`). The store reads that
+record when a workspace's sessions load and writes it on every change, so each
+workspace's new chats start where its last one was set, across reloads. A stored
+MicroVM reads back with the worktree on. The typed name is the store's `draftBranch`; it is sent as `branch` only
+while the switch is on, cleared once the chat is made or the workspace changes,
+and never stored.
 
-Beside it, the greeting's composer has the **Sandbox** menu: a Kobalte dropdown
+The **Sandbox** menu is a Kobalte dropdown
 whose items are **Default**, **OS**, **Container**, and **MicroVM**. Default's
 second line names where it comes from, from `GET /api/v1/workspaces/{id}/sandbox`:
 `Settings · container`, or `sandbox.toml · microvm, needs approval`. The menu
-fetches that when it opens. The choice is the store's `draftSandbox`, which is
-**not** remembered: it resets to `default` for every new chat, because an override
-skips the workspace's own declaration and its card. The create post carries it as
-`sandbox_mechanism`.
+fetches that when it opens. The choice is the store's `draftSandbox`, remembered per
+workspace beside the switch. An override skips the workspace's own declaration and
+its card, so a remembered one does that to every new chat in that workspace until
+it is set back to **Default**. The create post carries it as `sandbox_mechanism`.
 
 **MicroVM** runs only in the chat's own worktree, so choosing it turns the
 worktree switch on and locks it there (`sandboxNeedsWorktree` in
 `src/features/sandbox/requirements.ts`). A locked switch keeps full strength
-rather than dimming, because it is on rather than unavailable, and its tooltip
-says why it will not move. Choosing another sandbox unlocks it and leaves it on.
+rather than dimming, because it is on rather than unavailable, and its detail
+line says why it will not move. Choosing another sandbox unlocks it and leaves it on.
 
 Submission is blocked while the draft asks for a sandbox it cannot have: **Send**
 is disabled, and a line under the card's controls says which piece is missing. In

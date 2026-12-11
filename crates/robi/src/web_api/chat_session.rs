@@ -72,6 +72,25 @@ pub async fn create_chat_session(
                 .to_owned(),
         ));
     }
+    let branch = payload
+        .branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    if branch.is_some() && payload.worktree != Some(true) {
+        return Err(ServiceError::BadRequest(
+            "branch needs worktree: true: only a worktree has a branch of its own".to_owned(),
+        ));
+    }
+    // Checked before the row exists, so a refused name leaves no session behind.
+    let branch = match (&state.worktrees, branch) {
+        (Some(worktrees), Some(name)) => {
+            worktrees
+                .check_requested_branch(workspace_id, Some(name))
+                .await?
+        }
+        _ => None,
+    };
     let session = state
         .chat_session_service
         .create_chat_session(CreateChatSessionCommand {
@@ -91,7 +110,7 @@ pub async fn create_chat_session(
     let session = if payload.worktree == Some(true) {
         match &state.worktrees {
             Some(worktrees) => {
-                worktrees.request(session.id).await?;
+                worktrees.request(session.id, branch).await?;
                 state
                     .chat_session_service
                     .get_chat_session(session.id)
@@ -472,6 +491,16 @@ pub struct CreateChatSession {
     /// made and none counts against the cap.
     #[serde(default)]
     pub worktree: Option<bool>,
+    /// The worktree's branch name, used as typed: no prefix is added and robi
+    /// never renames it. Needs `worktree: true`. Omitted, null, or empty lets
+    /// robi name it. A name that exists as a local branch, or only on a
+    /// remote, is checked out (tracking the remote one) instead of made, and
+    /// robi never deletes it. Rejected when `git check-ref-format --branch`
+    /// refuses it, when it does not match `worktree_branch_pattern` (or the
+    /// table's `branch_pattern`), when another session's worktree owns it, or
+    /// when it is checked out somewhere.
+    #[serde(default)]
+    pub branch: Option<String>,
     /// `default`, `os`, `container`, or `microvm`. Omitted or `default` lets the
     /// first sandboxed command decide, from the global setting and then the
     /// workspace file. Any other value is the user's choice for this session and
@@ -712,6 +741,11 @@ pub struct WorktreeBody {
     pub phase_started_at: Option<String>,
     /// The branch a merge that is running lands on. Null when none runs.
     pub merge_target: Option<String>,
+    /// Where the branch name came from: `generated` (robi named it and renames
+    /// it once from the first title), `user` (typed at create or renamed; never
+    /// renamed by robi), or `existing` (the branch was there before the
+    /// session; never renamed or deleted by robi).
+    pub branch_source: String,
 }
 
 impl From<crate::domain::chat_session::model::Worktree> for WorktreeBody {
@@ -726,6 +760,7 @@ impl From<crate::domain::chat_session::model::Worktree> for WorktreeBody {
             message: worktree.message,
             phase_started_at: worktree.phase_started_at.map(|time| time.to_rfc3339()),
             merge_target: worktree.merge.map(|merge| merge.target),
+            branch_source: worktree.branch_source.as_str().to_owned(),
         }
     }
 }
@@ -904,6 +939,7 @@ pub(crate) mod tests {
             mode: None,
             model_config: None,
             worktree,
+            branch: None,
             sandbox_mechanism: None,
         };
 
@@ -943,6 +979,7 @@ pub(crate) mod tests {
             mode: None,
             model_config: None,
             worktree: None,
+            branch: None,
             sandbox_mechanism: sandbox_mechanism.map(str::to_owned),
         };
 

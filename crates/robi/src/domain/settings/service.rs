@@ -164,6 +164,9 @@ impl SettingsService {
         if key == keys::WORKTREE_BRANCH_PREFIX {
             keys::validate_worktree_prefix(&value).map_err(ServiceError::BadRequest)?;
         }
+        if key == keys::WORKTREE_BRANCH_PATTERN {
+            keys::validate_branch_pattern(&value).map_err(ServiceError::BadRequest)?;
+        }
         if key == keys::WORKTREE_IDLE_DAYS
             && !value
                 .parse::<u32>()

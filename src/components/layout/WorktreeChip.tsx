@@ -5,6 +5,7 @@ import { getWorktree, type Worktree } from '../../api/sessions'
 import { editors, openLabel, otherEditors } from '../../state/editorStore'
 import { worktrees } from '../../state/worktreeStore'
 import { openPath, reporting, revealInFileManager, revealLabel } from '../../features/editor/open'
+import { RenameBranchDialog } from '../../features/worktrees/RenameBranchDialog'
 import { Check, ChevronDown, ChevronRight, Clipboard, GitBranch } from '../ui/icons'
 import styles from './WorktreeChip.module.css'
 
@@ -58,6 +59,7 @@ export type WorktreeChipProps = {
 export function WorktreeChip(props: WorktreeChipProps) {
   const [open, setOpen] = createSignal(false)
   const [copied, setCopied] = createSignal<string | null>(null)
+  const [renaming, setRenaming] = createSignal(false)
   onMount(() => editors.ensure())
   // Read on each open: the counts change as the agent works.
   const holdsTree = () => Boolean(props.worktree && HOLDS_A_TREE.has(props.worktree.state))
@@ -165,12 +167,25 @@ export function WorktreeChip(props: WorktreeChipProps) {
                   }
                 >
                   {(id) => (
-                    <DropdownMenu.Item
-                      class={styles.item}
-                      onSelect={() => worktrees.openMerge(id())}
-                    >
-                      Merge…
-                    </DropdownMenu.Item>
+                    <>
+                      <DropdownMenu.Item
+                        class={styles.item}
+                        onSelect={() => worktrees.openMerge(id())}
+                      >
+                        Merge…
+                      </DropdownMenu.Item>
+                      {/* A branch that existed before the session is the user's
+                          and keeps its name. The server also refuses a pushed one. */}
+                      <Show when={worktree().branch_source !== 'existing'}>
+                        <DropdownMenu.Item
+                          class={styles.item}
+                          onSelect={() => setRenaming(true)}
+                          data-testid="rename-branch"
+                        >
+                          Rename branch…
+                        </DropdownMenu.Item>
+                      </Show>
+                    </>
                   )}
                 </Show>
                 <Show when={props.sessionId}>
@@ -218,6 +233,15 @@ export function WorktreeChip(props: WorktreeChipProps) {
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu>
+        )}
+      </Show>
+      <Show when={renaming() && props.sessionId && props.worktree ? props.sessionId : null}>
+        {(id) => (
+          <RenameBranchDialog
+            sessionId={id()}
+            branch={props.worktree?.branch ?? ''}
+            onClose={() => setRenaming(false)}
+          />
         )}
       </Show>
     </>

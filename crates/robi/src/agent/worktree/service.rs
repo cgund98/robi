@@ -27,7 +27,7 @@ use crate::agent::worktree::setup::{Hooks, Log};
 use crate::agent::worktree::{config, git, include, paths, setup};
 use crate::domain::chat_session::cleanup::{CleanupProgress, CleanupStep};
 use crate::domain::chat_session::model::{
-    ChatSession, SetupPhase, Worktree, WorktreeState, WORKTREE_ROOT,
+    BranchSource, ChatSession, SetupPhase, Worktree, WorktreeState, WORKTREE_ROOT,
 };
 use crate::domain::chat_session::service::ChatSessionService;
 use crate::domain::error::ServiceError;
@@ -110,7 +110,8 @@ impl WorktreeAction {
 pub struct Removal {
     pub uncommitted: usize,
     pub commits: usize,
-    /// The branch outlived the worktree because it has commits.
+    /// The branch outlived the worktree: it has commits, or it existed before
+    /// the session.
     pub kept_branch: bool,
     /// Steps that failed without stopping the removal.
     pub warnings: Vec<String>,
@@ -427,7 +428,7 @@ impl Worktrees {
         remove_sidecars(&path).await;
         git::delete_ref(workspace_root, &paths::snapshot_ref(session)).await;
         progress.step(CleanupStep::Branch, None);
-        if removal.commits > 0 {
+        if removal.commits > 0 || worktree.branch_source == BranchSource::Existing {
             removal.kept_branch = true;
         } else if !worktree.branch.is_empty() {
             match git::delete_branch(workspace_root, &worktree.branch).await {
@@ -467,7 +468,9 @@ impl Worktrees {
         let Some(worktree) = chat.worktree else {
             return;
         };
-        if !worktree.state.is_ready() {
+        // A name the user typed, or a branch that existed before the session,
+        // is theirs. Only a generated name follows the title.
+        if !worktree.state.is_ready() || worktree.branch_source != BranchSource::Generated {
             return;
         }
         let path = PathBuf::from(&worktree.path);
@@ -484,7 +487,11 @@ impl Worktrees {
         }
         match git::rename_branch(&path, &branch).await {
             Ok(()) => {
-                if let Err(err) = self.sessions.set_worktree_branch(session, branch).await {
+                if let Err(err) = self
+                    .sessions
+                    .set_worktree_branch(session, branch, BranchSource::Generated)
+                    .await
+                {
                     tracing::warn!(%session, %err, "worktree branch name was not stored");
                 }
             }
@@ -647,7 +654,11 @@ impl Worktrees {
     /// one at the cap, records the reason on the row. That way a full cap does
     /// not fail the create, and the user reads the same sentence they would have
     /// seen on the send.
-    pub async fn request(&self, session: SessionId) -> Result<(), ServiceError> {
+    pub async fn request(
+        &self,
+        session: SessionId,
+        branch: Option<String>,
+    ) -> Result<(), ServiceError> {
         let chat = self.sessions.get_chat_session(session).await?;
         let workspace = self.workspace(chat.workspace_id).await?;
         let root = canonical(&workspace.root);
@@ -655,7 +666,7 @@ impl Worktrees {
             Some(table) => (table, true),
             None => (config::defaults(&root), false),
         };
-        match self.plan(chat, root, table, configured).await {
+        match self.plan(chat, root, table, configured, branch).await {
             Ok(_) => Ok(()),
             Err(ServiceError::Conflict(message)) => {
                 self.sessions
@@ -682,17 +693,21 @@ impl Worktrees {
                 .await?;
             return Ok(Gate::Ready);
         };
-        self.plan(chat, root, table, true).await
+        self.plan(chat, root, table, true, None).await
     }
 
     /// Write the preparing record a build starts from, with the branch and the
     /// base the table or the defaults named.
+    ///
+    /// `branch` is a name the user typed, already checked by
+    /// [`Self::check_requested_branch`]. It is used as is, with no prefix.
     async fn plan(
         &self,
         chat: ChatSession,
         root: PathBuf,
         table: config::Resolved,
         configured: bool,
+        branch: Option<String>,
     ) -> Result<Gate, ServiceError> {
         let session = chat.id;
 
@@ -720,9 +735,19 @@ impl Worktrees {
                 _ => keys::DEFAULT_WORKTREE_BRANCH_PREFIX.to_owned(),
             },
         };
+        let (branch, branch_source) = match branch {
+            Some(name) => {
+                let source = self.chosen_source(&root, &name).await;
+                (name, source)
+            }
+            None => (
+                format!("{prefix}{}", paths::short_id(session)),
+                BranchSource::Generated,
+            ),
+        };
         let worktree = Worktree {
             path: paths::worktree_path(&root, session).display().to_string(),
-            branch: format!("{prefix}{}", paths::short_id(session)),
+            branch,
             base: String::new(),
             base_ref: table.base.clone(),
             state: WorktreeState::Preparing,
@@ -730,6 +755,7 @@ impl Worktrees {
             message: None,
             phase_started_at: None,
             merge: None,
+            branch_source,
         };
         self.sessions.set_worktree(session, worktree).await?;
         Ok(Gate::Build)
@@ -812,14 +838,42 @@ impl Worktrees {
             };
             let source;
             let base;
+            let remote = if worktree.branch_source == BranchSource::Generated
+                || git::branch_exists(&root, &worktree.branch).await
+            {
+                None
+            } else {
+                git::remote_branch(&root, &worktree.branch).await
+            };
             let added = if git::branch_exists(&root, &worktree.branch).await {
                 source = Source::Branch;
                 base = if made_before {
                     worktree.base.clone()
                 } else {
-                    git::base_commit(&root, &base_ref).await.unwrap_or_default()
+                    let commit = git::base_commit(&root, &base_ref).await.unwrap_or_default();
+                    // A branch the user brought may be far from the base: count
+                    // its commits from where the two split.
+                    if worktree.branch_source == BranchSource::Existing && !commit.is_empty() {
+                        git::merge_base(&root, &worktree.branch, &commit)
+                            .await
+                            .unwrap_or(commit)
+                    } else {
+                        commit
+                    }
                 };
                 git::add_existing(&root, &path, &worktree.branch).await
+            } else if let Some(remote) = remote {
+                // A branch only the remote has: a local branch that tracks it.
+                source = Source::Branch;
+                let commit = git::base_commit(&root, &base_ref).await.unwrap_or_default();
+                base = if commit.is_empty() {
+                    git::rev_parse(&root, &remote).await.unwrap_or_default()
+                } else {
+                    git::merge_base(&root, &remote, &commit)
+                        .await
+                        .unwrap_or(commit)
+                };
+                git::add_tracking(&root, &path, &worktree.branch, &remote).await
             } else {
                 let recorded = if made_before {
                     git::rev_parse(&root, &worktree.base).await
@@ -1575,7 +1629,7 @@ where
 }
 
 /// Why a workspace cannot hold worktrees, as the end of a sentence, or `None`.
-async fn refusal(root: &Path) -> Option<String> {
+pub(super) async fn refusal(root: &Path) -> Option<String> {
     if git::has_submodules(root) {
         return Some("the repository uses submodules, which worktrees do not support".into());
     }
@@ -1752,6 +1806,7 @@ pub(crate) mod tests {
                 message: None,
                 phase_started_at: None,
                 merge: None,
+                branch_source: Default::default(),
             }),
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
@@ -1915,7 +1970,7 @@ pub(crate) mod tests {
                 .await
                 .unwrap();
 
-            worktrees.request(session).await.unwrap();
+            worktrees.request(session, None).await.unwrap();
             worktrees.build(session).await.unwrap();
             let detail = worktrees.detail(session).await.unwrap();
             let reason = detail.mechanism_reason.expect("the mechanism reason");
@@ -1969,7 +2024,7 @@ pub(crate) mod tests {
                 .await
                 .unwrap();
 
-            worktrees.request(session).await.unwrap();
+            worktrees.request(session, None).await.unwrap();
             // The setup's own digest needs approval either way; with no
             // declaration there is nothing extra on the card.
             assert_eq!(
@@ -2222,7 +2277,7 @@ pub(crate) mod tests {
         async fn a_repository_with_no_table_still_makes_the_tree_it_asked_for() {
             let root = repo("no-table", "");
             let (worktrees, session) = harness(&root).await;
-            worktrees.request(session).await.unwrap();
+            worktrees.request(session, None).await.unwrap();
             let asked = row(&worktrees, session).await;
             assert_eq!(asked.state, WorktreeState::Preparing);
             assert_eq!(asked.base_ref, "HEAD");

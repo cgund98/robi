@@ -272,7 +272,8 @@ describe('Sidebar', () => {
       branch: 'robi/fix-a',
       base: '0'.repeat(40),
       base_ref: 'HEAD',
-      state: 'ready'
+      state: 'ready',
+      branch_source: 'generated'
     }
     const { container, dispose } = mount({
       sessions: [

@@ -403,6 +403,7 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
             mode,
             model_config,
             worktree,
+            branch,
             sandbox,
         } => {
             // The landing page's one gesture: create the row, then send into it.
@@ -412,6 +413,20 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
             // The draft's mode and choice ride into the create, exactly as the
             // webview's `draftConfig` does: the terminal has no draft session, so
             // the first message is what fixes them.
+            // A typed branch is checked before the row exists, so a refused
+            // name leaves no session behind and the draft stays in the composer.
+            let branch = match (&state.worktrees, branch.filter(|_| worktree)) {
+                (Some(worktrees), Some(name)) => {
+                    match worktrees
+                        .check_requested_branch(workspace, Some(&name))
+                        .await
+                    {
+                        Ok(name) => name,
+                        Err(error) => return ActionOutcome::failed(error.user_message()),
+                    }
+                }
+                _ => None,
+            };
             let command = CreateChatSessionCommand {
                 workspace_id: workspace,
                 title: None,
@@ -432,7 +447,7 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
             // the tree, from the table or from the defaults.
             let session = if worktree {
                 match &state.worktrees {
-                    Some(worktrees) => match worktrees.request(session.id).await {
+                    Some(worktrees) => match worktrees.request(session.id, branch).await {
                         Ok(()) => match state
                             .chat_session_service
                             .get_chat_session(session.id)
@@ -512,6 +527,19 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
             Err(error) => ActionOutcome::DeleteFailed {
                 message: error.to_string(),
             },
+        },
+        Action::RenameBranch { session, name } => match worktrees(state) {
+            Ok(worktrees) => match worktrees.rename_branch_to(session, &name).await {
+                Ok(detail) => ActionOutcome::BranchRenamed {
+                    session,
+                    branch: detail.worktree.branch,
+                },
+                Err(error) => ActionOutcome::WorktreeFailed {
+                    session,
+                    message: error.user_message(),
+                },
+            },
+            Err(message) => ActionOutcome::WorktreeFailed { session, message },
         },
         Action::RemoveWorktree { session } => match state.jobs.remove(session).await {
             Ok(()) => ActionOutcome::RemoveAccepted { session },

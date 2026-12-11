@@ -40,6 +40,7 @@ export const SETTING_KEYS = {
   sandboxProjectFiles: 'sandbox_project_files',
   sandboxNetwork: 'sandbox_network',
   worktreeIdleDays: 'worktree_idle_days',
+  worktreeBranchPattern: 'worktree_branch_pattern',
   worktreeMergeStrategy: 'worktree_merge_strategy'
 } as const
 

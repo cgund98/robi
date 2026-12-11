@@ -76,6 +76,25 @@ export async function commitWorktree(sessionId: string, message: string): Promis
   return fail(result.response, result.error, 'Failed to commit the changes')
 }
 
+/**
+ * Rename the session's branch to a name the user typed. Refused once the
+ * branch has been pushed, for a branch that existed before the session, and
+ * for a name the branch pattern or another session rules out.
+ */
+export async function renameWorktreeBranch(
+  sessionId: string,
+  name: string
+): Promise<WorktreeDetail> {
+  const result = await api.POST('/api/v1/chat_sessions/{id}/worktree/branch', {
+    params: { path: { id: sessionId } },
+    body: { name }
+  })
+  if (result.data) {
+    return result.data
+  }
+  return fail(result.response, result.error, 'Failed to rename the branch')
+}
+
 /** What merging into `target` would do, and the merge already running, if any. */
 export async function previewMerge(
   sessionId: string,

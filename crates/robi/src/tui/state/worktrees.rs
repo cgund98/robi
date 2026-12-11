@@ -240,6 +240,7 @@ mod tests {
                 message: None,
                 phase_started_at: None,
                 merge: None,
+                branch_source: Default::default(),
             },
             last_used_at: at("2026-12-01T10:00:00Z"),
             last_active_at: at("2026-12-05T10:00:00Z"),

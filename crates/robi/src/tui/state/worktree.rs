@@ -520,6 +520,7 @@ mod tests {
             message: None,
             phase_started_at: Some(at("2026-12-08T10:00:00Z")),
             merge: None,
+            branch_source: Default::default(),
         }
     }
 

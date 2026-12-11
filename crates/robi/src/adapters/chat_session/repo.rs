@@ -10,9 +10,9 @@ use uuid::Uuid;
 use crate::domain::{
     chat_session::{
         model::{
-            apply_session_update, AgentMode, ChatSession, CreateChatSessionCommand, McpAllow,
-            MergeRequest, ModelConfig, PathRules, SandboxSource, SessionSandbox, SetupPhase,
-            TurnDisplay, UpdateChatSessionCommand, Worktree, WorktreeState,
+            apply_session_update, AgentMode, BranchSource, ChatSession, CreateChatSessionCommand,
+            McpAllow, MergeRequest, ModelConfig, PathRules, SandboxSource, SessionSandbox,
+            SetupPhase, TurnDisplay, UpdateChatSessionCommand, Worktree, WorktreeState,
         },
         repo::ChatSessionRepository,
     },
@@ -20,7 +20,7 @@ use crate::domain::{
     settings::Mechanism,
 };
 
-const SESSION_COLUMNS: &str = "id, workspace_id, title, path_allow_read, path_allow_write, path_deny_read, path_deny_write, allow_hosts, mcp_allows, mode, model_config, turn_display, created_at, updated_at, last_used_at, worktree_path, worktree_branch, worktree_base, worktree_base_ref, worktree_state, worktree_setup_phase, worktree_message, worktree_phase_started_at, worktree_merge, sandbox_mechanism, sandbox_mechanism_source, deleting_at";
+const SESSION_COLUMNS: &str = "id, workspace_id, title, path_allow_read, path_allow_write, path_deny_read, path_deny_write, allow_hosts, mcp_allows, mode, model_config, turn_display, created_at, updated_at, last_used_at, worktree_path, worktree_branch, worktree_base, worktree_base_ref, worktree_state, worktree_setup_phase, worktree_message, worktree_phase_started_at, worktree_merge, worktree_branch_source, sandbox_mechanism, sandbox_mechanism_source, deleting_at";
 
 fn log_unknown(context: &'static str, err: impl std::fmt::Debug + 'static) -> ServiceError {
     if let Some(sql) = (&err as &dyn std::any::Any).downcast_ref::<sqlx::Error>() {
@@ -149,6 +149,8 @@ fn decode_worktree(
         Some(text) => Some(serde_json::from_str(&text).map_err(|err| log_unknown(context, err))?),
         None => None,
     };
+    let branch_source = BranchSource::parse(&row_text(context, row, "worktree_branch_source")?)
+        .map_err(|err| log_unknown(context, err))?;
     Ok(Some(Worktree {
         path,
         branch: text_or_empty("worktree_branch")?,
@@ -159,6 +161,7 @@ fn decode_worktree(
         message,
         phase_started_at,
         merge,
+        branch_source,
     }))
 }
 
@@ -497,8 +500,9 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
                 worktree_message = ?7,
                 worktree_phase_started_at = ?8,
                 worktree_merge = ?9,
-                updated_at = ?10
-            WHERE id = ?11
+                worktree_branch_source = ?10,
+                updated_at = ?11
+            WHERE id = ?12
             "#,
         )
         .bind(&worktree.path)
@@ -515,6 +519,7 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
                 .to_rfc3339()
         }))
         .bind(encode_merge(worktree.merge.as_ref())?)
+        .bind(worktree.branch_source.as_str())
         .bind(Utc::now().to_rfc3339())
         .bind(id.to_string())
         .execute(self.pool.as_ref())
@@ -588,13 +593,21 @@ impl ChatSessionRepository for SqliteChatSessionRepository {
         Ok(())
     }
 
-    async fn set_worktree_branch(&self, id: SessionId, branch: String) -> Result<(), ServiceError> {
+    async fn set_worktree_branch(
+        &self,
+        id: SessionId,
+        branch: String,
+        source: BranchSource,
+    ) -> Result<(), ServiceError> {
         let result = sqlx::query(
             r#"
-            UPDATE chat_sessions SET worktree_branch = ?1, updated_at = ?2 WHERE id = ?3
+            UPDATE chat_sessions
+            SET worktree_branch = ?1, worktree_branch_source = ?2, updated_at = ?3
+            WHERE id = ?4
             "#,
         )
         .bind(&branch)
+        .bind(source.as_str())
         .bind(Utc::now().to_rfc3339())
         .bind(id.to_string())
         .execute(self.pool.as_ref())
@@ -858,6 +871,7 @@ mod tests {
                     .with_timezone(&Utc),
             ),
             merge: None,
+            branch_source: Default::default(),
         };
         repo.set_worktree(created.id, worktree.clone())
             .await
@@ -919,14 +933,14 @@ mod tests {
         assert_eq!(stored.message, None);
         assert_eq!(stored.phase_started_at, None);
 
-        repo.set_worktree_branch(created.id, "robi/fix-the-form-5e6f7a8b".into())
+        assert_eq!(stored.branch_source, BranchSource::Generated);
+        repo.set_worktree_branch(created.id, "ENG-123".into(), BranchSource::User)
             .await
             .unwrap();
         let loaded = repo.get_chat_session(created.id).await.unwrap().unwrap();
-        assert_eq!(
-            loaded.worktree.unwrap().branch,
-            "robi/fix-the-form-5e6f7a8b"
-        );
+        let renamed = loaded.worktree.unwrap();
+        assert_eq!(renamed.branch, "ENG-123");
+        assert_eq!(renamed.branch_source, BranchSource::User);
 
         assert!(matches!(
             repo.set_worktree_state(SessionId::new(), WorktreeState::Ready, None, None)

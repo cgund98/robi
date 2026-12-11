@@ -131,6 +131,7 @@ Index: `(created_at DESC, id DESC)`.
 | `sandbox_mechanism` | `TEXT` | `os`, `container`, or `microvm`. Null on a session created as Default that has not run a sandboxed command, and on every row written before `0009_session_sandbox.sql`. From the first sandboxed command it is fixed: the `sandbox_mechanism` setting and `sandbox.toml` `mechanism` no longer apply to that session. See [container-sandbox.md](../tools/container-sandbox.md) |
 | `sandbox_mechanism_source` | `TEXT` | `default` or `override`. Null reads as `default`. `override` means the user chose the sandbox when the session was created, so the workspace file was skipped |
 | `deleting_at` | `TEXT` | RFC 3339. Set when a delete is accepted, until the row goes. Null otherwise. A start that finds it runs the delete again. Added by `0010_session_deleting.sql` |
+| `worktree_branch_source` | `TEXT NOT NULL` | `generated`, `user`, or `existing`: where the worktree's branch name came from, which decides whether robi may rename or delete it. `generated` on every row written before `0011_worktree_branch_source.sql`. See [worktrees.md](../workspace/worktrees.md#the-branch-name) |
 
 Index: `(workspace_id, last_used_at DESC, id DESC)`.
 
@@ -203,7 +204,7 @@ Base path `/api/v1`. One error body, `{ "error": "..." }`.
 | `GET` | `/workspaces/{id}` | `200` workspace | `404` if missing, `400` if `id` is not a UUID |
 | `DELETE` | `/workspaces/{id}` | `204` | `404` if missing, `400` if `id` is not a UUID. Sessions and their messages go with it |
 | `GET` | `/models` | `200` catalog | The tool-capable models, each `{ "id", "display_name", "context_window" }` |
-| `POST` | `/chat_sessions` | `201` chat session | `400` if `workspace_id` is not a UUID, `title` is longer than 200 characters, `mode` is not `ask`, `plan`, or `agent`, `model` is unknown, `reasoning_effort` is not `low`, `medium`, or `high`, or `sandbox_mechanism` is not `default`, `os`, `container`, or `microvm`, or is `microvm` without `worktree: true`. `404` if that workspace does not exist |
+| `POST` | `/chat_sessions` | `201` chat session | `400` if `workspace_id` is not a UUID, `title` is longer than 200 characters, `mode` is not `ask`, `plan`, or `agent`, `model` is unknown, `reasoning_effort` is not `low`, `medium`, or `high`, or `sandbox_mechanism` is not `default`, `os`, `container`, or `microvm`, or is `microvm` without `worktree: true`, or `branch` is set without `worktree: true` or is a name git or the branch pattern refuses. `409` if `branch` belongs to another session or is checked out. `404` if that workspace does not exist |
 | `GET` | `/chat_sessions` | `200` list | `400` if `workspace_id` is present and not a UUID |
 | `GET` | `/chat_sessions/{id}` | `200` chat session | `404` if missing, `400` if `id` is not a UUID |
 | `PATCH` | `/chat_sessions/{id}` | `200` chat session | `404` if missing, `400` if `id` is not a UUID, `title` is invalid, a path pattern is not a regex, a host is empty or includes a scheme, port, or user info, `mode` is not `ask`, `plan`, or `agent`, `model` is unknown, or `reasoning_effort` is not `low`, `medium`, or `high` |
@@ -213,7 +214,7 @@ Base path `/api/v1`. One error body, `{ "error": "..." }`.
 so a symlink and its target are one workspace. `name` is the last path
 component. `GET /workspaces` orders by `created_at DESC, id DESC`.
 
-`POST` body for a chat session is `{ "workspace_id", "title"?, "mode"?, "model_config"?, "worktree"? }`. Omitted, null, and `""` are stored
+`POST` body for a chat session is `{ "workspace_id", "title"?, "mode"?, "model_config"?, "worktree"?, "branch"?, "sandbox_mechanism"? }`. Omitted, null, and `""` are stored
 as null. The model writes a title from the first message the session is sent,
 and after a completed turn when that did not happen. Either write happens only
 while the column is still null. A title passed on create is kept, and the model

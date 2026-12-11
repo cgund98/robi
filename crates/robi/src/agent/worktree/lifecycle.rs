@@ -18,7 +18,7 @@ use crate::agent::worktree::service::{blocking, canonical, remove_sidecars, Work
 use crate::agent::worktree::{git, paths};
 use crate::domain::chat_session::cleanup::{CleanupProgress, CleanupStep};
 use crate::domain::chat_session::lease::{Resource, Scope};
-use crate::domain::chat_session::model::{ChatSession, Worktree, WorktreeState};
+use crate::domain::chat_session::model::{BranchSource, ChatSession, Worktree, WorktreeState};
 use crate::domain::error::ServiceError;
 use crate::domain::settings::keys;
 
@@ -472,6 +472,11 @@ impl Worktrees {
         if worktree.branch.is_empty() || !git::branch_exists(workspace_root, &worktree.branch).await
         {
             return None;
+        }
+        // A branch that existed before the session is the user's, whatever it
+        // holds.
+        if worktree.branch_source == BranchSource::Existing {
+            return Some(worktree.branch.clone());
         }
         let commits = if worktree.base.is_empty() {
             0

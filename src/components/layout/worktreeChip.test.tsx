@@ -24,7 +24,13 @@ vi.mock('../../api/editors', async (importOriginal) => ({
   openInEditor: vi.fn().mockResolvedValue(undefined)
 }))
 
+vi.mock('../../api/worktrees', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/worktrees')>()),
+  renameWorktreeBranch: vi.fn()
+}))
+
 import { openInEditor } from '../../api/editors'
+import { renameWorktreeBranch } from '../../api/worktrees'
 import { getWorktree } from '../../api/sessions'
 import { editors } from '../../state/editorStore'
 import { patchWorkspaces } from '../../state/workspaceStore'
@@ -37,6 +43,7 @@ function worktree(patch: Partial<Worktree> = {}): Worktree {
     branch: 'robi/fix-login-0193ab12',
     base: 'abcdef0123456789abcdef0123456789abcdef01',
     base_ref: 'origin/main',
+    branch_source: 'generated',
     state: 'ready',
     setup_phase: null,
     message: null,
@@ -85,6 +92,7 @@ afterEach(() => {
   mounted.splice(0).forEach((dispose) => dispose())
   document.body.innerHTML = ''
   vi.mocked(getWorktree).mockReset()
+  vi.mocked(renameWorktreeBranch).mockReset()
   patchWorktrees({ listOpen: false, mergeSessionId: null })
 })
 
@@ -168,6 +176,59 @@ describe('WorktreeChip', () => {
     choose(menuItem(menu, 'Worktrees…')!)
     await settle()
     expect(worktrees.listOpen).toBe(true)
+  })
+
+  it('renames the branch from the menu', async () => {
+    vi.mocked(getWorktree).mockResolvedValue(detail)
+    vi.mocked(renameWorktreeBranch).mockResolvedValue(detail)
+    const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
+    const menu = openMenu(container)
+    await settle()
+    choose(menuItem(menu, 'Rename branch…')!)
+    await settle()
+    const input = document.querySelector<HTMLInputElement>('[data-testid="rename-branch-input"]')!
+    expect(input.value).toBe('robi/fix-login-0193ab12')
+    input.value = 'ENG-123'
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    document.querySelector<HTMLButtonElement>('[data-testid="rename-branch-submit"]')!.click()
+    await settle()
+    expect(renameWorktreeBranch).toHaveBeenCalledWith('s1', 'ENG-123')
+    // Kobalte keeps closed content mounted and marks it `data-closed`.
+    expect(
+      document.querySelector('[data-testid="rename-branch-dialog"]:not([data-closed])')
+    ).toBeNull()
+  })
+
+  it('shows the refusal and keeps the dialog open', async () => {
+    vi.mocked(getWorktree).mockResolvedValue(detail)
+    vi.mocked(renameWorktreeBranch).mockRejectedValue(
+      new Error('`robi/fix-login-0193ab12` has been pushed, so robi does not rename it')
+    )
+    const container = mount(() => <WorktreeChip sessionId="s1" worktree={worktree()} />)
+    const menu = openMenu(container)
+    await settle()
+    choose(menuItem(menu, 'Rename branch…')!)
+    await settle()
+    const input = document.querySelector<HTMLInputElement>('[data-testid="rename-branch-input"]')!
+    input.value = 'ENG-9'
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    document.querySelector<HTMLButtonElement>('[data-testid="rename-branch-submit"]')!.click()
+    await settle()
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('has been pushed')
+    expect(
+      document.querySelector('[data-testid="rename-branch-dialog"]:not([data-closed])')
+    ).not.toBeNull()
+  })
+
+  it('offers no rename for a branch that existed before the session', async () => {
+    vi.mocked(getWorktree).mockResolvedValue(detail)
+    const container = mount(() => (
+      <WorktreeChip sessionId="s1" worktree={worktree({ branch_source: 'existing' })} />
+    ))
+    const menu = openMenu(container)
+    await settle()
+    expect(menuItem(menu, 'Merge…')).toBeDefined()
+    expect(menuItem(menu, 'Rename branch…')).toBeUndefined()
   })
 
   it('dims a removed tree and explains it in the tooltip', async () => {
