@@ -82,7 +82,7 @@ config, so callers run it on the blocking pool.
 | The worktree | the tree, canonical | `/workspace` | `rw` in Agent, `ro` in Ask and Plan |
 | Plan's `.robi/plans` | the session root's `.robi/plans` | `/workspace/.robi/plans` | `rw`, nested over the `ro` tree |
 | Common git directory | the directory `.git` names | the same host path | `ro` |
-| Grants outside the tree | the canonical path | the same host path | per grant |
+| Grants outside the tree | not shared | — | Dropped by `Profile::without_outside_grants` in `sandbox::launch`, as for the container |
 
 Every workspace share sets `HostPermissions::Mirror`, so `chmod` and the executable
 bit reach the host. The default keeps guest modes in an overlay, which left
@@ -97,7 +97,9 @@ The refusals, each with its own message and its own test:
    `~/Library/Keychains`, `~/.robi`), the microVM state directory, or `/var/run`
    (the host Docker socket) is refused. A grant of `~` no longer mounts `~/.ssh`.
 3. **No sharing the main checkout.** A source that contains it is refused.
-4. **A file grant** is refused: only directories can be shared.
+4. **A file grant is skipped**, not refused: only directories can be shared, and
+   a file inside the tree is exported with it. A session is never refused over a
+   granted file such as the tree's `.env`.
 5. **The floor applies to grants.** `masks::floor_files` walks each directory
    grant; a floor file that was not granted by name refuses the share.
 6. **Deny rules inside a share** refuse.

@@ -503,7 +503,7 @@ impl Worktrees {
 
     /// Where a squash puts its one commit: the merge base of the branch and the
     /// commit it started from (or last synced onto).
-    async fn squash_base(&self, ctx: &Context) -> Result<String, ServiceError> {
+    pub(super) async fn squash_base(&self, ctx: &Context) -> Result<String, ServiceError> {
         if ctx.worktree.base.is_empty() {
             return Err(ServiceError::Conflict(
                 "the worktree has no base commit recorded".into(),
@@ -597,7 +597,7 @@ enum Gate {
 }
 
 /// Why the tree cannot take a commit right now.
-async fn history_blocked(ctx: &Context) -> Option<String> {
+pub(super) async fn history_blocked(ctx: &Context) -> Option<String> {
     if ctx.worktree.merge.is_some() {
         return Some(
             "a merge or a sync with the base is running in this session. Continue or abort it first"

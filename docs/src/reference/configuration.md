@@ -114,6 +114,9 @@ files and later reads always agree.
 | `worktree_merge_strategy` | no | `rebase` | The strategy the merge dialog starts on: `merge`, `squash`, or `rebase`. |
 | `worktree_commit_style` | no | `stack` | `stack` makes a new commit each time and squashes on demand; `single` folds each commit into the branch's one commit. The workspace table's `commit_style` wins. On the Sandbox settings page in both front ends. |
 | `commit_coauthor_trailer` | no | `off` | `on` adds `Co-authored-by: Robi <noreply@robi.invalid>` to commits made from the commit and squash dialogs and `/commit`, `/squash`. On the Sandbox settings page in both front ends. |
+| `change_request_draft_default` | no | `off` | `on` starts the Open pull request dialog, and `/pr`, on a draft. |
+| `change_request_ticket_url` | no | empty | A URL with `{key}` where a ticket key goes, such as `https://linear.app/acme/issue/{key}`. A drafted pull request links the key at the start of the branch name. A value without `{key}` is `400`. |
+| `change_request_poll_seconds` | no | `300` | Seconds between checks of open pull requests in chats used in the last day: 0 (off), or 30 to 3600. Applies on the next tick. There is no token setting: the GitHub token comes from `gh auth token`. |
 | `worktree_host_setup` | no | `on` | `off` refuses every `[worktrees.host]` section on this machine and never runs its teardown. `on` lets the approval card ask, which is the only thing that ever lets repository code run outside the sandbox. |
 
 The container keys are read only when `sandbox_mechanism` is `container` or `microvm`

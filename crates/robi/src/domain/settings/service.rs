@@ -180,7 +180,25 @@ impl SettingsService {
         if key == keys::WORKTREE_COMMIT_STYLE {
             keys::validate_commit_style(&value).map_err(ServiceError::BadRequest)?;
         }
-        if key == keys::COMMIT_COAUTHOR_TRAILER && !matches!(value.as_str(), "on" | "off") {
+        if key == keys::CHANGE_REQUEST_POLL_SECONDS {
+            let (low, high) = keys::CHANGE_REQUEST_POLL_RANGE;
+            if !value
+                .parse::<u32>()
+                .is_ok_and(|seconds| seconds == 0 || (low..=high).contains(&seconds))
+            {
+                return Err(ServiceError::BadRequest(format!(
+                    "{key} must be 0 (off) or a whole number from {low} to {high}"
+                )));
+            }
+        }
+        if key == keys::CHANGE_REQUEST_TICKET_URL && !value.is_empty() && !value.contains("{key}") {
+            return Err(ServiceError::BadRequest(format!(
+                "{key} must contain {{key}} where the ticket key goes"
+            )));
+        }
+        if (key == keys::COMMIT_COAUTHOR_TRAILER || key == keys::CHANGE_REQUEST_DRAFT_DEFAULT)
+            && !matches!(value.as_str(), "on" | "off")
+        {
             return Err(ServiceError::BadRequest(format!(
                 "{key} must be on or off, got {value}"
             )));

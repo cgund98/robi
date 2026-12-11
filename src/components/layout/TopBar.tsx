@@ -8,6 +8,7 @@ import { OverflowMenu } from './OverflowMenu'
 import styles from './TopBar.module.css'
 import { SandboxChip } from './SandboxChip'
 import { WorktreeChip } from './WorktreeChip'
+import { PullRequestChip } from './PullRequestChip'
 
 export type TopBarProps = {
   /** The open session's title, or `Loading…` while the first read is in flight. */
@@ -54,6 +55,11 @@ export function TopBar(props: TopBarProps) {
           sessionId={props.sessionId ?? null}
           worktree={props.worktree}
           onDetails={() => setDetails(true)}
+          onChanged={props.onWorktreeChanged}
+        />
+        <PullRequestChip
+          sessionId={props.sessionId ?? null}
+          worktree={props.worktree}
           onChanged={props.onWorktreeChanged}
         />
         <Show when={props.sandbox ? props.sandbox : null}>

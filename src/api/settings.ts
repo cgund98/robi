@@ -43,7 +43,10 @@ export const SETTING_KEYS = {
   worktreeBranchPattern: 'worktree_branch_pattern',
   worktreeMergeStrategy: 'worktree_merge_strategy',
   worktreeCommitStyle: 'worktree_commit_style',
-  commitCoauthorTrailer: 'commit_coauthor_trailer'
+  commitCoauthorTrailer: 'commit_coauthor_trailer',
+  changeRequestDraftDefault: 'change_request_draft_default',
+  changeRequestTicketUrl: 'change_request_ticket_url',
+  changeRequestPollSeconds: 'change_request_poll_seconds'
 } as const
 
 export type SettingView = {

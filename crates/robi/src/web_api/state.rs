@@ -36,4 +36,8 @@ pub struct AppState {
     /// Drafts commit messages for the commit and squash dialogs. Absent where
     /// there are no worktrees.
     pub commit_drafter: Option<Arc<crate::adapters::commit_message::CommitDrafter>>,
+    /// Push and pull requests. `None` with no worktree harness.
+    pub change_requests: Option<Arc<crate::agent::worktree::change_request::ChangeRequests>>,
+    pub change_request_drafter:
+        Option<Arc<crate::adapters::change_request::draft::ChangeRequestDrafter>>,
 }

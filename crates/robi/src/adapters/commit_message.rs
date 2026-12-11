@@ -166,7 +166,7 @@ fn cut(text: &str, budget: usize) -> String {
     )
 }
 
-async fn ask_within(model: &dyn Model, prompt: &str, limit: Duration) -> Option<String> {
+pub(crate) async fn ask_within(model: &dyn Model, prompt: &str, limit: Duration) -> Option<String> {
     match tokio::time::timeout(limit, ask(model, prompt)).await {
         Ok(reply) => reply,
         Err(_) => {

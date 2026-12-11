@@ -49,6 +49,7 @@ The crate root is `agent/`, `domain/`, `adapters/`, and `web_api/`. Turn I/O liv
 | `agent/workspace/` | M3 | Root resolution, path confinement, policy |
 | `agent/skills/` | M8 | Skill scan, catalog, and `/id` loads. See [docs/src/design/reach/skills.md](docs/src/design/reach/skills.md) |
 | `agent/mcp/` | M8 | MCP host: server config, connections, and remote tools. See [docs/src/design/reach/mcp.md](docs/src/design/reach/mcp.md) |
+| `agent/forge/` | — | Forges for a worktree's branch: the `Forge` trait, remote parsing, the `gh auth token` lookup, and the GitHub client. Depends on nothing in `worktree/`. See [docs/src/design/workspace/change-requests.md](docs/src/design/workspace/change-requests.md) |
 | `agent/compress/` | M9 | Tool-output compression and the original store |
 | `tui/` | T0 | Terminal front end and the `robi` binary, behind `--features tui`. A surface, not a milestone: same services as `web_api`, no HTTP. See [docs/src/design/shell/tui.md](docs/src/design/shell/tui.md) |
 

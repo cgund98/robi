@@ -12,6 +12,7 @@ import {
   type MergeStatus
 } from '../../api/worktrees'
 import { worktrees } from '../../state/worktreeStore'
+import { announceSync } from '../../state/statusNotes'
 import styles from './WorktreeStatus.module.css'
 
 export type MergeCardProps = {
@@ -70,6 +71,7 @@ export function MergeCard(props: MergeCardProps) {
       if (next.status === 'merged') {
         worktrees.noteLanded(props.sessionId, next)
       }
+      announceSync(next)
       mutate(next)
       setAsked(false)
       props.onChanged(props.sessionId)

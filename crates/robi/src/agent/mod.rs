@@ -13,6 +13,7 @@ pub mod blocking;
 pub mod compact;
 pub mod compress;
 pub mod files;
+pub mod forge;
 pub mod mcp;
 pub mod prompt;
 pub mod providers;

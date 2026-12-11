@@ -215,6 +215,11 @@ impl ChatSessionService {
         self.publish(EventEnvelope::session_worktree(id, progress));
     }
 
+    /// Announce that the session's change request moved. Nothing is stored here.
+    pub fn publish_change_request(&self, id: SessionId, state: Option<&str>, number: Option<u64>) {
+        self.publish(EventEnvelope::session_change_request(id, state, number));
+    }
+
     /// Store or clear the merge the user started.
     pub async fn set_worktree_merge(
         &self,

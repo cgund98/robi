@@ -10,6 +10,7 @@
 //! per-session reader calls to learn which tree a session works in.
 
 mod branch;
+pub mod change_request;
 pub mod config;
 pub mod git;
 pub mod history;
@@ -23,6 +24,8 @@ pub mod setup;
 
 mod roots;
 
+#[cfg(test)]
+mod change_request_tests;
 #[cfg(test)]
 mod lifecycle_tests;
 

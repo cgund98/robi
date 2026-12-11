@@ -206,6 +206,12 @@ The reference uses **generous dark space**, not dense packing. Prefer padding
 over borders. When a border is needed, use `--rule` at 1px — never a heavy
 outline stack.
 
+Menus, their items, and the buttons that open them draw no focus ring
+(`global.css`). Focus moves into a menu when it opens and back to its trigger
+when it closes, so a ring would flash on every open and close. The highlighted
+item's background is the focus cue. Other controls keep a 1px `--accent` ring
+on `:focus-visible`.
+
 ## Visual elements
 
 These are the chrome pieces the style owns. Behavior of each is specified in

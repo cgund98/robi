@@ -1066,13 +1066,15 @@ it is answered with a notice rather than a decision.
 | `/commit` | optional message | — | commit every change in the open chat's tree, running the hooks. With no message, a drafted one comes back in the field as `/commit <draft>`. `--no-verify` first skips the hooks; when hooks need approval the line comes back and sending it again approves them |
 | `/squash` | optional message | — | squash the branch's commits into one, the same way as `/commit` |
 | `/undo-squash` | none | — | put the branch back on its tip from before the last squash or fold |
-| `/sync` | none | — | fetch the base and rebase the branch onto it; a conflict shows the merge card, titled **Sync conflict** |
+| `/sync` | optional branch | — | fetch the base and rebase the branch onto it; a conflict shows the merge card, titled **Sync conflict**. `/sync main` changes the base to `main` first and moves only the commits after the old base |
+| `/push` | optional `--force` | — | push the branch. A refusal as not a fast-forward shows the force-push warning and puts `/push --force` in the field; sending it forces with `--force-with-lease` for that one push |
+| `/pr` | optional | — | alone, draft a title and body into the field as `/pr <title>` with the body on the next lines; with text, push if behind, then link the branch's open pull request or open one; `link <url or number>` links one |
 
 **Every command is a keybinding's twin, or takes an argument no key could carry.**
 A twin is the discoverable spelling of a key a reader may not know yet, and
 `state/help.rs` prints the pair. `/attach`, `/detach`, and `/open` have a `—` in
 the Key column because what they need is a path, and a keystroke has nowhere to
-put one. `/merge` and `/branch` take a branch the same way, and `/commit` and `/squash` a message. `/undo-squash` and `/sync` have no key for the reason the worktree list has none. `/worktree`, `/worktrees`, and
+put one. `/merge` and `/branch` take a branch the same way, and `/commit` and `/squash` a message. `/undo-squash`, `/sync`, `/push`, and `/pr` have no key for the reason the worktree list has none. `/worktree`, `/worktrees`, and
 `/sandbox` with no argument are the exceptions: every chord worth giving them is taken, and the
 list is opened rarely enough that the command is the way in. They print no key in the menu, because `· ` with nothing after it reads as a
 column that failed to render.
@@ -1140,10 +1142,10 @@ column rail would leave the pane nothing to show.
 
 | Kind | Keys | `Enter` sends |
 |---|---|---|
-| `Text` | models, numbers (`worktree_idle_days` among them), URLs, the three path lists, the container's image and runtime | the buffer, or `remove(key)` when it is empty |
+| `Text` | models, numbers (`worktree_idle_days` and `change_request_poll_seconds` among them), URLs (`change_request_ticket_url` among them), the three path lists, the container's image and runtime | the buffer, or `remove(key)` when it is empty |
 | `Secret` | the four credentials | the buffer, and **nothing** when it is empty |
 | `Toggle` | the five `on`/`off` keys plus `sandbox_project_files` | the flipped word |
-| `Choice` | the four effort keys (optional), `sandbox_mechanism` (`os`, `container`, `microvm`), `sandbox_network`, `worktree_merge_strategy`, `worktree_commit_style`, `commit_coauthor_trailer` (fixed; the trailer is a choice because a toggle reads an unset key as on) | the next value, wrapping |
+| `Choice` | the four effort keys (optional), `sandbox_mechanism` (`os`, `container`, `microvm`), `sandbox_network`, `worktree_merge_strategy`, `worktree_commit_style`, `commit_coauthor_trailer`, `change_request_draft_default` (fixed; the trailer is a choice because a toggle reads an unset key as on) | the next value, wrapping |
 
 `Choice` exists because a stored value is not always a word a reader recognises —
 `sandbox_network` is `on` and means `Sandboxed` — and because it makes a mistake

@@ -331,7 +331,7 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
         | Action::CommitChanges { session, .. }
         | Action::Squash { session, .. }
         | Action::UndoSquash { session }
-        | Action::SyncBase { session }
+        | Action::SyncBase { session, .. }
         | Action::MergeStart { session, .. }
         | Action::MergeContinue { session, .. }
         | Action::MergeAbort { session }
@@ -349,6 +349,88 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
                 Ok(worktrees) => tree_write(state, worktrees, action).await,
                 Err(message) => ActionOutcome::WorktreeFailed { session, message },
             }
+        }
+        Action::Push { session, force } => {
+            if state.chat_message_service.runtime.is_busy(session).await {
+                return ActionOutcome::WorktreeFailed {
+                    session,
+                    message: BUSY.to_owned(),
+                };
+            }
+            let Some(requests) = state.change_requests.clone() else {
+                return unavailable(session, "pushing is not available");
+            };
+            let pusher = std::sync::Arc::clone(&requests);
+            let pushed = tokio::spawn(async move { pusher.push(session, force).await })
+                .await
+                .unwrap_or(Err(crate::domain::error::ServiceError::Unknown));
+            match pushed {
+                Ok(outcome) => {
+                    let status = requests.status(session).await.ok();
+                    ActionOutcome::Pushed {
+                        session,
+                        outcome,
+                        branch: status
+                            .as_ref()
+                            .map(|s| s.branch.clone())
+                            .unwrap_or_default(),
+                        remote: status
+                            .and_then(|s| s.remote)
+                            .unwrap_or_else(|| "origin".to_owned()),
+                    }
+                }
+                Err(error) => ActionOutcome::WorktreeFailed {
+                    session,
+                    message: error.user_message(),
+                },
+            }
+        }
+        Action::DraftPullRequest { session } => {
+            let Some(drafter) = state.change_request_drafter.as_ref() else {
+                return unavailable(session, "pull request drafts are not available");
+            };
+            match drafter.draft(session).await {
+                Ok(draft) => ActionOutcome::PullRequestDrafted {
+                    session,
+                    title: draft.title,
+                    body: draft.body,
+                },
+                Err(error) => ActionOutcome::WorktreeFailed {
+                    session,
+                    message: error.user_message(),
+                },
+            }
+        }
+        Action::OpenPullRequest {
+            session,
+            title,
+            body,
+        } => {
+            if state.chat_message_service.runtime.is_busy(session).await {
+                return ActionOutcome::WorktreeFailed {
+                    session,
+                    message: BUSY.to_owned(),
+                };
+            }
+            let Some(requests) = state.change_requests.clone() else {
+                return unavailable(session, "pull requests are not available");
+            };
+            let request = crate::agent::worktree::change_request::OpenRequest {
+                title,
+                body,
+                target: None,
+                draft: None,
+            };
+            let opened = tokio::spawn(async move { requests.open(session, request).await })
+                .await
+                .unwrap_or(Err(crate::domain::error::ServiceError::Unknown));
+            linked(session, opened)
+        }
+        Action::LinkPullRequest { session, reference } => {
+            let Some(requests) = state.change_requests.clone() else {
+                return unavailable(session, "pull requests are not available");
+            };
+            linked(session, requests.link(session, &reference).await)
         }
         Action::Compact { session } => match state.chat_message_service.compact(session).await {
             Ok(()) => ActionOutcome::Compacted { session },
@@ -798,7 +880,9 @@ async fn tree_write(
                 message: error.user_message(),
             },
         },
-        Action::SyncBase { session } => status(session, worktrees.sync_start(session).await),
+        Action::SyncBase { session, base } => {
+            status(session, worktrees.sync_onto(session, base).await)
+        }
         Action::MergeStart { session, options } => {
             status(session, worktrees.merge_start(session, options).await)
         }
@@ -1210,6 +1294,34 @@ async fn open_in_editor(
     })
     .await?
     .map_err(|error| error.to_string())
+}
+
+fn unavailable(session: robi_core::ids::SessionId, message: &str) -> ActionOutcome {
+    ActionOutcome::WorktreeFailed {
+        session,
+        message: message.to_owned(),
+    }
+}
+
+fn linked(
+    session: robi_core::ids::SessionId,
+    result: Result<
+        crate::domain::change_request::ChangeRequestRecord,
+        crate::domain::error::ServiceError,
+    >,
+) -> ActionOutcome {
+    match result {
+        Ok(record) => ActionOutcome::PullRequestLinked {
+            session,
+            number: record.number,
+            url: record.url,
+            state: record.state.as_str().to_owned(),
+        },
+        Err(error) => ActionOutcome::WorktreeFailed {
+            session,
+            message: error.user_message(),
+        },
+    }
 }
 
 #[cfg(test)]

@@ -659,6 +659,20 @@ static SANDBOX: &[Field] = &[
         "Co-author trailer",
         Kind::Choice(TRAILER),
     ),
+    // Off by default, so a choice for the same reason as the trailer.
+    field(
+        keys::CHANGE_REQUEST_DRAFT_DEFAULT,
+        "PRs as drafts",
+        Kind::Choice(TRAILER),
+    ),
+    // A URL with `{key}`; an empty buffer removes the key, so no link.
+    field(keys::CHANGE_REQUEST_TICKET_URL, "Ticket link", Kind::Text),
+    // Seconds; 0 is off, otherwise 30 to 3600. The service checks it.
+    field(
+        keys::CHANGE_REQUEST_POLL_SECONDS,
+        "PR check (seconds)",
+        Kind::Text,
+    ),
 ];
 
 #[cfg(test)]
@@ -718,7 +732,9 @@ mod tests {
                         crate::domain::chat_session::model::MergeStrategy::parse(value).is_ok()
                     }
                     keys::WORKTREE_COMMIT_STYLE => keys::validate_commit_style(value).is_ok(),
-                    keys::COMMIT_COAUTHOR_TRAILER => *value == "on" || *value == "off",
+                    keys::COMMIT_COAUTHOR_TRAILER | keys::CHANGE_REQUEST_DRAFT_DEFAULT => {
+                        *value == "on" || *value == "off"
+                    }
                     keys::EDITOR => editor::validate(value).is_ok(),
                     _ => matches!(*value, "low" | "medium" | "high"),
                 };
@@ -775,7 +791,7 @@ mod tests {
         // The two appended pages read from app state and write nothing.
         assert!(Section::Mcp.fields().is_empty());
         assert!(Section::Audit.fields().is_empty());
-        assert_eq!(Section::Sandbox.fields().len(), 17);
+        assert_eq!(Section::Sandbox.fields().len(), 20);
     }
 
     #[test]

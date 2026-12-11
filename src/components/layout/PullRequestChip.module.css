@@ -1,0 +1,57 @@
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-right: var(--space-1);
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 26px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.link:hover {
+  background: var(--bg-surface-hover);
+}
+
+.link:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.state {
+  color: var(--ink-muted);
+  font-family: var(--font-ui);
+}
+
+.draft,
+.closed {
+  color: var(--ink-muted);
+}
+
+.merged .state {
+  color: var(--accent);
+}
+
+.cleanUp {
+  height: 22px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--bg-surface-active);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cleanUp:hover {
+  background: var(--bg-surface-hover);
+}

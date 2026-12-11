@@ -46,6 +46,13 @@ One tool, one schema shape, three policies. `Shell::new(ctx, access)` takes:
 | `ReadOnly` | Ask | read-only | `read_paths` only; `network` is `deny` |
 | `PlanReadOnly` | Plan | read-only, plus `.robi/plans` | `read_paths` only; `network` is `deny` |
 
+A container or microVM session builds the shell with `.isolated(true)`: the
+schema drops `read_paths` and `write_paths`, the description says only the
+workspace is visible, a call that passes either is refused without a card, and a
+blocked-path hint points at `unsandboxed` instead. The session gets no `grant`
+tool either. Those sandboxes mount nothing from the host outside the session's
+tree; see [container-sandbox.md](container-sandbox.md).
+
 A read-only instance sets `Profile.write = WriteAccess::ReadOnly`. Seatbelt
 emits `(allow file-read* (subpath workspace))` instead of the read-write pair,
 and bubblewrap `--ro-bind`s the workspace instead of `--bind`. `wide_writes` and

@@ -2,6 +2,12 @@ import { MemoryRouter, Route, createMemoryHistory } from '@solidjs/router'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('../../api/changeRequests', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/changeRequests')>()),
+  getChangeRequest: vi.fn().mockResolvedValue(null),
+  refreshChangeRequest: vi.fn().mockResolvedValue(null)
+}))
+
 import { TopBar, type TopBarProps } from './TopBar'
 
 beforeEach(() => {

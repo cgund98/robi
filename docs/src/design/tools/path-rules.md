@@ -27,6 +27,10 @@ pattern matches that directory and its children. The workspace root is `^.*$`,
 which loses to any deny that names literals. The outside-workspace deny is
 `^\.\.(/|$)`, so `../gopi` reaches further and a sibling stays denied.
 
+A container or microVM session is not offered `grant`, and its sandbox drops
+every grant outside the session's tree; see
+[container-sandbox.md](container-sandbox.md).
+
 The filter is four lists of Rust regexes, matched against the
 workspace-relative path (`/` separators, no leading slash):
 

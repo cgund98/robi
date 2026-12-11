@@ -122,9 +122,56 @@ Commit first. A conflict stops with the same card as a merge, and the same
 choices. Nothing lands anywhere; your main checkout is untouched. Fetching that
 one branch is the only network robi uses here, and it never pushes.
 
+**Git → Change base…** (`/sync main` in the terminal) rebases onto a different
+branch and makes it the base from then on. Use it when the branch you started
+from was merged and deleted: pick `main`, and only your session's commits move
+onto it. The old branch's commits, which `main` already has, are left behind.
+
+## Pushing and pull requests
+
+**Git → Push** (`/push`) pushes the session's branch to its remote with your own
+git credentials. Commit first. After a squash, the remote branch has commits
+your branch does not, so the push is refused and robi asks before a force push:
+it names the remote, says that commits only there (including someone else's)
+will be lost, and waits for **Force push**. In the terminal the warning shows
+and `/push --force` comes back in the field; press Enter to send it. Robi forces
+with `--force-with-lease`, so a remote that moved since you last fetched is
+refused instead of overwritten.
+
+**Git → Open pull request…** drafts a title and a description that fill your
+repository's pull request template, from the branch's commits and the chat. Edit
+them, pick the target branch and whether it is a draft, and open it. Robi pushes
+first when the remote is behind, and links the branch's pull request instead
+if one is already open. **Link pull request…** takes a URL or a number for one
+you opened elsewhere. In the terminal: `/pr` drafts into the field as
+`/pr <title>` with the body on the next lines; send it to open. `/pr link 123`
+links.
+
+The pull request needs the GitHub CLI signed in to the remote's host:
+
+```bash
+gh auth login --hostname github.com
+```
+
+Robi reads the token with `gh auth token` and stores none. Without `gh`, the
+menu turns these items off and says what to run; push still works.
+
+The window bar shows the pull request's number and state beside the branch, and
+it links to the pull request. Robi checks its state every five minutes for chats
+you used in the last day (**Check pull requests every** in settings; 0 turns it
+off). Once it merges, **Clean up** removes the tree and the local branch, since
+the remote has every commit. Deleting the chat leaves the pull request open.
+
+Set **Ticket link** to a URL with `{key}`, such as
+`https://linear.app/acme/issue/{key}`, and a drafted description links the ticket
+key at the start of the branch name.
+
+The agent is told that robi manages git for the session, and not to commit,
+push, rebase, or run `gh` commands that change state itself.
+
 ## Merging
 
-**Merge…** in the worktrees list, or **Merge** in the branch chip's menu, opens the merge
+**Merge into branch…** in the worktrees list or the branch chip's menu opens the merge
 dialog; in the terminal, type `/merge` or `/merge <branch>`. Pick the target
 branch: it starts on the branch your main checkout has checked out, and you can
 type another, such as `feature/ENG-123`. A name that does not exist is created,

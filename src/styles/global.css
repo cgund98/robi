@@ -34,6 +34,22 @@ button {
   cursor: pointer;
 }
 
+/* Menus and the buttons that open them draw no focus ring. Kobalte moves focus
+   into a menu when it opens and back to its trigger when it closes, so a ring
+   flashes on every open and close. The highlighted item's background is the
+   focus cue. `!important` because a module's `:focus-visible` rule on a trigger
+   would otherwise win on load order. */
+[role='menu'],
+[role='menuitem'],
+[role='menuitemradio'],
+[role='menuitemcheckbox'],
+[role='listbox'],
+[role='option'],
+[aria-haspopup]:focus,
+[aria-haspopup]:focus-visible {
+  outline: none !important;
+}
+
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--bg-surface-active) transparent;

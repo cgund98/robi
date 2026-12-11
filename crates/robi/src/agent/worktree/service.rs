@@ -154,6 +154,9 @@ pub struct Worktrees {
     /// The output of the last commit a hook refused, per session, for **Ask
     /// the agent to fix**. Cleared by the next commit that lands.
     pub hook_failures: std::sync::Mutex<std::collections::HashMap<SessionId, String>>,
+    /// The session's pull request, for the prompt block. `None` in tests that
+    /// have no forge.
+    pub change_requests: Option<Arc<dyn crate::domain::change_request::ChangeRequestRepository>>,
 }
 
 impl Worktrees {
@@ -173,16 +176,6 @@ impl Worktrees {
             Some(WorktreeState::Ready) => {
                 let worktree = chat.worktree.as_ref().expect("matched a worktree");
                 if worktree.path.is_empty() || Path::new(&worktree.path).is_dir() {
-                    // A sync's note is a result: the next message wipes it.
-                    if worktree
-                        .message
-                        .as_deref()
-                        .is_some_and(|note| note.starts_with(super::merge::SYNCED_NOTE))
-                    {
-                        let mut cleared = worktree.clone();
-                        cleared.message = None;
-                        self.sessions.set_worktree(session, cleared).await?;
-                    }
                     return Ok(Gate::Ready);
                 }
                 tracing::info!(%session, path = %worktree.path, "worktree directory missing; recreating it");
@@ -444,7 +437,17 @@ impl Worktrees {
         git::delete_ref(workspace_root, &paths::snapshot_ref(session)).await;
         git::forget_undo(workspace_root, session).await;
         progress.step(CleanupStep::Branch, None);
-        if removal.commits > 0 || worktree.branch_source == BranchSource::Existing {
+        if self
+            .merged_on_forge(session, workspace_root, worktree)
+            .await
+        {
+            // The pull request merged and the remote has every commit: the
+            // branch's work is on the forge, so the local branch goes.
+            if let Err(err) = git::delete_branch(workspace_root, &worktree.branch).await {
+                tracing::warn!(%session, %err, "merged branch was not deleted");
+                removal.kept_branch = true;
+            }
+        } else if removal.commits > 0 || worktree.branch_source == BranchSource::Existing {
             removal.kept_branch = true;
         } else if !worktree.branch.is_empty() {
             match git::delete_branch(workspace_root, &worktree.branch).await {
@@ -460,6 +463,40 @@ impl Worktrees {
             .set_worktree_state(session, WorktreeState::Removed, None, None)
             .await;
         Ok(removal)
+    }
+
+    /// The session's pull request merged from this branch, and the remote
+    /// branch holds every local commit.
+    async fn merged_on_forge(
+        &self,
+        session: SessionId,
+        workspace_root: &Path,
+        worktree: &Worktree,
+    ) -> bool {
+        let Some(repo) = &self.change_requests else {
+            return false;
+        };
+        let Ok(Some(record)) = repo.latest_for(session).await else {
+            return false;
+        };
+        if record.state != crate::domain::change_request::ChangeRequestState::Merged
+            || record.source_branch != worktree.branch
+            || record.remote.is_empty()
+        {
+            return false;
+        }
+        let remote = format!("refs/remotes/{}/{}", record.remote, worktree.branch);
+        git::rev_parse(workspace_root, &remote).await.is_some()
+            && git::run(
+                workspace_root,
+                &[
+                    "rev-list",
+                    "--count",
+                    &format!("{remote}..refs/heads/{}", worktree.branch),
+                ],
+            )
+            .await
+            .is_ok_and(|count| count.trim() == "0")
     }
 
     /// How many steps [`Self::remove`] reports for this tree.
@@ -1577,7 +1614,7 @@ impl Worktrees {
         }
     }
 
-    pub(super) async fn setting(&self, key: &str) -> Option<String> {
+    pub(crate) async fn setting(&self, key: &str) -> Option<String> {
         let settings = self.settings.as_ref()?;
         match settings.get(key).await {
             Ok(setting) => setting.map(|setting| setting.value),
@@ -1960,6 +1997,7 @@ pub(crate) mod tests {
                 home: std::env::temp_dir(),
                 notes: Default::default(),
                 hook_failures: Default::default(),
+                change_requests: None,
             };
             (worktrees, chat.id)
         }

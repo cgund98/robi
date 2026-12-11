@@ -43,6 +43,8 @@ pub enum BuiltIn {
     Squash,
     UndoSquash,
     Sync,
+    Push,
+    PullRequest,
 }
 
 /// How many arguments a command takes.
@@ -226,10 +228,24 @@ pub const BUILT_INS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "sync",
-        arg: Arg::None,
+        arg: Arg::Optional,
         key: "",
-        about: "fetch the base and rebase this chat's branch onto it",
+        about: "fetch the base and rebase this chat's branch onto it; a branch name changes the base",
         built_in: BuiltIn::Sync,
+    },
+    CommandSpec {
+        name: "push",
+        arg: Arg::Optional,
+        key: "",
+        about: "push this chat's branch; --force after a refusal replaces the remote branch",
+        built_in: BuiltIn::Push,
+    },
+    CommandSpec {
+        name: "pr",
+        arg: Arg::Optional,
+        key: "",
+        about: "open a pull request: a title, then the body on the next lines, or a draft; `link URL` links one",
+        built_in: BuiltIn::PullRequest,
     },
 ];
 
@@ -433,6 +449,8 @@ mod tests {
                     | BuiltIn::Squash
                     | BuiltIn::UndoSquash
                     | BuiltIn::Sync
+                    | BuiltIn::Push
+                    | BuiltIn::PullRequest
             ) {
                 assert_eq!(spec.key, "", "/{} is not a keybinding's twin", spec.name);
             } else {

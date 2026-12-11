@@ -83,11 +83,6 @@ pub enum Refusal {
     )]
     ContainsMainCheckout(PathBuf),
     #[error(
-        "the microvm sandbox cannot share the file {0}: only directories can be shared. Grant \
-         its directory, or set sandbox_mechanism to container"
-    )]
-    FileGrant(PathBuf),
-    #[error(
         "the microvm sandbox cannot share {share}: it contains {file}, a secret file that was \
          not granted by name, and a guest where the agent is root cannot hide it. Grant a \
          narrower directory, or set sandbox_mechanism to container"
@@ -192,8 +187,12 @@ impl ShareTable {
             let Some(path) = existing(&grant.path)? else {
                 continue;
             };
-            if path.is_file() {
-                return Err(Refusal::FileGrant(path));
+            // Only directories can be shared. A file grant is skipped rather
+            // than refused: inside the tree the file is already exported with
+            // it, and outside it the guest simply does not see the file.
+            if !path.is_dir() {
+                tracing::debug!(path = %path.display(), "microvm skips a file grant");
+                continue;
             }
             let want = mode(grant.writable);
             if path.starts_with(&workspace) {
@@ -729,13 +728,35 @@ mod tests {
     }
 
     #[test]
-    fn a_file_grant_is_refused() {
+    fn a_file_grant_is_skipped_not_shared() {
         let fx = fixture("microvm-shares-file");
         let file = fx.root.join("notes.txt");
         std::fs::write(&file, "x").unwrap();
         let mut grant = profile(&fx);
         grant.wide_reads = vec![file.canonicalize().unwrap()];
-        assert!(matches!(build(&fx, &grant), Err(Refusal::FileGrant(_))));
+        let with_file = build(&fx, &grant).unwrap();
+        assert!(
+            with_file
+                .shares()
+                .iter()
+                .all(|share| !share.source.ends_with("notes.txt")),
+            "{:?}",
+            guests(&with_file)
+        );
+        assert_eq!(with_file.hash(), build(&fx, &profile(&fx)).unwrap().hash());
+    }
+
+    #[test]
+    fn a_file_grant_inside_the_tree_does_not_refuse() {
+        // A grant of the tree's `.env`, as an approved read of it makes.
+        let fx = fixture("microvm-shares-file-in-tree");
+        let file = fx.tree.join(".env");
+        if std::fs::write(&file, "SECRET=1").is_err() {
+            return;
+        }
+        let mut grant = profile(&fx);
+        grant.protected_read_files = vec![file];
+        assert!(build(&fx, &grant).is_ok());
     }
 
     #[test]
@@ -757,8 +778,8 @@ mod tests {
     }
 
     #[test]
-    fn a_floor_file_granted_by_name_is_not_what_refuses_a_directory_grant() {
-        // The file is not shareable on its own, which is a refusal of its own.
+    fn a_floor_file_granted_by_name_outside_the_tree_is_skipped() {
+        // The file is not shareable on its own, so the guest does not see it.
         let fx = fixture("microvm-shares-floor-named");
         let other = fx.root.join("other");
         std::fs::create_dir_all(&other).unwrap();
@@ -767,7 +788,11 @@ mod tests {
         }
         let mut grant = profile(&fx);
         grant.protected_read_files = vec![other.join(".env")];
-        assert!(matches!(build(&fx, &grant), Err(Refusal::FileGrant(_))));
+        let table = build(&fx, &grant).unwrap();
+        assert!(table
+            .shares()
+            .iter()
+            .all(|share| !share.source.starts_with(&other)));
     }
 
     #[test]

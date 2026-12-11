@@ -149,6 +149,17 @@
   background: var(--bg-surface-hover);
 }
 
+/* An action with nothing to act on, such as Commit on a clean tree: faint,
+   with no hover, so it reads as off rather than broken. */
+.item[data-disabled] {
+  color: var(--ink-faint);
+  cursor: default;
+}
+
+.item[data-disabled][data-highlighted] {
+  background: none;
+}
+
 /* A removed or merged tree: the branch stays, dimmed. */
 .gone {
   color: var(--ink-faint);

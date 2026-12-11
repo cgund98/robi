@@ -180,7 +180,7 @@ describe('WorktreesDialog', () => {
     const [ready, missing, gone] = rows()
     expect(buttons(ready!).map((item) => item.textContent)).toEqual([
       'Open session',
-      'Merge…',
+      'Merge into branch…',
       'Remove…'
     ])
     expect(buttons(missing!).map((item) => item.textContent)).toEqual(['Open session', 'Remove…'])
@@ -194,7 +194,7 @@ describe('WorktreesDialog', () => {
     expect(worktrees.listOpen).toBe(false)
 
     patchWorktrees({ listOpen: true })
-    button(rows()[0]!, 'Merge…')!.click()
+    button(rows()[0]!, 'Merge into branch…')!.click()
     expect(worktrees.mergeSessionId).toBe('0193ab12aaaa')
     expect(worktrees.listOpen).toBe(false)
   })

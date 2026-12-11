@@ -513,10 +513,22 @@ step against that ref. A conflict stops exactly as a merge does, with the same
 card, keys, and routes (`continue`, `abort`, `side`, `ask`); the row's
 `merge_sync` is true so the card says **Sync conflict** and **Keep the base's**.
 Once integrated, a sync runs no check and lands nowhere: the row's `base`
-becomes the tip, `base_ref` the label, the message `synced onto <label> at
-<sha7>`, and the answer is `synced`. That note is a result, not a state: the
-next send on the session (`Worktrees::begin`) clears it, so the muted line above
-the composer goes away once the user types on.
+becomes the tip, `base_ref` the label, and the answer is `synced`. The row
+keeps no note: the shell shows the answer as a passing notice ("Synced onto
+origin/main", or "Already up to date with …") that clears itself after four
+seconds. Rows that still held an older `synced onto <label> at <sha7>` note are
+cleared by `0013_clear_sync_notes.sql`.
+
+**Change base.** `POST .../worktree/base` with `{"base"}` is a sync onto another
+branch (`Worktrees::sync_onto`). The base is a local branch or `<remote>/<branch>`
+for a known remote; anything else is a `409` before anything runs, and an empty
+one a `400`. It resolves and fetches the same way. When the recorded `base`
+commit is an ancestor of `HEAD`, the request also stores `sync_from` with it, and
+the rebase is `git rebase --onto <tip> <old base>`: only the session's own
+commits move. That is the case it exists for: a session started from a feature
+branch that was squash-merged and deleted. A plain rebase would replay the
+feature's commits onto a base that already holds their squash, and conflict.
+On success `base_ref` is the new branch, as after a sync.
 
 In `single` style the branch has one commit, so a sync rebases that one commit:
 squash and sync are the same action there.
@@ -578,7 +590,12 @@ merging with the conflict card, the idle job, and the session list mark.
 Also shipped: a branch name typed at create, the branch pattern, checking out
 an existing local or remote branch, and renaming the branch before it is pushed.
 
-Not yet: pushing after a merge, per-workspace idle days, and the prompt block.
+Also shipped: push with the force-push warning, opening and linking a pull
+request, following its state, and the `<git>` prompt block. They are in
+[push and pull requests](change-requests.md).
+
+Not yet: per-workspace idle days, and review comments and check logs on the
+pull request.
 
 How to read a failure and fix the table is in the
 [worktrees guide](../../guides/worktrees.md).

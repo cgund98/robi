@@ -158,8 +158,23 @@ pub async fn launch(request: Launch<'_>) -> Result<CommandOutput, String> {
     }
     match request.mechanism {
         Mechanism::Os => launch_os(profile, request.command, request.cancel, request.timeout).await,
-        Mechanism::Container => launch_container(request).await,
-        Mechanism::MicroVm => launch_microvm(request).await,
+        // Isolated: a grant outside the tree is dropped, never mounted.
+        Mechanism::Container => {
+            let isolated = profile.without_outside_grants();
+            launch_container(Launch {
+                profile: &isolated,
+                ..request
+            })
+            .await
+        }
+        Mechanism::MicroVm => {
+            let isolated = profile.without_outside_grants();
+            launch_microvm(Launch {
+                profile: &isolated,
+                ..request
+            })
+            .await
+        }
     }
 }
 

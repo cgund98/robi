@@ -88,6 +88,26 @@ struct Actor {
 }
 
 impl AgentFactory {
+    /// The session's model, with its `<git>` prompt block when it works in a
+    /// worktree.
+    async fn session_model(
+        &self,
+        session: SessionId,
+        tools: Arc<ToolRegistry>,
+        workspace: Option<std::path::PathBuf>,
+        mechanism: Option<crate::domain::settings::Mechanism>,
+        mode: AgentMode,
+        choice: ModeOverride,
+    ) -> Result<Arc<dyn Model>, ServiceError> {
+        let git = match &self.worktrees {
+            Some(worktrees) => worktrees.prompt_block(session).await,
+            None => None,
+        };
+        self.models
+            .session_model(git, tools, workspace, mechanism, mode, choice)
+            .await
+    }
+
     fn build(
         &self,
         session: SessionId,
@@ -157,6 +177,15 @@ impl AgentFactory {
         };
         let chat = sessions.get_chat_session(session).await?;
         let mechanism = self.mechanism_for(&chat).await;
+        // A container or microVM mounts nothing from the host outside the tree,
+        // so its session gets no path grants.
+        let isolated = matches!(
+            mechanism,
+            Some(
+                crate::domain::settings::Mechanism::Container
+                    | crate::domain::settings::Mechanism::MicroVm
+            )
+        );
         let mode = chat.mode;
         let choice = chat.model_config.for_mode(mode).clone();
         let workspace = sessions
@@ -198,6 +227,7 @@ impl AgentFactory {
             Arc::clone(&self.search),
             search_approval,
             fetch_approval,
+            isolated,
         )
         .map_err(|err| {
             tracing::error!(%session, %err, "failed to register tools");
@@ -753,8 +783,14 @@ impl SerializedChatRuntime {
             self.factory.session_registry(session).await?;
         let model = self
             .factory
-            .models
-            .model(Arc::clone(&tools), workspace, mechanism, mode, choice)
+            .session_model(
+                session,
+                Arc::clone(&tools),
+                workspace,
+                mechanism,
+                mode,
+                choice,
+            )
             .await
             .inspect_err(|error| {
                 tracing::error!(%session, %error, "failed to build the session model");
@@ -921,8 +957,14 @@ impl ChatRuntime for SerializedChatRuntime {
         }
         let model = match self
             .factory
-            .models
-            .model(Arc::clone(&tools), workspace, mechanism, mode, choice)
+            .session_model(
+                session,
+                Arc::clone(&tools),
+                workspace,
+                mechanism,
+                mode,
+                choice,
+            )
             .await
         {
             Ok(model) => model,
@@ -960,8 +1002,14 @@ impl ChatRuntime for SerializedChatRuntime {
             self.factory.session_registry(session).await?;
         let model = match self
             .factory
-            .models
-            .model(Arc::clone(&tools), workspace, mechanism, mode, choice)
+            .session_model(
+                session,
+                Arc::clone(&tools),
+                workspace,
+                mechanism,
+                mode,
+                choice,
+            )
             .await
         {
             Ok(model) => model,
@@ -1143,8 +1191,14 @@ impl ChatRuntime for SerializedChatRuntime {
             self.factory.session_registry(session).await?;
         let model = self
             .factory
-            .models
-            .model(Arc::clone(&tools), workspace, mechanism, mode, choice)
+            .session_model(
+                session,
+                Arc::clone(&tools),
+                workspace,
+                mechanism,
+                mode,
+                choice,
+            )
             .await?;
         self.start_compact(session, Actor { model, tools, mode })
             .await
@@ -2378,6 +2432,7 @@ mod tests {
             home: std::env::temp_dir(),
             notes: Default::default(),
             hook_failures: Default::default(),
+            change_requests: None,
         });
         let runtime = SerializedChatRuntime::new(AgentFactory {
             locks: Arc::new(MemoryLocks::new()),

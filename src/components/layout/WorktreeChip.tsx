@@ -7,8 +7,17 @@ import { worktrees } from '../../state/worktreeStore'
 import { GONE_HINT, HOLDS_A_TREE, SHOWN, STATE_LABEL } from '../../features/worktrees/worktreeState'
 import { openPath, reporting, revealInFileManager, revealLabel } from '../../features/editor/open'
 import { RenameBranchDialog } from '../../features/worktrees/RenameBranchDialog'
+import { ChangeBaseDialog } from '../../features/worktrees/ChangeBaseDialog'
 import { CommitDialog, type CommitDialogMode } from '../../features/worktrees/CommitDialog'
 import { syncWorktree, undoSquash } from '../../api/worktrees'
+import { getChangeRequest, pushBranch } from '../../api/changeRequests'
+import { changeRequests } from '../../state/changeRequestStore'
+import { announceSync } from '../../state/statusNotes'
+import {
+  ChangeRequestDialog,
+  type ChangeRequestDialogMode
+} from '../../features/worktrees/ChangeRequestDialog'
+import { ForcePushDialog } from '../../features/worktrees/ForcePushDialog'
 import { Check, ChevronDown, ChevronRight, Clipboard, GitBranch } from '../ui/icons'
 import styles from './WorktreeChip.module.css'
 
@@ -41,8 +50,8 @@ export type WorktreeChipProps = {
 /**
  * The open session's environment, in the window bar, while it has a worktree.
  * The trigger names the branch; the menu gives the branch and the change
- * counts, merge, a Git submenu (commit, squash, undo, sync, rename), and one
- * row to open the tree: the resolved editor,
+ * counts, merge, a Git submenu (commit, squash, undo, sync, change base,
+ * rename), and one row to open the tree: the resolved editor,
  * with the others and the file manager on its chevron. "More details" opens
  * the environment panel from the right edge, with the path, the base, and the
  * setup log. A removed or merged tree keeps the branch, dimmed, with
@@ -54,6 +63,10 @@ export function WorktreeChip(props: WorktreeChipProps) {
   const [copied, setCopied] = createSignal<string | null>(null)
   const [renaming, setRenaming] = createSignal(false)
   const [committing, setCommitting] = createSignal<CommitDialogMode | null>(null)
+  const [requesting, setRequesting] = createSignal<ChangeRequestDialogMode | null>(null)
+  const [rebasing, setRebasing] = createSignal(false)
+  // Git's words from a push refused as not a fast-forward.
+  const [forcing, setForcing] = createSignal<string | null | undefined>(undefined)
   onMount(() => editors.ensure())
   // Read on each open: the counts change as the agent works.
   const holdsTree = () => Boolean(props.worktree && HOLDS_A_TREE.has(props.worktree.state))
@@ -62,7 +75,56 @@ export function WorktreeChip(props: WorktreeChipProps) {
     (id) => getWorktree(id)
   )
 
-  const changed = (id: string) => props.onChanged?.(id)
+  // Where the branch stands on its remote, and the pull request, read on each
+  // open with the counts.
+  const [remote] = createResource(
+    () => (open() && props.sessionId && props.worktree?.state === 'ready' ? props.sessionId : null),
+    (id) => getChangeRequest(id).catch(() => null)
+  )
+  const openRequest = () => {
+    const state = remote()?.change_request?.state
+    return state === 'open' || state === 'draft'
+  }
+  const pushHint = () => {
+    const status = remote()
+    if (!status) {
+      return undefined
+    }
+    if (!status.remote) {
+      return 'This repository has no remote'
+    }
+    if (status.uncommitted > 0) {
+      return 'Commit first'
+    }
+    if (status.pushed && status.ahead === 0) {
+      return `Up to date with ${status.remote}`
+    }
+    return undefined
+  }
+  const forgeHint = () => {
+    const status = remote()
+    if (!status?.unavailable) {
+      return undefined
+    }
+    return status.unavailable_fix
+      ? `${status.unavailable}. Run \`${status.unavailable_fix}\``
+      : status.unavailable
+  }
+
+  const changed = (id: string) => {
+    changeRequests.bump(id)
+    props.onChanged?.(id)
+  }
+
+  const push = (id: string) =>
+    reporting(async () => {
+      const result = await pushBranch(id)
+      if (result.needs_force) {
+        setForcing(result.message ?? null)
+        return
+      }
+      changed(id)
+    }, id)
 
   // Sync and undo answer at once; a conflict shows as the merge card above
   // the composer once the row is read again.
@@ -153,7 +215,7 @@ export function WorktreeChip(props: WorktreeChipProps) {
                         class={styles.item}
                         onSelect={() => worktrees.openMerge(id())}
                       >
-                        Merge
+                        Merge into branch…
                       </DropdownMenu.Item>
                       {/* The branch's other git actions, on hover, so the menu
                           stays short. */}
@@ -173,6 +235,9 @@ export function WorktreeChip(props: WorktreeChipProps) {
                             <DropdownMenu.Item
                               class={styles.item}
                               disabled={(detail()?.uncommitted ?? 0) === 0}
+                              title={
+                                (detail()?.uncommitted ?? 0) === 0 ? 'Nothing to commit' : undefined
+                              }
                               onSelect={() => setCommitting('commit')}
                               data-testid="worktree-commit"
                             >
@@ -200,11 +265,50 @@ export function WorktreeChip(props: WorktreeChipProps) {
                             </Show>
                             <DropdownMenu.Item
                               class={styles.item}
-                              onSelect={() => act(id(), () => syncWorktree(id()))}
+                              onSelect={() =>
+                                act(id(), async () => announceSync(await syncWorktree(id())))
+                              }
                               data-testid="worktree-sync"
                             >
                               Sync with base
                             </DropdownMenu.Item>
+                            <DropdownMenu.Item
+                              class={styles.item}
+                              onSelect={() => setRebasing(true)}
+                              data-testid="worktree-change-base"
+                            >
+                              Change base…
+                            </DropdownMenu.Item>
+                            <DropdownMenu.Separator class={styles.separator} />
+                            <DropdownMenu.Item
+                              class={styles.item}
+                              disabled={Boolean(pushHint())}
+                              title={pushHint()}
+                              onSelect={() => push(id())}
+                              data-testid="worktree-push"
+                            >
+                              {remote()?.ahead ? `Push (${remote()?.ahead})` : 'Push'}
+                            </DropdownMenu.Item>
+                            <Show when={!openRequest()}>
+                              <DropdownMenu.Item
+                                class={styles.item}
+                                disabled={!remote() || Boolean(forgeHint())}
+                                title={forgeHint()}
+                                onSelect={() => setRequesting('open')}
+                                data-testid="worktree-open-pr"
+                              >
+                                Open {remote()?.noun ?? 'pull request'}…
+                              </DropdownMenu.Item>
+                              <DropdownMenu.Item
+                                class={styles.item}
+                                disabled={!remote() || Boolean(forgeHint())}
+                                title={forgeHint()}
+                                onSelect={() => setRequesting('link')}
+                                data-testid="worktree-link-pr"
+                              >
+                                Link {remote()?.noun ?? 'pull request'}…
+                              </DropdownMenu.Item>
+                            </Show>
                             {/* A branch that existed before the session is the
                                 user's and keeps its name. The server also
                                 refuses a pushed one. */}
@@ -283,6 +387,45 @@ export function WorktreeChip(props: WorktreeChipProps) {
             mode={committing() ?? 'commit'}
             onClose={() => setCommitting(null)}
             onChanged={changed}
+          />
+        )}
+      </Show>
+      <Show
+        when={
+          requesting() && props.sessionId && remote()
+            ? { id: props.sessionId, status: remote()! }
+            : null
+        }
+      >
+        {(target) => (
+          <ChangeRequestDialog
+            sessionId={target().id}
+            mode={requesting() ?? 'open'}
+            status={target().status}
+            onClose={() => setRequesting(null)}
+            onChanged={() => changed(target().id)}
+          />
+        )}
+      </Show>
+      <Show when={forcing() !== undefined && props.sessionId ? props.sessionId : null}>
+        {(id) => (
+          <ForcePushDialog
+            sessionId={id()}
+            branch={remote()?.branch ?? props.worktree?.branch ?? ''}
+            remote={remote()?.remote ?? 'origin'}
+            message={forcing() ?? null}
+            onClose={() => setForcing(undefined)}
+            onPushed={() => changed(id())}
+          />
+        )}
+      </Show>
+      <Show when={rebasing() && props.sessionId && props.worktree ? props.sessionId : null}>
+        {(id) => (
+          <ChangeBaseDialog
+            sessionId={id()}
+            base={props.worktree?.base_ref ?? ''}
+            onClose={() => setRebasing(false)}
+            onChanged={() => changed(id())}
           />
         )}
       </Show>

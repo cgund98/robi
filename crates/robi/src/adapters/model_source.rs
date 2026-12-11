@@ -43,6 +43,21 @@ pub trait ModelSource: Send + Sync {
         choice: ModeOverride,
     ) -> Result<Arc<dyn Model>, ServiceError>;
 
+    /// [`ModelSource::model`] for a session's actor, with the session's `<git>`
+    /// prompt block. A source that assembles no prompt ignores the block.
+    async fn session_model(
+        &self,
+        git: Option<String>,
+        tools: Arc<ToolRegistry>,
+        workspace: Option<std::path::PathBuf>,
+        mechanism: Option<Mechanism>,
+        mode: AgentMode,
+        choice: ModeOverride,
+    ) -> Result<Arc<dyn Model>, ServiceError> {
+        let _ = git;
+        self.model(tools, workspace, mechanism, mode, choice).await
+    }
+
     /// Build the model that names a chat session, which is the global default
     /// rather than the session's own.
     ///
@@ -224,6 +239,19 @@ impl ModelSource for SettingsModelSource {
         mode: AgentMode,
         choice: ModeOverride,
     ) -> Result<Arc<dyn Model>, ServiceError> {
+        self.session_model(None, tools, workspace, mechanism, mode, choice)
+            .await
+    }
+
+    async fn session_model(
+        &self,
+        git: Option<String>,
+        tools: Arc<ToolRegistry>,
+        workspace: Option<std::path::PathBuf>,
+        mechanism: Option<Mechanism>,
+        mode: AgentMode,
+        choice: ModeOverride,
+    ) -> Result<Arc<dyn Model>, ServiceError> {
         let mut settings = self.provider_settings(mode, &choice).await?;
         let user_prompt = match self.settings.get(keys::SYSTEM_PROMPT).await? {
             Some(setting) if !setting.value.trim().is_empty() => Some(setting.value),
@@ -249,6 +277,7 @@ impl ModelSource for SettingsModelSource {
                 mode,
                 max_bytes: crate::agent::prompt::DEFAULT_MAX_BYTES,
                 container_sandbox,
+                git,
             })
         })
         .await

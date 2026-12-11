@@ -608,13 +608,22 @@ filesystem and hides most of it.
 | The main checkout's `.git`, for a session worktree | the same absolute host path | `ro`. A worktree's `.git` is a file, `gitdir: <host path>`, pointing under the main `.git`; `host::linked_git_dir` follows it and its `commondir`. Without this mount every `git` command in the tree fails with `not a git repository` |
 | `temp_dir` | not mounted; `/tmp` is a tmpfs | `rw`, private to the container |
 | `extra_writes` | `/workspace/<relative>` inside the workspace, the same absolute path outside | `rw` in every mode. A nested mount over a read-only workspace, used by Plan mode's `.robi/plans` |
-| `wide_writes`, `protected_write_*`, session write grants | same as above | `rw` in Agent mode, `ro` in Ask and Plan, as under `bwrap` |
-| `wide_reads`, `protected_read_*`, session read grants | `/workspace/<relative>` inside the workspace, the same absolute path outside | `ro` |
+| `wide_writes`, `protected_write_*`, session write grants inside the workspace | `/workspace/<relative>` | `rw` in Agent mode, `ro` in Ask and Plan, as under `bwrap` |
+| `wide_reads`, `protected_read_*`, session read grants inside the workspace | `/workspace/<relative>` | `ro` |
+| Any grant outside the workspace | not mounted | Dropped by `Profile::without_outside_grants` before the mount table is built |
 | `toolchain_reads` | not mounted | The image supplies the toolchain |
 | `deny_reads` inside a mounted tree | hidden | A file behind `/dev/null`, a directory behind an empty tmpfs, both `ro`. Other sessions' worktrees are one of these |
 | `deny_writes` inside a mounted tree | `ro` | The path bound over itself |
 | Credential directories inside a mounted tree | hidden | `~/.ssh`, `~/.aws`, `~/.kube`, `~/.gnupg`, `~/Library/Keychains`, `~/.robi`, unless the profile opened one by name |
 | Everything else on the host | absent | No mount, no path |
+
+The container is isolated: `sandbox::launch` drops every grant outside the
+workspace, whether from the `grant` tool, `read_paths`, `write_paths`, or a
+settings or `[files]` allow, so nothing else on the host is ever mounted. A grant
+inside the workspace mounts nothing new and stays; it is how `[files]` opens a
+floor file there. A container session is not offered `grant`, and its shell has
+no `read_paths` or `write_paths`; a command that needs a host path runs with
+`unsandboxed`.
 
 A deny wins over a grant, as it does under Seatbelt and `bwrap`. A grant at or
 inside a read deny is not mounted. A grant at or inside a write deny is mounted

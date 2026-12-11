@@ -8,6 +8,12 @@ vi.mock('../../api/sessions', async (importOriginal) => ({
   getWorktree: vi.fn()
 }))
 
+vi.mock('../../api/changeRequests', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/changeRequests')>()),
+  getChangeRequest: vi.fn().mockResolvedValue(null)
+}))
+
+import { getChangeRequest, type ChangeRequestStatus } from '../../api/changeRequests'
 import { getWorktree } from '../../api/sessions'
 import { DeleteSessionDialog } from './DeleteSessionDialog'
 
@@ -66,6 +72,17 @@ afterEach(() => {
 })
 
 describe('DeleteSessionDialog', () => {
+  it('names an open pull request, which the delete leaves open', async () => {
+    vi.mocked(getWorktree).mockResolvedValueOnce(counts(1, 0))
+    vi.mocked(getChangeRequest).mockResolvedValueOnce({
+      noun: 'pull request',
+      change_request: { number: 123, state: 'open' }
+    } as ChangeRequestStatus)
+    open(tree)
+    await settle()
+    expect(document.body.textContent).toContain('The pull request #123 stays open.')
+  })
+
   it('warns that uncommitted files are lost and says the branch is kept', async () => {
     vi.mocked(getWorktree).mockResolvedValueOnce(counts(2, 3))
     open(tree)

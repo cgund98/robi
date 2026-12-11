@@ -61,6 +61,7 @@
     - [Workspace]()
         - [Context and compaction](design/workspace/context-management.md)
         - [Worktrees](design/workspace/worktrees.md)
+        - [Push and pull requests](design/workspace/change-requests.md)
     - [Reach]()
         - [MCP](design/reach/mcp.md)
         - [Skills](design/reach/skills.md)

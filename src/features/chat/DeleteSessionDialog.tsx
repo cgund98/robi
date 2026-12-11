@@ -1,6 +1,7 @@
 import { Dialog } from '@kobalte/core/dialog'
 import { createResource, Show } from 'solid-js'
 
+import { getChangeRequest } from '../../api/changeRequests'
 import { getWorktree, type Worktree } from '../../api/sessions'
 import styles from './DeleteSessionDialog.module.css'
 
@@ -33,6 +34,16 @@ export function DeleteSessionDialog(props: {
     () => (hasTree() ? props.sessionId : null),
     (id) => getWorktree(id).catch(() => null)
   )
+
+  // An open pull request stays on the forge after the delete; say so.
+  const [remote] = createResource(
+    () => (hasTree() && props.worktree?.state === 'ready' ? props.sessionId : null),
+    (id) => getChangeRequest(id).catch(() => null)
+  )
+  const openRequest = () => {
+    const request = remote()?.change_request
+    return request && (request.state === 'open' || request.state === 'draft') ? request : null
+  }
 
   function keepOpen(event: Event) {
     if (props.busy) {
@@ -83,6 +94,13 @@ export function DeleteSessionDialog(props: {
                   </Show>{' '}
                   This continues in the background.
                 </p>
+                <Show when={openRequest()}>
+                  {(request) => (
+                    <p class={styles.running} data-testid="delete-open-pull-request">
+                      The {remote()?.noun ?? 'pull request'} #{request().number} stays open.
+                    </p>
+                  )}
+                </Show>
               </>
             )}
           </Show>

@@ -15,6 +15,7 @@ use utoipa::OpenApi;
 
 use crate::web_api::state::AppState;
 
+pub mod change_request;
 pub mod chat_message;
 pub mod chat_session;
 pub mod editor;
@@ -34,6 +35,7 @@ pub fn router(state: AppState) -> Router {
         .merge(editor::router(state.clone()))
         .merge(chat_session::router(state.clone()))
         .merge(worktree::router(state.clone()))
+        .merge(change_request::router(state.clone()))
         .merge(chat_message::router(state.clone()))
         .merge(settings::router(state.clone()))
         .merge(models::router(state.clone()))
@@ -121,6 +123,7 @@ async fn health_check() -> &'static str {
         worktree::squash_worktree,
         worktree::undo_squash,
         worktree::sync_worktree,
+        worktree::change_worktree_base,
         worktree::rename_worktree_branch,
         worktree::preview_merge,
         worktree::start_merge,
@@ -128,6 +131,12 @@ async fn health_check() -> &'static str {
         worktree::abort_merge,
         worktree::take_side,
         worktree::ask_agent,
+        change_request::change_request_status,
+        change_request::push_branch,
+        change_request::open_change_request,
+        change_request::draft_change_request,
+        change_request::link_change_request,
+        change_request::refresh_change_request,
         chat_message::submit_instruction,
         chat_message::list_chat_messages,
         chat_message::get_chat_message,
@@ -165,6 +174,13 @@ async fn health_check() -> &'static str {
         chat_session::WorktreeDetail,
         chat_session::WorktreeDecision,
         worktree::WorktreeListBody,
+        change_request::ChangeRequestBody,
+        change_request::ChangeRequestStatusBody,
+        change_request::PushBranch,
+        change_request::PushResultBody,
+        change_request::OpenChangeRequest,
+        change_request::LinkChangeRequest,
+        change_request::ChangeRequestDraftBody,
         worktree::WorktreeEntryBody,
         worktree::OrphanBody,
         chat_session::JobAccepted,
@@ -177,6 +193,7 @@ async fn health_check() -> &'static str {
         worktree::CommitPreviewBody,
         worktree::CommitResultBody,
         worktree::RenameBranch,
+        worktree::ChangeBase,
         worktree::StartMerge,
         worktree::ContinueMerge,
         worktree::TakeSide,
