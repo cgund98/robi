@@ -41,7 +41,9 @@ export const SETTING_KEYS = {
   sandboxNetwork: 'sandbox_network',
   worktreeIdleDays: 'worktree_idle_days',
   worktreeBranchPattern: 'worktree_branch_pattern',
-  worktreeMergeStrategy: 'worktree_merge_strategy'
+  worktreeMergeStrategy: 'worktree_merge_strategy',
+  worktreeCommitStyle: 'worktree_commit_style',
+  commitCoauthorTrailer: 'commit_coauthor_trailer'
 } as const
 
 export type SettingView = {

@@ -264,6 +264,7 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
                     settings: Some(Arc::clone(&settings)),
                     home,
                     notes: Default::default(),
+                    hook_failures: Default::default(),
                 })
             });
     if let Some(worktrees) = &worktrees {
@@ -315,6 +316,13 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
     if let Some(worktrees) = &worktrees_for_sweep {
         worktrees.sweep_interrupted().await;
     }
+    let commit_drafter = worktrees.as_ref().map(|worktrees| {
+        Arc::new(crate::adapters::commit_message::CommitDrafter {
+            models: Arc::clone(&models),
+            store: Arc::clone(&store),
+            worktrees: Arc::clone(worktrees),
+        })
+    });
     let chat_message_service = Arc::new(ChatMessageService {
         namer: Some(Arc::new(SessionTitler {
             models,
@@ -361,6 +369,7 @@ pub async fn build_app_state(config: AppConfig) -> Result<AppState, BootstrapErr
         image_source,
         locks: Arc::clone(&locks) as Arc<dyn Locks>,
         worktrees,
+        commit_drafter,
     })
 }
 

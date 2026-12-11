@@ -456,9 +456,26 @@ it and shows a check for a moment without closing the menu, and, read from
 `2 commits · 1 uncommitted`. A stored message (a failure, or a skipped
 step) follows in muted text. Below a rule, **More details**, with a chevron at its
 right edge, opens the
-environment panel, **Merge** opens the merge dialog while the tree is `ready`
-and no merge runs, **Rename branch** follows it unless the branch existed before
-the session, and the last row opens the tree. That row is split: **Open in Zed**
+environment panel. While the tree is `ready` and no merge runs come **Merge**,
+which opens the merge dialog, and **Git**, a submenu that opens on hover (as
+the editor submenu does) to keep the menu short. It holds **Commit (n)** (off
+with nothing uncommitted), **Squash** once the branch has two commits, **Undo
+squash** while `undo_available`, **Sync with base**, and **Rename branch**
+unless the branch existed before the session. The last row opens the tree.
+
+**Commit** and **Squash** open `CommitDialog`, mounted while open. Commit lists
+the uncommitted files with checkboxes and statuses, the `+/-` totals, and, in
+`single` style once the branch has a commit, a note that the commit folds into
+it. Squash lists the commits as `<sha7> <subject>` and offers **Include n
+uncommitted files**. The message field starts with the last commit's message
+when folding, then takes the model draft when it arrives unless the user has
+typed; **Draft again** asks for another. A hook line names the hooks that will
+run. A `hooks_need_approval` answer swaps the footer for **Commit without
+hooks** and **Approve and commit**; a `refused` one shows the output with
+**Commit without hooks**, **Try again**, and **Ask the agent to fix**. **Undo
+squash** and **Sync with base** act at once and read the session row again; a
+sync conflict appears as the merge card, titled **Sync conflict**, with **Keep
+the base's**. That row is split: **Open in Zed**
 (named for the resolved editor) opens the session's folder, and a chevron at its
 right edge opens, on hover, a submenu with the other detected editors and
 **Reveal in Finder**. The menu has no worktrees-list item; the sidebar's

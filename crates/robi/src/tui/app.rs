@@ -258,6 +258,9 @@ pub struct App {
     /// The next chat's branch name, from `/worktree <name>` or `/branch
     /// <name>` on the landing page. Used once: the send clears it.
     draft_branch: Option<String>,
+    /// The last `/commit` or `/squash` with a message, so a hook stop can put
+    /// the line back and the same line again approves the hooks.
+    last_commit: Option<LastCommit>,
     /// The sandbox the next chat runs in. `None` is Default: the first sandboxed
     /// command decides from the setting and `sandbox.toml`. Reset on every new
     /// chat, like the webview's menu: an override skips the workspace's own
@@ -356,6 +359,7 @@ impl App {
             draft_effort: None,
             draft_worktree: false,
             draft_branch: None,
+            last_commit: None,
             draft_sandbox: None,
             models: Vec::new(),
             defaults: None,
@@ -1433,6 +1437,19 @@ impl App {
             BuiltIn::Sandbox => self.sandbox(run.argument),
             BuiltIn::Worktrees => self.open_worktrees(),
             BuiltIn::Merge => self.merge_open_session(run.argument),
+            BuiltIn::Commit => self.commit_command(false, run.argument),
+            BuiltIn::Squash => self.commit_command(true, run.argument),
+            BuiltIn::UndoSquash => {
+                if let Some(session) = self.branch_session("undo a squash") {
+                    self.actions.push(Action::UndoSquash { session });
+                }
+            }
+            BuiltIn::Sync => {
+                if let Some(session) = self.branch_session("sync with its base") {
+                    self.notice = Some(Notice::info("fetching the base\u{2026}"));
+                    self.actions.push(Action::SyncBase { session });
+                }
+            }
         }
         // `verdict` enforces `Arg::Required` and rejects a surplus word on
         // `Arg::None`; the arms above take the argument `None` or `Some`.
@@ -1687,6 +1704,152 @@ impl App {
         }
         let session = session.id;
         self.actions.push(Action::RenameBranch { session, name });
+    }
+
+    /// The open session, when it has a worktree branch of its own.
+    fn branch_session(&mut self, what: &str) -> Option<SessionId> {
+        let Some(session) = self.open_session().filter(|_| !self.landing()) else {
+            self.notice = Some(Notice::error(format!(
+                "open a chat with a worktree to {what}"
+            )));
+            return None;
+        };
+        let has_tree = session
+            .worktree
+            .as_ref()
+            .is_some_and(|worktree| !worktree.branch.is_empty());
+        if !has_tree {
+            self.notice = Some(Notice::error(
+                "this chat works in the workspace root and has no branch of its own",
+            ));
+            return None;
+        }
+        Some(session.id)
+    }
+
+    /// `/commit` and `/squash`. With no message, a model drafts one and the
+    /// line comes back as `/commit <draft>` to edit. `--no-verify` first skips
+    /// the hooks. The hooks need approving once: the stop puts the line back,
+    /// and sending the same line again approves them.
+    fn commit_command(&mut self, squash: bool, argument: Option<String>) {
+        use crate::agent::worktree::history::{CommitRequest, Hooks, SquashRequest};
+        let what = if squash {
+            "squash it"
+        } else {
+            "commit its changes"
+        };
+        let Some(session) = self.branch_session(what) else {
+            return;
+        };
+        let Some(line) = argument else {
+            self.notice = Some(Notice::info("drafting a message\u{2026}"));
+            self.actions.push(Action::DraftCommit { session, squash });
+            return;
+        };
+        let (hooks, message) = match line.strip_prefix("--no-verify") {
+            Some(rest) => (Hooks::Skip, rest.trim().to_owned()),
+            None => (Hooks::Run, line.clone()),
+        };
+        if message.is_empty() {
+            self.notice = Some(Notice::error("write a message after --no-verify"));
+            return;
+        }
+        let approve_hooks = hooks == Hooks::Run
+            && self.last_commit.as_ref().is_some_and(|last| {
+                last.session == session && last.squash == squash && last.awaiting_approval
+            });
+        self.last_commit = Some(LastCommit {
+            session,
+            squash,
+            line,
+            awaiting_approval: false,
+        });
+        if squash {
+            self.actions.push(Action::Squash {
+                session,
+                request: SquashRequest {
+                    message,
+                    include_uncommitted: false,
+                    hooks,
+                    approve_hooks,
+                },
+            });
+        } else {
+            self.actions.push(Action::CommitChanges {
+                session,
+                request: CommitRequest {
+                    message,
+                    hooks,
+                    approve_hooks,
+                    ..Default::default()
+                },
+            });
+        }
+    }
+
+    /// Put `/commit <text>` back in the field, when it is empty and the chat
+    /// is still the open one.
+    fn restore_command(&mut self, session: SessionId, squash: bool, text: &str) {
+        if Some(session) != self.view.open_session_id || !self.composer.is_blank() {
+            return;
+        }
+        let name = if squash { "squash" } else { "commit" };
+        self.composer.restore(&format!("/{name} {text}"));
+    }
+
+    fn on_committed(
+        &mut self,
+        session: SessionId,
+        squash: bool,
+        outcome: crate::agent::worktree::history::CommitOutcome,
+    ) {
+        use crate::agent::worktree::history::CommitOutcome;
+        let name = if squash { "squash" } else { "commit" };
+        let line = self
+            .last_commit
+            .as_ref()
+            .filter(|last| last.session == session && last.squash == squash)
+            .map(|last| last.line.clone());
+        match outcome {
+            CommitOutcome::Committed { commit } => {
+                self.last_commit = None;
+                let short: String = commit.chars().take(7).collect();
+                self.notice = Some(Notice::info(if squash {
+                    format!("squashed into {short}; /undo-squash puts the commits back")
+                } else {
+                    format!("committed {short}")
+                }));
+            }
+            CommitOutcome::HooksNeedApproval { hooks } => {
+                if let Some(last) = self.last_commit.as_mut() {
+                    last.awaiting_approval = true;
+                }
+                self.notice = Some(Notice::error(format!(
+                    "the {} hooks run on this machine, outside the sandbox. Send the line again to approve them, or start it with --no-verify to skip them",
+                    hooks.join(", ")
+                )));
+                if let Some(line) = line {
+                    self.restore_command(session, squash, &line);
+                }
+            }
+            CommitOutcome::Refused { output } => {
+                let last = output
+                    .lines()
+                    .rev()
+                    .find(|line| !line.trim().is_empty())
+                    .unwrap_or("git refused")
+                    .trim()
+                    .to_owned();
+                self.notice = Some(Notice::error(format!(
+                    "the {name} was refused: {last}. Fix it and send the line again, or start it with --no-verify to skip the hooks"
+                )));
+                if let Some(line) = line {
+                    self.restore_command(session, squash, &line);
+                }
+            }
+        }
+        self.load_sessions();
+        self.load_worktrees();
     }
 
     /// Turn the next chat's worktree on, on the branch named.
@@ -3641,6 +3804,27 @@ impl App {
                 status => self.worktree.set_merge(session, status),
             },
             ActionOutcome::MergeStatus { session, status } => self.on_merge_step(session, status),
+            ActionOutcome::CommitDrafted {
+                session,
+                squash,
+                message,
+            } => {
+                self.restore_command(session, squash, &message);
+                self.notice = Some(Notice::info("edit the drafted message, then press Enter"));
+            }
+            ActionOutcome::Committed {
+                session,
+                squash,
+                outcome,
+            } => self.on_committed(session, squash, outcome),
+            ActionOutcome::SquashUndone { .. } => {
+                self.last_commit = None;
+                self.notice = Some(Notice::info(
+                    "the branch is back where it was; the files are unchanged",
+                ));
+                self.load_sessions();
+                self.load_worktrees();
+            }
             ActionOutcome::TreeCommitted { session } => {
                 self.notice = Some(Notice::info("committed the tree's changes"));
                 let ticks = self.ticks;
@@ -4604,6 +4788,14 @@ impl App {
                 self.worktree.clear_merge(session);
                 self.notice = Some(Notice::info("merge aborted; the tree is as it was"));
             }
+            MergeStatus::Synced { onto, already, .. } => {
+                self.worktree.clear_merge(session);
+                self.notice = Some(Notice::info(if *already {
+                    format!("already up to date with {onto}")
+                } else {
+                    format!("synced onto {onto}")
+                }));
+            }
             _ => {
                 self.worktree.set_merge(session, status);
                 if from_view {
@@ -4927,4 +5119,14 @@ fn failed_turn(envelope: &EventEnvelope) -> Option<String> {
 /// the envelope twice.
 pub fn is_same_row(envelope: &EventEnvelope, message: &Message) -> bool {
     message_id(envelope) == Some(message.id)
+}
+
+/// The last `/commit` or `/squash` line, kept for a hook stop.
+#[derive(Debug, Clone)]
+struct LastCommit {
+    session: SessionId,
+    squash: bool,
+    line: String,
+    /// The hooks asked for approval; the same line again approves them.
+    awaiting_approval: bool,
 }

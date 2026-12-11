@@ -78,6 +78,50 @@ Trees idle for `worktree_idle_days` (14 by default) are removed the same way by
 a job that runs every six hours. The list says when each tree is due. Set the
 setting to `0` to keep idle trees.
 
+## Committing and squashing
+
+**Git → Commit** in the branch chip's menu opens the commit dialog, with the count of
+uncommitted files. Untick a file to leave it out. The message starts as a draft
+from your model, built from the diff, your recent requests in the chat, the
+repository's recent commit subjects, and the branch name, so a ticket key like
+`ENG-123` turns up where your team puts it. Edit it, or click **Draft again**.
+
+Commits use your git identity and run your repository's commit hooks on your
+machine. The first time, the dialog names the hooks and asks you to approve
+them; approval lasts until a hook file changes. When a hook refuses, the dialog
+shows its output: **Ask the agent to fix** sends it to the agent, **Commit
+without hooks** skips them, and **Try again** runs them again.
+
+By default each commit is a new one. **Squash** turns the branch's commits into
+one, optionally with the uncommitted files, and **Undo squash** puts them back
+until the branch moves on. To keep one commit per branch all the time, set the
+commit style to single, in settings or for one repository:
+
+```toml
+[worktrees]
+commit_style = "single"
+```
+
+Then each commit folds into the branch's commit, and **Undo squash** puts the
+previous version back.
+
+To add a `Co-authored-by: Robi` trailer to these commits, turn on **Co-author
+trailer** on the Sandbox settings page.
+
+In the terminal: `/commit Fix the login form` commits everything. `/commit`
+alone drafts a message into the field for you to edit and send. `/squash` works
+the same way, and `/undo-squash` undoes. Start the message with `--no-verify`
+to skip the hooks. When hooks need approval, the line comes back in the field
+and sending it again approves them.
+
+## Syncing with the base
+
+**Git → Sync with base** (`/sync` in the terminal) fetches the branch the session
+started from and rebases the session's branch onto it, in the session's tree.
+Commit first. A conflict stops with the same card as a merge, and the same
+choices. Nothing lands anywhere; your main checkout is untouched. Fetching that
+one branch is the only network robi uses here, and it never pushes.
+
 ## Merging
 
 **Merge…** in the worktrees list, or **Merge** in the branch chip's menu, opens the merge
@@ -204,7 +248,7 @@ match the whole name. Nothing is created when a name is refused, and the
 composer keeps your message.
 
 To rename a branch later, open the branch menu in the window bar and choose
-**Rename branch**, or run `/branch ENG-123` in the terminal. That works until
+**Git → Rename branch**, or run `/branch ENG-123` in the terminal. That works until
 the branch has been pushed, and not for a branch that existed before the chat.
 
 ## When a session uses the workspace root

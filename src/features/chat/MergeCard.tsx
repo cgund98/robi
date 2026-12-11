@@ -34,6 +34,8 @@ function errorText(err: unknown, fallback: string): string {
 export function MergeCard(props: MergeCardProps) {
   const target = () => props.worktree.merge_target ?? null
   const landed = () => worktrees.landed[props.sessionId] ?? null
+  /** A **Sync with base** stops the same way; only the words differ. */
+  const sync = () => props.worktree.merge_sync
 
   const [status, { mutate, refetch }] = createResource(
     () =>
@@ -134,11 +136,24 @@ export function MergeCard(props: MergeCardProps) {
       <Match when={current()?.status === 'conflicted' && current()}>
         {(merge) => (
           <section class={styles.card} data-testid="merge-conflict">
-            <h3 class={styles.titleWarn}>Merge conflict{rebaseStep()}</h3>
-            <p class={styles.lede}>
-              Merging <code>{props.worktree.branch}</code> into <code>{target()}</code> stopped in
-              the worktree. Nothing in the main checkout changed.
-            </p>
+            <h3 class={styles.titleWarn}>
+              {sync() ? 'Sync conflict' : 'Merge conflict'}
+              {rebaseStep()}
+            </h3>
+            <Show
+              when={sync()}
+              fallback={
+                <p class={styles.lede}>
+                  Merging <code>{props.worktree.branch}</code> into <code>{target()}</code> stopped
+                  in the worktree. Nothing in the main checkout changed.
+                </p>
+              }
+            >
+              <p class={styles.lede} data-testid="sync-conflict">
+                Rebasing <code>{props.worktree.branch}</code> onto <code>{target()}</code> stopped
+                in the worktree. Continue finishes the sync; nothing lands anywhere.
+              </p>
+            </Show>
             <ul class={styles.files}>
               <For each={merge().files}>
                 {(path) => (
@@ -158,7 +173,7 @@ export function MergeCard(props: MergeCardProps) {
                       disabled={busy()}
                       onClick={() => void side(path, 'target')}
                     >
-                      Keep the target's
+                      {sync() ? "Keep the base's" : "Keep the target's"}
                     </button>
                   </li>
                 )}

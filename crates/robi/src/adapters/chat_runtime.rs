@@ -2377,6 +2377,7 @@ mod tests {
             settings: None,
             home: std::env::temp_dir(),
             notes: Default::default(),
+            hook_failures: Default::default(),
         });
         let runtime = SerializedChatRuntime::new(AgentFactory {
             locks: Arc::new(MemoryLocks::new()),

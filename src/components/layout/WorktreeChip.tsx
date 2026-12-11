@@ -7,6 +7,8 @@ import { worktrees } from '../../state/worktreeStore'
 import { GONE_HINT, HOLDS_A_TREE, SHOWN, STATE_LABEL } from '../../features/worktrees/worktreeState'
 import { openPath, reporting, revealInFileManager, revealLabel } from '../../features/editor/open'
 import { RenameBranchDialog } from '../../features/worktrees/RenameBranchDialog'
+import { CommitDialog, type CommitDialogMode } from '../../features/worktrees/CommitDialog'
+import { syncWorktree, undoSquash } from '../../api/worktrees'
 import { Check, ChevronDown, ChevronRight, Clipboard, GitBranch } from '../ui/icons'
 import styles from './WorktreeChip.module.css'
 
@@ -32,12 +34,15 @@ export type WorktreeChipProps = {
   worktree: Worktree | null | undefined
   /** Opens the environment panel; the window bar owns it. */
   onDetails?: () => void
+  /** Called after the branch changed, so the session row is read again. */
+  onChanged?: (sessionId: string) => void
 }
 
 /**
  * The open session's environment, in the window bar, while it has a worktree.
  * The trigger names the branch; the menu gives the branch and the change
- * counts, merge and rename, and one row to open the tree: the resolved editor,
+ * counts, merge, a Git submenu (commit, squash, undo, sync, rename), and one
+ * row to open the tree: the resolved editor,
  * with the others and the file manager on its chevron. "More details" opens
  * the environment panel from the right edge, with the path, the base, and the
  * setup log. A removed or merged tree keeps the branch, dimmed, with
@@ -48,6 +53,7 @@ export function WorktreeChip(props: WorktreeChipProps) {
   const [open, setOpen] = createSignal(false)
   const [copied, setCopied] = createSignal<string | null>(null)
   const [renaming, setRenaming] = createSignal(false)
+  const [committing, setCommitting] = createSignal<CommitDialogMode | null>(null)
   onMount(() => editors.ensure())
   // Read on each open: the counts change as the agent works.
   const holdsTree = () => Boolean(props.worktree && HOLDS_A_TREE.has(props.worktree.state))
@@ -55,6 +61,16 @@ export function WorktreeChip(props: WorktreeChipProps) {
     () => (open() && props.sessionId && holdsTree() ? props.sessionId : null),
     (id) => getWorktree(id)
   )
+
+  const changed = (id: string) => props.onChanged?.(id)
+
+  // Sync and undo answer at once; a conflict shows as the merge card above
+  // the composer once the row is read again.
+  const act = (id: string, action: () => Promise<unknown>) =>
+    reporting(async () => {
+      await action()
+      changed(id)
+    }, id)
 
   const copy = (key: string, text: string) => {
     void navigator.clipboard.writeText(text).then(() => {
@@ -139,17 +155,71 @@ export function WorktreeChip(props: WorktreeChipProps) {
                       >
                         Merge
                       </DropdownMenu.Item>
-                      {/* A branch that existed before the session is the user's
-                          and keeps its name. The server also refuses a pushed one. */}
-                      <Show when={worktree().branch_source !== 'existing'}>
-                        <DropdownMenu.Item
-                          class={styles.item}
-                          onSelect={() => setRenaming(true)}
-                          data-testid="rename-branch"
+                      {/* The branch's other git actions, on hover, so the menu
+                          stays short. */}
+                      <DropdownMenu.Sub gutter={4}>
+                        <DropdownMenu.SubTrigger
+                          class={`${styles.item} ${styles.withChevron}`}
+                          data-testid="worktree-git"
                         >
-                          Rename branch
-                        </DropdownMenu.Item>
-                      </Show>
+                          <span>Git</span>
+                          <ChevronRight size={12} aria-hidden="true" />
+                        </DropdownMenu.SubTrigger>
+                        <DropdownMenu.Portal>
+                          <DropdownMenu.SubContent
+                            class={styles.subPanel}
+                            data-testid="worktree-git-menu"
+                          >
+                            <DropdownMenu.Item
+                              class={styles.item}
+                              disabled={(detail()?.uncommitted ?? 0) === 0}
+                              onSelect={() => setCommitting('commit')}
+                              data-testid="worktree-commit"
+                            >
+                              {detail()?.uncommitted
+                                ? `Commit (${detail()?.uncommitted})`
+                                : 'Commit'}
+                            </DropdownMenu.Item>
+                            <Show when={(detail()?.commits ?? 0) >= 2}>
+                              <DropdownMenu.Item
+                                class={styles.item}
+                                onSelect={() => setCommitting('squash')}
+                                data-testid="worktree-squash"
+                              >
+                                Squash
+                              </DropdownMenu.Item>
+                            </Show>
+                            <Show when={detail()?.undo_available}>
+                              <DropdownMenu.Item
+                                class={styles.item}
+                                onSelect={() => act(id(), () => undoSquash(id()))}
+                                data-testid="worktree-undo-squash"
+                              >
+                                Undo squash
+                              </DropdownMenu.Item>
+                            </Show>
+                            <DropdownMenu.Item
+                              class={styles.item}
+                              onSelect={() => act(id(), () => syncWorktree(id()))}
+                              data-testid="worktree-sync"
+                            >
+                              Sync with base
+                            </DropdownMenu.Item>
+                            {/* A branch that existed before the session is the
+                                user's and keeps its name. The server also
+                                refuses a pushed one. */}
+                            <Show when={worktree().branch_source !== 'existing'}>
+                              <DropdownMenu.Item
+                                class={styles.item}
+                                onSelect={() => setRenaming(true)}
+                                data-testid="rename-branch"
+                              >
+                                Rename branch
+                              </DropdownMenu.Item>
+                            </Show>
+                          </DropdownMenu.SubContent>
+                        </DropdownMenu.Portal>
+                      </DropdownMenu.Sub>
                     </>
                   )}
                 </Show>
@@ -204,6 +274,16 @@ export function WorktreeChip(props: WorktreeChipProps) {
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu>
+        )}
+      </Show>
+      <Show when={committing() && props.sessionId ? props.sessionId : null}>
+        {(id) => (
+          <CommitDialog
+            sessionId={id()}
+            mode={committing() ?? 'commit'}
+            onClose={() => setCommitting(null)}
+            onChanged={changed}
+          />
         )}
       </Show>
       <Show when={renaming() && props.sessionId && props.worktree ? props.sessionId : null}>

@@ -297,7 +297,41 @@ async fn run(state: &AppState, options: &Options, action: Action) -> ActionOutco
             },
             Err(message) => ActionOutcome::WorktreeFailed { session, message },
         },
+        Action::DraftCommit { session, squash } => {
+            use crate::agent::worktree::history::DraftKind;
+            let Some(drafter) = state.commit_drafter.as_ref() else {
+                return ActionOutcome::WorktreeFailed {
+                    session,
+                    message: "commit drafts are not available".to_owned(),
+                };
+            };
+            let kind = if squash {
+                DraftKind::Squash {
+                    include_uncommitted: false,
+                }
+            } else {
+                DraftKind::Commit {
+                    paths: None,
+                    amend: None,
+                }
+            };
+            match drafter.draft(session, kind).await {
+                Ok(message) => ActionOutcome::CommitDrafted {
+                    session,
+                    squash,
+                    message,
+                },
+                Err(error) => ActionOutcome::WorktreeFailed {
+                    session,
+                    message: error.user_message(),
+                },
+            }
+        }
         Action::CommitTree { session, .. }
+        | Action::CommitChanges { session, .. }
+        | Action::Squash { session, .. }
+        | Action::UndoSquash { session }
+        | Action::SyncBase { session }
         | Action::MergeStart { session, .. }
         | Action::MergeContinue { session, .. }
         | Action::MergeAbort { session }
@@ -712,14 +746,59 @@ async fn tree_write(
     };
     match action {
         Action::CommitTree { session, message } => {
-            match worktrees.commit_tree_changes(session, &message).await {
-                Ok(()) => ActionOutcome::TreeCommitted { session },
+            use crate::agent::worktree::history::{CommitOutcome, CommitRequest, Hooks};
+            // The merge view's quick commit: every change, no hooks, as the
+            // merge dialog's "Commit them" does.
+            let request = CommitRequest {
+                message,
+                hooks: Hooks::Skip,
+                ..Default::default()
+            };
+            match worktrees.commit_changes(session, request).await {
+                Ok(CommitOutcome::Committed { .. }) => ActionOutcome::TreeCommitted { session },
+                Ok(other) => ActionOutcome::Committed {
+                    session,
+                    squash: false,
+                    outcome: other,
+                },
                 Err(error) => ActionOutcome::WorktreeFailed {
                     session,
                     message: error.user_message(),
                 },
             }
         }
+        Action::CommitChanges { session, request } => {
+            match worktrees.commit_changes(session, request).await {
+                Ok(outcome) => ActionOutcome::Committed {
+                    session,
+                    squash: false,
+                    outcome,
+                },
+                Err(error) => ActionOutcome::WorktreeFailed {
+                    session,
+                    message: error.user_message(),
+                },
+            }
+        }
+        Action::Squash { session, request } => match worktrees.squash(session, request).await {
+            Ok(outcome) => ActionOutcome::Committed {
+                session,
+                squash: true,
+                outcome,
+            },
+            Err(error) => ActionOutcome::WorktreeFailed {
+                session,
+                message: error.user_message(),
+            },
+        },
+        Action::UndoSquash { session } => match worktrees.undo_squash(session).await {
+            Ok(()) => ActionOutcome::SquashUndone { session },
+            Err(error) => ActionOutcome::WorktreeFailed {
+                session,
+                message: error.user_message(),
+            },
+        },
+        Action::SyncBase { session } => status(session, worktrees.sync_start(session).await),
         Action::MergeStart { session, options } => {
             status(session, worktrees.merge_start(session, options).await)
         }

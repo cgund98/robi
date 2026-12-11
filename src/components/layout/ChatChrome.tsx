@@ -361,6 +361,7 @@ export function ChatChrome() {
           collapsed={sidebar.collapsed}
           worktree={activeSession()?.worktree ?? null}
           sessionId={activeSession()?.id ?? null}
+          onWorktreeChanged={(id) => void chat.refreshSession(id)}
           sandbox={
             activeSession()?.sandbox
               ? {

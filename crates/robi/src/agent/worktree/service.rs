@@ -82,6 +82,8 @@ pub struct Detail {
     pub log_path: Option<String>,
     pub uncommitted: usize,
     pub commits: usize,
+    /// Whether **Undo squash** would put an older branch tip back.
+    pub undo_available: bool,
 }
 
 /// The four decisions the card offers.
@@ -149,6 +151,9 @@ pub struct Worktrees {
     pub home: PathBuf,
     /// Recreation notes waiting for the turn they belong to.
     pub notes: std::sync::Mutex<std::collections::HashMap<SessionId, String>>,
+    /// The output of the last commit a hook refused, per session, for **Ask
+    /// the agent to fix**. Cleared by the next commit that lands.
+    pub hook_failures: std::sync::Mutex<std::collections::HashMap<SessionId, String>>,
 }
 
 impl Worktrees {
@@ -168,6 +173,16 @@ impl Worktrees {
             Some(WorktreeState::Ready) => {
                 let worktree = chat.worktree.as_ref().expect("matched a worktree");
                 if worktree.path.is_empty() || Path::new(&worktree.path).is_dir() {
+                    // A sync's note is a result: the next message wipes it.
+                    if worktree
+                        .message
+                        .as_deref()
+                        .is_some_and(|note| note.starts_with(super::merge::SYNCED_NOTE))
+                    {
+                        let mut cleared = worktree.clone();
+                        cleared.message = None;
+                        self.sessions.set_worktree(session, cleared).await?;
+                    }
                     return Ok(Gate::Ready);
                 }
                 tracing::info!(%session, path = %worktree.path, "worktree directory missing; recreating it");
@@ -427,6 +442,7 @@ impl Worktrees {
         }
         remove_sidecars(&path).await;
         git::delete_ref(workspace_root, &paths::snapshot_ref(session)).await;
+        git::forget_undo(workspace_root, session).await;
         progress.step(CleanupStep::Branch, None);
         if removal.commits > 0 || worktree.branch_source == BranchSource::Existing {
             removal.kept_branch = true;
@@ -527,6 +543,7 @@ impl Worktrees {
             }),
             uncommitted: 0,
             commits: 0,
+            undo_available: false,
         };
         if let Some(table) = &table {
             let digest = self.digest(table).await?;
@@ -554,6 +571,7 @@ impl Worktrees {
                 detail.uncommitted = counts.uncommitted;
                 detail.commits = counts.commits;
             }
+            detail.undo_available = self.undo_available(session).await;
         }
         Ok(detail)
     }
@@ -1502,7 +1520,7 @@ impl Worktrees {
         }
     }
 
-    async fn store_grant(&self, digest: &str) -> Result<(), ServiceError> {
+    pub(super) async fn store_grant(&self, digest: &str) -> Result<(), ServiceError> {
         let Some(settings) = &self.settings else {
             return Ok(());
         };
@@ -1941,6 +1959,7 @@ pub(crate) mod tests {
                 settings: Some(Arc::new(MemorySettingsStore::new())),
                 home: std::env::temp_dir(),
                 notes: Default::default(),
+                hook_failures: Default::default(),
             };
             (worktrees, chat.id)
         }

@@ -282,6 +282,32 @@ pub const WORKTREE_MERGE_STRATEGY: &str = "worktree_merge_strategy";
 /// Written on the first read of [`WORKTREE_MERGE_STRATEGY`].
 pub const DEFAULT_WORKTREE_MERGE_STRATEGY: &str = "rebase";
 
+/// How the commit dialog commits: `stack` (a new commit each time, squashed on
+/// demand) or `single` (the branch holds one commit, and a new commit folds
+/// into it). `[worktrees] commit_style` overrides it per repository. Not a
+/// secret. Default `stack`.
+pub const WORKTREE_COMMIT_STYLE: &str = "worktree_commit_style";
+
+/// Written on the first read of [`WORKTREE_COMMIT_STYLE`].
+pub const DEFAULT_WORKTREE_COMMIT_STYLE: &str = "stack";
+
+/// `on` or `off`. `on` adds a `Co-authored-by` trailer naming robi to the
+/// commits the commit and squash dialogs make. Not a secret. Default `off`.
+pub const COMMIT_COAUTHOR_TRAILER: &str = "commit_coauthor_trailer";
+
+/// Written on the first read of [`COMMIT_COAUTHOR_TRAILER`].
+pub const DEFAULT_COMMIT_COAUTHOR_TRAILER: &str = "off";
+
+/// Check a commit style: `single` or `stack`.
+pub fn validate_commit_style(value: &str) -> Result<(), String> {
+    match value {
+        "single" | "stack" => Ok(()),
+        _ => Err(format!(
+            "worktree_commit_style must be single or stack, got {value}"
+        )),
+    }
+}
+
 /// The `[worktrees]` setup digests the user approved, space separated. Written
 /// only when the user approves the card: it is not a known setting, so the HTTP
 /// routes refuse it, and a configured command cannot approve its own setup.
@@ -545,6 +571,14 @@ pub fn known_setting(key: &str) -> Option<KnownSetting> {
         WORKTREE_MERGE_STRATEGY => Some(KnownSetting {
             secret: false,
             default_value: Some(DEFAULT_WORKTREE_MERGE_STRATEGY),
+        }),
+        WORKTREE_COMMIT_STYLE => Some(KnownSetting {
+            secret: false,
+            default_value: Some(DEFAULT_WORKTREE_COMMIT_STYLE),
+        }),
+        COMMIT_COAUTHOR_TRAILER => Some(KnownSetting {
+            secret: false,
+            default_value: Some(DEFAULT_COMMIT_COAUTHOR_TRAILER),
         }),
         _ => None,
     }

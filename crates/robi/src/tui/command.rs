@@ -12,7 +12,8 @@
 //! prints the pair. The exception is `/attach`, `/detach` and `/open`, whose whole
 //! value is the path — a binding has nowhere to put one, so `key` is empty and the
 //! menu omits the column rather than printing a separator with nothing after it.
-//! `/worktrees` and `/merge` have no key either: they are occasional, and the
+//! `/worktrees`, `/merge`, and the branch commands (`/commit`, `/squash`,
+//! `/undo-squash`, `/sync`) have no key either: they are occasional, and the
 //! control keys are spent on things done every minute.
 
 use crate::tui::state::completion::SkillEntry;
@@ -38,6 +39,10 @@ pub enum BuiltIn {
     Worktrees,
     Sandbox,
     Merge,
+    Commit,
+    Squash,
+    UndoSquash,
+    Sync,
 }
 
 /// How many arguments a command takes.
@@ -197,6 +202,34 @@ pub const BUILT_INS: &[CommandSpec] = &[
         key: "",
         about: "merge this chat's branch, into the host's branch or the one named",
         built_in: BuiltIn::Merge,
+    },
+    CommandSpec {
+        name: "commit",
+        arg: Arg::Optional,
+        key: "",
+        about: "commit this chat's changes with the message given, or draft one to edit",
+        built_in: BuiltIn::Commit,
+    },
+    CommandSpec {
+        name: "squash",
+        arg: Arg::Optional,
+        key: "",
+        about: "squash this chat's commits into one, with the message given or a draft",
+        built_in: BuiltIn::Squash,
+    },
+    CommandSpec {
+        name: "undo-squash",
+        arg: Arg::None,
+        key: "",
+        about: "put the branch back where it was before the last squash or fold",
+        built_in: BuiltIn::UndoSquash,
+    },
+    CommandSpec {
+        name: "sync",
+        arg: Arg::None,
+        key: "",
+        about: "fetch the base and rebase this chat's branch onto it",
+        built_in: BuiltIn::Sync,
     },
 ];
 
@@ -396,6 +429,10 @@ mod tests {
                     | BuiltIn::Worktrees
                     | BuiltIn::Sandbox
                     | BuiltIn::Merge
+                    | BuiltIn::Commit
+                    | BuiltIn::Squash
+                    | BuiltIn::UndoSquash
+                    | BuiltIn::Sync
             ) {
                 assert_eq!(spec.key, "", "/{} is not a keybinding's twin", spec.name);
             } else {

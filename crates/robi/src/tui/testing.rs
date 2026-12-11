@@ -5666,6 +5666,7 @@ fn deleting_a_session_with_a_worktree_warns_about_uncommitted_files() {
             log_path: None,
             uncommitted: 3,
             commits: 0,
+            undo_available: false,
         }),
     }));
     assert_eq!(
@@ -6360,6 +6361,7 @@ fn merging(app: &mut App) -> SessionId {
         remove: true,
         integrated: None,
         check_failed: None,
+        sync_ref: None,
     });
     updated.worktree = Some(worktree);
     let id = updated.id;
@@ -6554,4 +6556,121 @@ fn slash_branch_in_a_root_session_says_there_is_no_branch() {
     assert!(app
         .notice()
         .is_some_and(|notice| notice.text.contains("has no branch of its own")));
+}
+
+#[test]
+fn slash_commit_without_a_message_drafts_one_into_the_field() {
+    let mut app = with_messages(100, 24, vec![Message::user("hi")]);
+    let session = with_worktree(&mut app, WorktreeState::Ready, None);
+    app.take_actions();
+    command(&mut app, "/commit");
+    assert_eq!(
+        actions_matching(&mut app, |action| matches!(
+            action,
+            Action::DraftCommit { .. }
+        )),
+        vec![Action::DraftCommit {
+            session,
+            squash: false
+        }]
+    );
+    app.update(Msg::Done(ActionOutcome::CommitDrafted {
+        session,
+        squash: false,
+        message: "Fix the login form".into(),
+    }));
+    assert_eq!(app.composer().text(), "/commit Fix the login form");
+}
+
+#[test]
+fn a_hook_stop_puts_the_line_back_and_the_same_line_approves() {
+    use crate::agent::worktree::history::{CommitOutcome, CommitRequest, Hooks};
+    let mut app = with_messages(100, 24, vec![Message::user("hi")]);
+    let session = with_worktree(&mut app, WorktreeState::Ready, None);
+    app.take_actions();
+    command(&mut app, "/commit Fix it");
+    let first = actions_matching(&mut app, |action| {
+        matches!(action, Action::CommitChanges { .. })
+    });
+    assert_eq!(
+        first,
+        vec![Action::CommitChanges {
+            session,
+            request: CommitRequest {
+                message: "Fix it".into(),
+                hooks: Hooks::Run,
+                ..Default::default()
+            }
+        }]
+    );
+    app.update(Msg::Done(ActionOutcome::Committed {
+        session,
+        squash: false,
+        outcome: CommitOutcome::HooksNeedApproval {
+            hooks: vec!["pre-commit".into()],
+        },
+    }));
+    assert_eq!(app.composer().text(), "/commit Fix it");
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.text.contains("pre-commit")));
+
+    app.update(typing(KeyCode::Enter));
+    let second = actions_matching(&mut app, |action| {
+        matches!(action, Action::CommitChanges { .. })
+    });
+    let Action::CommitChanges { request, .. } = &second[0] else {
+        panic!("{second:?}");
+    };
+    assert!(
+        request.approve_hooks,
+        "the same line again approves the hooks"
+    );
+}
+
+#[test]
+fn no_verify_skips_the_hooks() {
+    use crate::agent::worktree::history::Hooks;
+    let mut app = with_messages(100, 24, vec![Message::user("hi")]);
+    with_worktree(&mut app, WorktreeState::Ready, None);
+    app.take_actions();
+    command(&mut app, "/squash --no-verify One commit");
+    let found = actions_matching(&mut app, |action| matches!(action, Action::Squash { .. }));
+    let Action::Squash { request, .. } = &found[0] else {
+        panic!("{found:?}");
+    };
+    assert_eq!(request.hooks, Hooks::Skip);
+    assert_eq!(request.message, "One commit");
+}
+
+#[test]
+fn slash_sync_and_undo_squash_need_a_branch() {
+    let mut app = with_messages(100, 24, vec![Message::user("hi")]);
+    app.take_actions();
+    command(&mut app, "/sync");
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.text.contains("has no branch of its own")));
+    let session = with_worktree(&mut app, WorktreeState::Ready, None);
+    app.take_actions();
+    command(&mut app, "/sync");
+    command(&mut app, "/undo-squash");
+    assert_eq!(
+        actions_matching(&mut app, |action| matches!(
+            action,
+            Action::SyncBase { .. } | Action::UndoSquash { .. }
+        )),
+        vec![Action::SyncBase { session }, Action::UndoSquash { session }]
+    );
+    app.update(Msg::Done(ActionOutcome::MergeStatus {
+        session,
+        status: crate::agent::worktree::merge::MergeStatus::Synced {
+            onto: "origin/main".into(),
+            commit: "abc".into(),
+            already: false,
+        },
+    }));
+    assert!(app
+        .notice()
+        .is_some_and(|notice| notice.text.contains("synced onto origin/main")));
 }

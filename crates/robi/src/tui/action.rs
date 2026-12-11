@@ -259,6 +259,22 @@ pub enum Action {
     },
     /// Send the stored merge instruction to the session as a user message.
     MergeAsk { session: SessionId, ask: Ask },
+    /// Draft a message for `/commit` or `/squash` with no message.
+    DraftCommit { session: SessionId, squash: bool },
+    /// `/commit <message>`: every change, the hooks run.
+    CommitChanges {
+        session: SessionId,
+        request: crate::agent::worktree::history::CommitRequest,
+    },
+    /// `/squash <message>`.
+    Squash {
+        session: SessionId,
+        request: crate::agent::worktree::history::SquashRequest,
+    },
+    /// `/undo-squash`.
+    UndoSquash { session: SessionId },
+    /// `/sync`: fetch the base and rebase onto it.
+    SyncBase { session: SessionId },
 }
 
 /// What an effect produced.
@@ -519,6 +535,21 @@ pub enum ActionOutcome {
         session: SessionId,
         outcome: SubmitOutcome,
     },
+    /// A drafted message, to put back in the field after the command.
+    CommitDrafted {
+        session: SessionId,
+        squash: bool,
+        message: String,
+    },
+    /// How `/commit` or `/squash` ended.
+    Committed {
+        session: SessionId,
+        squash: bool,
+        outcome: crate::agent::worktree::history::CommitOutcome,
+    },
+    SquashUndone {
+        session: SessionId,
+    },
     Failed {
         generation: Option<u64>,
         message: String,
@@ -575,6 +606,11 @@ impl Action {
             Action::MergeAbort { .. } => "merge abort",
             Action::MergeSide { .. } => "merge side",
             Action::MergeAsk { .. } => "merge ask",
+            Action::DraftCommit { .. } => "draft commit message",
+            Action::CommitChanges { .. } => "commit",
+            Action::Squash { .. } => "squash",
+            Action::UndoSquash { .. } => "undo squash",
+            Action::SyncBase { .. } => "sync with base",
         }
     }
 
@@ -712,6 +748,9 @@ impl ActionOutcome {
             }
             ActionOutcome::TreeCommitted { .. } => "committed".to_owned(),
             ActionOutcome::MergeAsked { outcome, .. } => format!("{outcome:?}"),
+            ActionOutcome::CommitDrafted { .. } => "drafted".to_owned(),
+            ActionOutcome::Committed { outcome, .. } => format!("{outcome:?}"),
+            ActionOutcome::SquashUndone { .. } => "undone".to_owned(),
             ActionOutcome::Failed { message, .. } => message.clone(),
         }
     }

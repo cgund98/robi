@@ -14,6 +14,16 @@ const MERGE_STRATEGIES = [
   { value: 'rebase', label: 'Rebase' }
 ] as const
 
+const COMMIT_STYLES = [
+  { value: 'stack', label: 'Stack' },
+  { value: 'single', label: 'Single' }
+] as const
+
+const TRAILER = [
+  { value: 'off', label: 'Off' },
+  { value: 'on', label: 'On' }
+] as const
+
 const MECHANISMS = [
   { value: 'os', label: 'OS' },
   { value: 'container', label: 'Container' },
@@ -36,6 +46,8 @@ export function SandboxSettings() {
   const [idleDays, setIdleDays] = createSignal('')
   const [branchPattern, setBranchPattern] = createSignal('')
   const [mergeStrategy, setMergeStrategy] = createSignal('rebase')
+  const [commitStyle, setCommitStyle] = createSignal('stack')
+  const [coauthor, setCoauthor] = createSignal('off')
   const [error, setError] = createSignal<string | null>(null)
   const saved = {
     read: '',
@@ -70,7 +82,9 @@ export function SandboxSettings() {
           entriesSetting,
           idleSetting,
           strategySetting,
-          patternSetting
+          patternSetting,
+          styleSetting,
+          trailerSetting
         ] = await getSettings([
           SETTING_KEYS.sandboxMechanism,
           SETTING_KEYS.sandboxProjectFiles,
@@ -86,7 +100,9 @@ export function SandboxSettings() {
           SETTING_KEYS.pathEntries,
           SETTING_KEYS.worktreeIdleDays,
           SETTING_KEYS.worktreeMergeStrategy,
-          SETTING_KEYS.worktreeBranchPattern
+          SETTING_KEYS.worktreeBranchPattern,
+          SETTING_KEYS.worktreeCommitStyle,
+          SETTING_KEYS.commitCoauthorTrailer
         ])
         if (cancelled) {
           return
@@ -117,6 +133,8 @@ export function SandboxSettings() {
         setBranchPattern(nextPattern)
         const strategy = strategySetting.value
         setMergeStrategy(strategy === 'merge' || strategy === 'squash' ? strategy : 'rebase')
+        setCommitStyle(styleSetting.value === 'single' ? 'single' : 'stack')
+        setCoauthor(trailerSetting.value === 'on' ? 'on' : 'off')
         setMechanism(
           mechanismSetting.value === 'container' || mechanismSetting.value === 'microvm'
             ? mechanismSetting.value
@@ -434,6 +452,26 @@ export function SandboxSettings() {
                 mergeStrategy(),
                 setMergeStrategy
               )
+            }
+          />
+          <SegmentRow
+            label="Commit style"
+            hint="Stack makes a new commit each time and squashes on demand. Single keeps one commit per branch: each commit folds into it. A repository's `commit_style` in `[worktrees]` overrides it."
+            ariaLabel="Worktree commit style"
+            options={COMMIT_STYLES}
+            value={commitStyle()}
+            onSelect={(next) =>
+              void saveChoice(SETTING_KEYS.worktreeCommitStyle, next, commitStyle(), setCommitStyle)
+            }
+          />
+          <SegmentRow
+            label="Co-author trailer"
+            hint="Adds `Co-authored-by: Robi` to the commits you make from the commit and squash dialogs."
+            ariaLabel="Co-author trailer on commits"
+            options={TRAILER}
+            value={coauthor()}
+            onSelect={(next) =>
+              void saveChoice(SETTING_KEYS.commitCoauthorTrailer, next, coauthor(), setCoauthor)
             }
           />
         </div>

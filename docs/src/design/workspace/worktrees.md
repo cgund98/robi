@@ -24,6 +24,7 @@ user.
 include = ["config/dev.toml"]
 branch_prefix = "robi/"
 branch_pattern = "(ENG|OPS)-\\d+"
+commit_style = "stack"
 base = "origin/main"
 pass_env = ["NPM_TOKEN"]
 
@@ -47,6 +48,7 @@ network = "deny"
 | `include` | `[]` | Literal relative paths copied from the workspace root before any setup runs. No patterns, nothing outside the workspace, nothing under `.git`. |
 | `branch_prefix` | `worktree_branch_prefix` | Overrides the setting for this repository. Applies to generated names only. |
 | `branch_pattern` | `worktree_branch_pattern` | A regular expression a typed branch name must match in full. Overrides the setting for this repository; `""` turns the check off here. Not part of the approval digest. |
+| `commit_style` | `worktree_commit_style` | `stack` or `single`. How the commit dialog commits on this repository's branches; see [Commit and squash](#commit-and-squash). Not part of the approval digest. |
 | `base` | `HEAD` | The ref the branch starts from, resolved in the main checkout. |
 | `pass_env` | `[]` | Names of parent variables passed to both setups. Names only. |
 | `host.setup`, `host.teardown` | none | Commands run on the host, as the user, outside every sandbox. |
@@ -77,6 +79,8 @@ and checks it, with `deny_unknown_fields` on each sub-table.
 | `worktree_host_setup` | `on` | `off` refuses every host section on this machine and never runs its teardown. |
 | `worktree_idle_days` | `14` | 0 to 365. `0` turns the idle job off. |
 | `worktree_merge_strategy` | `rebase` | `merge`, `squash`, or `rebase`: what the merge dialog starts on. |
+| `worktree_commit_style` | `stack` | `stack` or `single`. The table's `commit_style` wins. |
+| `commit_coauthor_trailer` | `off` | `on` adds `Co-authored-by: Robi <noreply@robi.invalid>` to commits made from the commit and squash dialogs. |
 
 `worktree_setup_grants` is a fourth stored key but not a setting: it is not in
 `known_setting`, so the HTTP routes cannot read or write it. Only the approval
@@ -372,7 +376,8 @@ checkout that the merge would touch.
 takes the workspace's merge lease, and runs:
 
 1. **Refuse uncommitted work.** The dialog's **Commit them** button calls
-   `POST .../worktree/commit`, which commits every change in the tree as robi.
+   `POST .../worktree/commit` with no `hooks`, which commits every change in
+   the tree with the user's identity and skips the hooks.
 2. **Integrate.** In the session's tree, `git merge --no-ff` the target tip, or
    `git rebase` onto it for the rebase strategy. Conflicts stop here, in the
    session's tree, never in the main checkout.
@@ -424,6 +429,97 @@ every merge step) run the step in a spawned task and wait for it. Axum drops
 a handler when its connection closes, so without the task a page reload could
 stop a merge after it landed and before the row said so: the branch moved and
 the tree gone, with the row still `ready` and the merge stored.
+
+## Commit and squash
+
+The branch chip's **Git** submenu has **Commit (n)**, **Squash** once the
+branch has two commits, **Undo squash** while there is one to undo, and **Sync
+with base**. The
+terminal has `/commit`, `/squash`, `/undo-squash`, and `/sync`. Each is refused
+while the session runs a turn, a merge or sync is stored, or git is mid-merge or
+mid-rebase in the tree. The code is `agent/worktree/history.rs`; sync is in
+`merge.rs`.
+
+**Commit.** `GET .../worktree/commit` lists the uncommitted paths (porcelain
+status, untracked files included, renames by their new name), the `numstat`
+totals, the commit style, the branch's commits beyond the squash point, the
+last commit's message, the hook files, whether they are approved, and whether
+an undo is available. `POST .../worktree/commit` takes `message`, optional
+`paths` (each must be one of the changed paths), optional `amend`, `hooks`
+(`run` or `skip`, absent is `skip`), and `approve_hooks`. It runs `git add -A --
+<paths>` and `git commit [--only -- <paths>]`, so the index holds nothing else
+afterwards. With `paths` absent it takes every change.
+
+**Commit style.** `stack` makes a new commit each time; squash is on demand.
+`single` keeps one commit beyond the base: once the branch has a commit, a
+commit amends it (`amend` absent means "let the style decide"). The dialog says
+"folds into" the existing commit, and the old tip is kept for **Undo squash**.
+
+**Hooks.** A user commit runs `pre-commit`, `prepare-commit-msg`, `commit-msg`,
+and `post-commit` (the executable ones under `git rev-parse --git-path hooks`)
+on the host, outside every sandbox, with a 300 second limit. Because they are
+the repository's code, a set runs only once approved: the digest is a SHA-256
+of each hook's name and content, stored as `hooks-<hex>` in
+`worktree_setup_grants` beside the setup digests. An unapproved set answers
+`hooks_need_approval` and runs nothing; the same request with
+`approve_hooks: true` stores the grant and runs them. A changed hook is a new
+digest and asks again. A refusal answers `refused` with git's and the hook's
+output, keeps the branch as it was, and remembers the output for the process:
+`POST .../worktree/commit/ask` sends it to the agent as a user message, marked
+as tool output and not an instruction, asking for a fix and no `git commit`.
+**Commit without hooks** sends `hooks: "skip"` (`--no-verify`).
+
+**Draft.** `POST .../worktree/commit/draft` asks the default model for a
+message, the way the session titler names a chat: a 45 second limit, nothing
+written to the transcript. The prompt carries the branch name (for a ticket
+key), the last 20 subjects on `HEAD` (for the house style), the subjects the new
+message replaces (the amended commit, or every squashed one), the chat's last
+three user messages (600 characters each, for the why), the `numstat`, and the
+patch, cut to 6 KiB a file and 24 KiB in all with markers where text was left
+out. The reply loses code fences and quotes. The dialog fills the field when it
+arrives unless the user has typed; **Draft again** replaces it.
+
+**Squash.** `POST .../worktree/squash` takes `message`, `include_uncommitted`,
+`hooks` (absent is `run`), and `approve_hooks`. The squash point is
+`merge-base HEAD <base>`, where `base` is the commit the tree started from or
+last synced onto. It needs two commits beyond it, or one with uncommitted work
+folded in. It saves the tip at `refs/robi/undo/<session>/before`, runs
+`git reset --soft <point>`, and commits: the index after the reset, or with
+`include_uncommitted`, `add -A` first. A refused commit resets back to the old
+tip and drops the undo refs. On success `refs/robi/undo/<session>/after` records
+the new tip.
+
+**Undo squash.** `POST .../worktree/squash/undo` runs `git reset --soft` to the
+`before` ref, but only while both refs exist and `HEAD` is still `after`. Files
+and uncommitted work are untouched, so an amended change becomes uncommitted
+again. Any other commit forgets the refs, as do removal, parking, a sync, and a
+merge that removes the tree. `undo_available` on the worktree detail says
+whether the menu shows the item.
+
+**Co-author trailer.** With `commit_coauthor_trailer` on, a commit or squash
+message gains `Co-authored-by: Robi <noreply@robi.invalid>` unless it already
+has it.
+
+**Sync with base.** `POST .../worktree/sync` rebases the branch onto the newest
+base. The recorded `base_ref` picks it: `origin/main` fetches `main` from
+`origin` (`git fetch --quiet --no-tags`); a local branch with an upstream
+fetches the upstream; a local branch without one is used as it is; `HEAD` uses
+the main checkout's branch the same way. That fetch is the only network robi
+does. It refuses uncommitted work. When `HEAD` already contains the tip it
+answers `synced` with `already: true` and records the tip as the base.
+Otherwise it stores a `MergeRequest` with strategy `rebase` and
+`sync_ref: refs/remotes/<remote>/<branch>` and runs the merge flow's integrate
+step against that ref. A conflict stops exactly as a merge does, with the same
+card, keys, and routes (`continue`, `abort`, `side`, `ask`); the row's
+`merge_sync` is true so the card says **Sync conflict** and **Keep the base's**.
+Once integrated, a sync runs no check and lands nowhere: the row's `base`
+becomes the tip, `base_ref` the label, the message `synced onto <label> at
+<sha7>`, and the answer is `synced`. That note is a result, not a state: the
+next send on the session (`Worktrees::begin`) clears it, so the muted line above
+the composer goes away once the user types on.
+
+In `single` style the branch has one commit, so a sync rebases that one commit:
+squash and sync are the same action there.
 
 ## Idle trees
 

@@ -112,6 +112,8 @@ files and later reads always agree.
 | `worktree_max_per_workspace` | no | `8` | Live worktrees one workspace may hold, 1 to 64. Removed and merged trees do not count. Over it the submit is refused, naming the least recently used session that has one and pointing at the worktrees list. Not on either settings page; edit `config.toml`. |
 | `worktree_idle_days` | no | `14` | Days a tree may sit idle before the idle job removes it, keeping its chat and saving uncommitted work. 0 to 365; `0` keeps idle trees. |
 | `worktree_merge_strategy` | no | `rebase` | The strategy the merge dialog starts on: `merge`, `squash`, or `rebase`. |
+| `worktree_commit_style` | no | `stack` | `stack` makes a new commit each time and squashes on demand; `single` folds each commit into the branch's one commit. The workspace table's `commit_style` wins. On the Sandbox settings page in both front ends. |
+| `commit_coauthor_trailer` | no | `off` | `on` adds `Co-authored-by: Robi <noreply@robi.invalid>` to commits made from the commit and squash dialogs and `/commit`, `/squash`. On the Sandbox settings page in both front ends. |
 | `worktree_host_setup` | no | `on` | `off` refuses every `[worktrees.host]` section on this machine and never runs its teardown. `on` lets the approval card ask, which is the only thing that ever lets repository code run outside the sandbox. |
 
 The container keys are read only when `sandbox_mechanism` is `container` or `microvm`

@@ -389,6 +389,8 @@ impl Worktrees {
             1
         });
         let mut result = ParkResult::default();
+        // The tree is going: an undo for it has nothing to put back into.
+        git::forget_undo(&root, session).await;
         if on_disk {
             if !saved {
                 progress.step(CleanupStep::Snapshot, None);
@@ -469,6 +471,7 @@ impl Worktrees {
         workspace_root: &Path,
     ) -> Option<String> {
         git::delete_ref(workspace_root, &paths::snapshot_ref(session)).await;
+        git::forget_undo(workspace_root, session).await;
         if worktree.branch.is_empty() || !git::branch_exists(workspace_root, &worktree.branch).await
         {
             return None;

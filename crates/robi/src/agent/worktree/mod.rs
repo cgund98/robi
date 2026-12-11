@@ -12,6 +12,7 @@
 mod branch;
 pub mod config;
 pub mod git;
+pub mod history;
 pub mod include;
 pub mod jobs;
 pub mod lifecycle;

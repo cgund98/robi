@@ -12,6 +12,7 @@ function preparing(phase: string): Worktree {
     base: '0'.repeat(40),
     base_ref: 'HEAD',
     branch_source: 'generated',
+    merge_sync: false,
     state: 'preparing',
     setup_phase: phase,
     message: null,

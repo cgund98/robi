@@ -411,7 +411,11 @@ pub fn merge_lines(
     let mut lines = Vec::new();
     match status {
         Some(MergeStatus::Conflicted { files, rebase }) => {
-            let mut title = format!("Merge conflict \u{b7} into {target}");
+            let mut title = if request.is_sync() {
+                format!("Sync conflict \u{b7} onto {target}")
+            } else {
+                format!("Merge conflict \u{b7} into {target}")
+            };
             if let Some((step, total)) = rebase {
                 title.push_str(&format!(" \u{b7} commit {step} of {total}"));
             }
@@ -426,11 +430,15 @@ pub fn merge_lines(
                 lines.push(CardLine::Output(format!("{mark}{file}")));
             }
             lines.push(CardLine::Field("tree", tree.to_owned()));
-            lines.push(CardLine::Keys(
+            lines.push(CardLine::Keys(if request.is_sync() {
+                "a ask the agent \u{b7} c continue \u{b7} o keep the session's \u{b7} \
+                 t keep the base's \u{b7} x abort"
+                    .to_owned()
+            } else {
                 "a ask the agent \u{b7} c continue \u{b7} o keep the session's \u{b7} \
                  t keep the target's \u{b7} x abort"
-                    .to_owned(),
-            ));
+                    .to_owned()
+            }));
         }
         Some(MergeStatus::CheckFailed { message }) => {
             lines.push(CardLine::Title(format!(
@@ -463,7 +471,10 @@ pub fn merge_lines(
             )));
             lines.push(CardLine::Keys("c continue \u{b7} x abort".to_owned()));
         }
-        Some(MergeStatus::Merged { .. }) | Some(MergeStatus::Idle) | None => {
+        Some(MergeStatus::Merged { .. })
+        | Some(MergeStatus::Synced { .. })
+        | Some(MergeStatus::Idle)
+        | None => {
             lines.push(CardLine::Title(format!("Merging into {target}")));
             lines.push(CardLine::Field(
                 "",
