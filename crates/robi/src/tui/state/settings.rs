@@ -580,6 +580,13 @@ static GENERAL: &[Field] = &[
         "Agent effort",
         Kind::Choice(EFFORT),
     ),
+    // Not a mode: what `delegate`'s review child runs on.
+    field(keys::MODEL_REVIEW, "Review model", Kind::Text),
+    field(
+        keys::REASONING_EFFORT_REVIEW,
+        "Review effort",
+        Kind::Choice(EFFORT),
+    ),
     field(keys::MAX_ITERATIONS, "Max iterations", Kind::Text),
     field(
         keys::SUBAGENT_MAX_ITERATIONS,

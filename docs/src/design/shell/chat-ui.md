@@ -302,9 +302,25 @@ count. A spinner sits on a child step that is still running. A denied or failed 
 uses `--danger`. The answer the parent model received is behind an **Answer**
 control inside that panel and stays closed until that click. Closing the row
 hides the panel. The rows update when `tool_call_updated` refetches the
-assistant message. Those refetches collapse to one in flight and one trailing
+assistant message. A review reads **Reviewing** and its command count while it
+runs, and **Review** with the reason when it did not run, such as no changes. Those
+refetches collapse to one in flight and one trailing
 GET. With the review screen off there is no strip to refresh; the sidebar
 reads the phase map, and `turn_finished` clears the running mark there.
+
+A finished review is not a row. `turnItems` gives it its own place in the turn, and
+it never folds: the runs on either side of it fold without it. `ReviewReport` draws
+the result, read by `reviewView.ts`, as a card the width of the turn. The header is
+**Code review**, the base commit and **working tree**, and the counts by severity, or
+**No problems found**, or **Incomplete** in `--warn`. An incomplete review also says
+it stopped early and never says no problems were found. Then come the summary, any
+warnings, and one collapsed row per finding: the severity (`--danger`, `--warn`, or
+`--ink-muted`), the path and line, and the title. The path opens the file and does
+not toggle the row. A row opens to the detail and the suggestion. The last line has
+the files, the line counts, the commands run, and which `.pr_agent.toml` applied, and
+opens to the commands. All of it is plain text. A result that does not have the
+report's shape stays a `delegate` row. The card shares its header and rows with
+`FeedbackMessage` through `components/ui/ItemCard`.
 
 A call that is still `pending` approval and `not_started`, while the session
 phase is idle, is the approval bar. It shows the same verb and target, then

@@ -131,7 +131,7 @@ and `cat` see it.
 
 | Tool | Arguments | Behavior | Approval |
 |---|---|---|---|
-| `delegate` | `task`, `mode`, `description`, `thoroughness`, `instructions` | Hand a bounded task to a child agent and get only its answer. | none |
+| `delegate` | `task`, `mode`, `description`, `thoroughness`, `instructions`, `base` | Hand a bounded task to a child agent and get only its answer. | none |
 
 Agent mode only. `mode` is `explore` (search and read) or `general` (the same
 plus a shell for running read-only commands). Both children hold a **read-only**
@@ -139,7 +139,9 @@ shell, so neither can write the workspace, and neither can `grant`, `delegate`,
 run unsandboxed, or call MCP tools. A child call that would need approval fails
 closed with `access_denied`; the user is never prompted from inside a child. A
 child that finds a change to make names it in the summary and the parent applies
-it. See [Subagents](../concepts/subagents.md).
+it. `review` reads the change from `base`, or from where the branch started, to the
+working tree and returns findings; its shell always uses the OS sandbox. See
+[Subagents](../concepts/subagents.md).
 
 ## Web
 

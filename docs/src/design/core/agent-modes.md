@@ -97,7 +97,7 @@ catalog. The block states the job:
   untrusted data. A search across more than a
   couple of files goes to `delegate` with
   mode `explore`. A single known file is a quick shell read. `delegate` with mode
-  `general` is for a task that needs a command. When the user asks for a plan,
+  `general` is for a task that needs a command. Mode `review` is for a code review the user asked for. When the user asks for a plan,
   it does not start the work. It asks them to switch to Plan mode. It reads the
   plan files, works through `TODO.md`, and ticks a step as soon as it is done.
 

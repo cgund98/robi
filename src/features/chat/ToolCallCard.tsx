@@ -17,6 +17,7 @@ import { chat } from '../../state/chatStore'
 import { liveOutput } from './liveOutput'
 import styles from './ToolCallCard.module.css'
 import { cachedShellTokens, highlightShell, type ShellToken } from './shellHighlight'
+import { isReviewCall, reviewRefusal } from './reviewView'
 import {
   EDIT_VISIBLE_LINES,
   editPreview,
@@ -287,7 +288,9 @@ function ApprovalBody(props: {
 function DelegateCard(props: { call: ChatToolCall; status: 'running' | 'failed' | null }) {
   const view = () => subagentView(props.call)
   const summary = () => toolSummary(props.call)
-  const mode = () => view()?.mode ?? 'explore'
+  const mode = () => view()?.mode ?? (isReviewCall(props.call) ? 'review' : 'explore')
+  /** A finished report has its own card, so this row is a review without one. */
+  const reviewLabel = () => reviewRefusal(props.call) || (view() ? subagentCount(view()!) : '')
   const [open, setOpen] = createOpen(props.call.id)
   const [answerOpen, setAnswerOpen] = createOpen(`${props.call.id}:answer`)
   return (
@@ -302,7 +305,16 @@ function DelegateCard(props: { call: ChatToolCall; status: 'running' | 'failed' 
           when={mode() === 'explore'}
           fallback={
             <>
-              <span class={styles.verb}>General</span>
+              <span class={styles.verb}>
+                {mode() === 'general'
+                  ? 'General'
+                  : props.status === 'running'
+                    ? 'Reviewing'
+                    : 'Review'}
+              </span>
+              <Show when={mode() === 'review' && reviewLabel()}>
+                <span class={styles.exploreSummary}>{reviewLabel()}</span>
+              </Show>
               <StatusMark status={props.status} />
             </>
           }
@@ -317,7 +329,10 @@ function DelegateCard(props: { call: ChatToolCall; status: 'running' | 'failed' 
           <Show when={view()?.description || summary().target}>
             <p class={styles.delegateTitle}>{view()?.description || summary().target}</p>
           </Show>
-          <Show when={view() && mode() !== 'explore'}>
+          <Show when={props.status === 'failed' && props.call.error}>
+            <p class={styles.meta}>{props.call.error}</p>
+          </Show>
+          <Show when={view() && mode() === 'general'}>
             <p class={styles.meta}>{subagentCount(view()!)}</p>
           </Show>
           <Show when={(view()?.steps ?? []).length > 0}>
@@ -344,7 +359,7 @@ function DelegateCard(props: { call: ChatToolCall; status: 'running' | 'failed' 
   )
 }
 
-function StepRow(props: { step: SubagentStepView }) {
+export function StepRow(props: { step: SubagentStepView }) {
   const summary = () => subagentStepSummary(props.step)
   const failed = () => props.step.status === 'denied' || props.step.status === 'failed'
   return (

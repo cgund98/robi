@@ -748,6 +748,12 @@ tool's name, and the full argument is still in the card's body. A held call says
 one row, and when it has to cut, it cuts the label and keeps `· requires approval`
 whole.
 
+**A review is drawn as a report.** A `delegate` call with mode `review` shows its task
+under the heading. Finished, its body is the counts by severity (or **No problems
+found**, or **Incomplete**), any warnings, and one line per finding with its severity,
+path, and title. Opened, it adds the summary and each finding's detail and
+suggestion. The stored JSON is never shown.
+
 ### One overlay style
 
 Every panel over the frame — the sessions list, the workspaces switcher, the manage

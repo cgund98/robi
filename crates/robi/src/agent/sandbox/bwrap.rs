@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::profile::{NetworkMode, Profile, WriteAccess};
+use super::profile::{git_common_dir, grants_git_write, NetworkMode, Profile, WriteAccess};
 
 pub fn command(profile: &Profile, shell: &[String]) -> Result<Vec<String>, String> {
     let read_only = profile.write == WriteAccess::ReadOnly;
@@ -51,6 +51,11 @@ pub fn command(profile: &Profile, shell: &[String]) -> Result<Vec<String>, Strin
     for path in &profile.extra_writes {
         bind(&mut args, path);
     }
+    // A linked worktree keeps its history in the main checkout's `.git`.
+    let git_common = git_common_dir(&profile.workspace);
+    if let Some(path) = &git_common {
+        ro_bind(&mut args, path);
+    }
     for path in profile
         .toolchain_reads
         .iter()
@@ -71,6 +76,11 @@ pub fn command(profile: &Profile, shell: &[String]) -> Result<Vec<String>, Strin
         } else {
             bind(&mut args, path);
         }
+    }
+    // Again after the write grants: one of the whole main checkout does not open
+    // its `.git`, and an approved one that names `.git` does.
+    if let Some(path) = git_common.filter(|path| !grants_git_write(profile, path)) {
+        ro_bind(&mut args, &path);
     }
     for path in profile.deny_reads.iter().chain(&profile.deny_writes) {
         hide_or_readonly(&mut args, path);

@@ -443,6 +443,10 @@ fn subject(call: &ToolCall) -> Option<String> {
             parts.join(" ")
         });
     }
+    // The task in words. The arguments as JSON would say the same thing worse.
+    if is_review(call) {
+        return string_field(args, "task").lines().next().map(str::to_owned);
+    }
     for key in TARGET_ARGS {
         let value = string_field(args, key);
         if !value.is_empty() {
@@ -743,7 +747,106 @@ fn mcp_lines(call: &ToolCall) -> Vec<CardLine> {
     lines
 }
 
+/// Whether a `delegate` call asked for a code review.
+fn is_review(call: &ToolCall) -> bool {
+    call.name == "delegate" && string_field(record(Some(&call.args)), "mode") == "review"
+}
+
+/// A review's report: the verdict, then one line per finding, worst first.
+/// Opened, each finding adds its detail and suggestion, and how the review was
+/// done follows. A result without a report says why instead.
+fn review_lines(call: &ToolCall, expanded: bool) -> Option<Vec<CardLine>> {
+    let result = record(call.result.as_ref())?;
+    let text = |key: &str| string_field(Some(result), key);
+    if !text("error").is_empty() {
+        return Some(vec![CardLine::body(text("message"))]);
+    }
+    let findings = result.get("findings")?.as_array()?;
+    let mut lines = Vec::new();
+    let verdict = if text("status") != "complete" {
+        "Incomplete: the review stopped before it finished".to_owned()
+    } else if findings.is_empty() {
+        "No problems found".to_owned()
+    } else {
+        ["critical", "major", "minor"]
+            .iter()
+            .filter_map(|severity| {
+                let total = findings
+                    .iter()
+                    .filter(|finding| finding["severity"] == *severity)
+                    .count();
+                (total > 0).then(|| format!("{total} {severity}"))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    lines.push(CardLine::body(verdict));
+    for warning in strings(result.get("warnings")) {
+        lines.push(CardLine::body(format!("Warning: {warning}")));
+    }
+    if expanded {
+        lines.extend(text("answer").lines().map(CardLine::body));
+    }
+    for finding in findings {
+        let finding = record(Some(finding));
+        let field = |key: &str| string_field(finding, key);
+        let line = finding
+            .and_then(|finding| finding.get("line"))
+            .and_then(Value::as_u64)
+            .map(|line| format!(":{line}"))
+            .unwrap_or_default();
+        if expanded {
+            lines.push(CardLine::body(""));
+        }
+        lines.push(CardLine::body(format!(
+            "{} {}{line} {}",
+            field("severity"),
+            field("file"),
+            field("title")
+        )));
+        if expanded {
+            lines.extend(
+                field("detail")
+                    .lines()
+                    .map(|line| CardLine::body(format!("  {line}"))),
+            );
+            let suggestion = field("suggestion");
+            if !suggestion.is_empty() {
+                lines.push(CardLine::body("  Suggestion:"));
+                lines.extend(
+                    suggestion
+                        .lines()
+                        .map(|line| CardLine::body(format!("  {line}"))),
+                );
+            }
+        }
+    }
+    if expanded {
+        lines.push(CardLine::body(""));
+        for denied in strings(result.get("denied")) {
+            lines.push(CardLine::body(format!("Denied: {denied}")));
+        }
+        if let Some(snapshot) = &call.subagent {
+            lines.push(CardLine::hint(format!("{} commands", snapshot.steps.len())));
+        }
+    }
+    Some(lines)
+}
+
+fn strings(value: Option<&Value>) -> impl Iterator<Item = &str> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
 fn delegate_lines(call: &ToolCall, expanded: bool) -> Vec<CardLine> {
+    if is_review(call) {
+        if let Some(lines) = review_lines(call, expanded) {
+            return lines;
+        }
+    }
     let Some(snapshot) = &call.subagent else {
         return Vec::new();
     };
@@ -753,6 +856,7 @@ fn delegate_lines(call: &ToolCall, expanded: bool) -> Vec<CardLine> {
     }
     lines.push(CardLine::body(match snapshot.mode {
         SubagentMode::Explore => format!("explore \u{b7} {} steps", snapshot.steps.len()),
+        SubagentMode::Review => format!("review \u{b7} {} commands", snapshot.steps.len()),
         SubagentMode::General => format!("general \u{b7} {} steps", snapshot.steps.len()),
     }));
     for step in &snapshot.steps {
@@ -1312,6 +1416,56 @@ mod tests {
                 .any(|text| text.contains("it lives")),
             "{:?}",
             texts(&expanded.lines)
+        );
+    }
+
+    #[test]
+    fn a_review_reads_as_a_report_and_never_as_json() {
+        let args = serde_json::json!({ "mode": "review", "task": "Review the retry change" });
+        let report = |status: &str, findings: serde_json::Value| {
+            serde_json::json!({
+                "mode": "review",
+                "status": status,
+                "answer": "One problem.",
+                "findings": findings,
+                "warnings": ["the instructions were cut"],
+                "denied": []
+            })
+        };
+        let finding = serde_json::json!([{
+            "severity": "major",
+            "title": "Retry ignores cancellation",
+            "file": "src/retry.rs",
+            "line": 88,
+            "detail": "The sleep is not raced."
+        }]);
+        let done = call("delegate", args.clone(), report("complete", finding));
+        let closed = card(&done, Phase::Idle, false, None);
+        assert_eq!(closed.subject.as_deref(), Some("Review the retry change"));
+        assert_eq!(
+            texts(&closed.lines),
+            vec![
+                "1 major",
+                "Warning: the instructions were cut",
+                "major src/retry.rs:88 Retry ignores cancellation",
+            ]
+        );
+        let open = texts(&card(&done, Phase::Idle, true, None).lines).join("\n");
+        assert!(open.contains("One problem.") && open.contains("  The sleep is not raced."));
+        assert!(!open.contains('{'), "{open}");
+
+        let first = |result| {
+            let call = call("delegate", args.clone(), result);
+            texts(&card(&call, Phase::Idle, false, None).lines)[0].to_owned()
+        };
+        assert_eq!(
+            first(report("complete", serde_json::json!([]))),
+            "No problems found"
+        );
+        assert!(first(report("incomplete", serde_json::json!([]))).starts_with("Incomplete"));
+        assert_eq!(
+            first(serde_json::json!({ "error": "nothing_to_review", "message": "no changes" })),
+            "no changes"
         );
     }
 

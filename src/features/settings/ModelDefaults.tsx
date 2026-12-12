@@ -13,7 +13,16 @@ function effortLabel(value: string): string {
   return EFFORTS.find((effort) => effort === value) ?? 'medium'
 }
 
-const MODES: { mode: AgentMode; label: string; modelKey: string; effortKey: string }[] = [
+/** A chat mode, or the review subagent: a row here, but not a mode to pick. */
+type DefaultsRow = AgentMode | 'review'
+
+const MODES: {
+  mode: DefaultsRow
+  label: string
+  hint?: string
+  modelKey: string
+  effortKey: string
+}[] = [
   {
     mode: 'agent',
     label: 'Agent',
@@ -31,6 +40,13 @@ const MODES: { mode: AgentMode; label: string; modelKey: string; effortKey: stri
     label: 'Plan',
     modelKey: SETTING_KEYS.modelPlan,
     effortKey: SETTING_KEYS.reasoningEffortPlan
+  },
+  {
+    mode: 'review',
+    label: 'Review',
+    hint: 'Used by code review subagents.',
+    modelKey: SETTING_KEYS.modelReview,
+    effortKey: SETTING_KEYS.reasoningEffortReview
   }
 ]
 
@@ -46,15 +62,17 @@ export function ModelDefaults() {
   const [models, setModels] = createSignal<CatalogModel[]>([])
   const [model, setModel] = createSignal('')
   const [effort, setEffort] = createSignal('')
-  const [modeModels, setModeModels] = createSignal<Record<AgentMode, string>>({
+  const [modeModels, setModeModels] = createSignal<Record<DefaultsRow, string>>({
     ask: '',
     plan: '',
-    agent: ''
+    agent: '',
+    review: ''
   })
-  const [modeEfforts, setModeEfforts] = createSignal<Record<AgentMode, string>>({
+  const [modeEfforts, setModeEfforts] = createSignal<Record<DefaultsRow, string>>({
     ask: '',
     plan: '',
-    agent: ''
+    agent: '',
+    review: ''
   })
   const [error, setError] = createSignal<string | null>(null)
 
@@ -77,8 +95,8 @@ export function ModelDefaults() {
         setModels(catalog)
         setModel(modelSetting.value ?? '')
         setEffort(effortSetting.value ?? '')
-        const nextModels = { ask: '', plan: '', agent: '' }
-        const nextEfforts = { ask: '', plan: '', agent: '' }
+        const nextModels = { ask: '', plan: '', agent: '', review: '' }
+        const nextEfforts = { ask: '', plan: '', agent: '', review: '' }
         MODES.forEach((item, index) => {
           nextModels[item.mode] = modeSettings[index * 2]?.value ?? ''
           nextEfforts[item.mode] = modeSettings[index * 2 + 1]?.value ?? ''
@@ -125,7 +143,9 @@ export function ModelDefaults() {
   return (
     <section class={styles.section}>
       <h2 class={styles.sectionTitle}>Model Defaults</h2>
-      <p class={styles.sectionHint}>Unset modes use the Global model and effort.</p>
+      <p class={styles.sectionHint}>
+        Unset rows use the Global model and effort. Review is for code review subagents.
+      </p>
       <div class={styles.card}>
         <div class={styles.defaultRow}>
           <div class={styles.modeName}>Global</div>
@@ -175,7 +195,9 @@ export function ModelDefaults() {
               modeEfforts()[item.mode] ? effortLabel(modeEfforts()[item.mode]) : 'default'
             return (
               <div class={styles.defaultRow}>
-                <div class={`${styles.modeName} ${styles[item.mode]}`}>{item.label}</div>
+                <div class={`${styles.modeName} ${styles[item.mode]}`} title={item.hint}>
+                  {item.label}
+                </div>
                 <ChoiceMenu
                   label={resolvedModelLabel()}
                   ariaLabel={`${item.label} model`}

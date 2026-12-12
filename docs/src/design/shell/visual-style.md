@@ -366,9 +366,10 @@ heading and a bordered card of rows. **General** starts with **Display**: one ro
 with the UI scale stepper (−, the percentage, +, and Reset) and the Cmd/Ctrl `+`,
 `-`, and `0` shortcuts beside it. The level scales the whole window and is
 remembered per device. Then **Model Defaults**
-(one row per Global, Agent, Ask, and Plan: mode name, model menu on the left,
+(one row per Global, Agent, Ask, Plan, and Review: mode name, model menu on the left,
 effort menu on the same row). An unset mode shows Global Default
-in those menus, and that item clears the override. Global effort stays a
+in those menus, and that item clears the override. Review is the model for code
+reviews, not a mode a session can be in; a tooltip on its row says so. Global effort stays a
 segmented control. **OpenCode Go** and **Anthropic** are each their own card:
 an enabled switch, on by default, then that provider's API key. OpenCode Go also
 has the optional base URL. A switch that is off disables that card's key field. **Permissions** is a single card: switches for

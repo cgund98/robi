@@ -27,7 +27,9 @@ function shape(items: TurnItem[]): string[] {
   return items.map((item) =>
     item.kind === 'text'
       ? `text:${item.id}`
-      : `${item.folded ? 'folded' : 'open'}:${item.calls.map((c) => c.id).join(',')}`
+      : item.kind === 'review'
+        ? item.id
+        : `${item.folded ? 'folded' : 'open'}:${item.calls.map((c) => c.id).join(',')}`
   )
 }
 

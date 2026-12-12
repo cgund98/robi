@@ -511,7 +511,7 @@ export type SubagentStepView = {
 }
 
 export type SubagentView = {
-  mode: 'explore' | 'general'
+  mode: 'explore' | 'general' | 'review'
   description: string
   startedMs: number
   steps: SubagentStepView[]
@@ -523,7 +523,8 @@ export function subagentView(call: ChatToolCall): SubagentView | null {
   if (call.name !== 'delegate' || !call.subagent) {
     return null
   }
-  const mode = call.subagent.mode === 'general' ? 'general' : 'explore'
+  const named = call.subagent.mode
+  const mode = named === 'general' || named === 'review' ? named : 'explore'
   const steps = call.subagent.steps.map((step) => ({
     name: step.name,
     target: step.target,
@@ -577,7 +578,7 @@ export function exploreSummary(view: SubagentView): string {
 
 export function subagentCount(view: SubagentView): string {
   const commands = view.steps.filter((step) => step.name === 'shell').length
-  if (view.mode === 'explore' && commands > 0) {
+  if (view.mode !== 'general' && commands > 0) {
     return commands === 1 ? '1 command' : `${commands} commands`
   }
   const searches = view.steps.filter((step) => step.name === 'grep' || step.name === 'find').length

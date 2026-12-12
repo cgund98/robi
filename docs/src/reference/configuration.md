@@ -89,12 +89,14 @@ files and later reads always agree.
 | `reasoning_effort_ask` | no | none | Effort for ask mode. Empty inherits `reasoning_effort`. |
 | `reasoning_effort_plan` | no | none | Effort for plan mode. Empty inherits `reasoning_effort`. |
 | `reasoning_effort_agent` | no | none | Effort for agent mode. Empty inherits `reasoning_effort`. |
+| `model_review` | no | none | Model for a code review. Empty inherits `model`. |
+| `reasoning_effort_review` | no | none | Effort for a code review. Empty inherits `reasoning_effort`. |
 | `base_url` | no | none | Base URL for OpenCode Go and Anthropic. Unset uses that provider's default. |
 | `deepseek_base_url` | no | none | Base URL for DeepSeek. Unset uses `https://api.deepseek.com`. |
 | `system_prompt` | no | none | Extra system-prompt text. Unset adds no block. |
 | `max_iterations` | no | `50` | Model turns in one primary-agent run. A whole number from 1 to 500. Read when the session actor starts. |
-| `subagent_max_iterations` | no | `50` | Model turns in one explore or general child. A whole number from 1 to 500. Read when `delegate` starts that child. |
-| `subagent_timeout_seconds` | no | `120` | Seconds before an explore or general child is stopped. A whole number from 1 to 3600. Read when `delegate` starts that child. |
+| `subagent_max_iterations` | no | `50` | Model turns in one `delegate` child. A whole number from 1 to 500. Read when `delegate` starts that child. |
+| `subagent_timeout_seconds` | no | `120` | Seconds before an explore or general child is stopped. A whole number from 1 to 3600. A code review gets this or 600, whichever is longer. Read when `delegate` starts that child. |
 | `tool_timeout_seconds` | no | `120` | Seconds before a `shell` command is killed. A whole number from 1 to 3600. Read when that command starts. |
 | `path_allow_read` | no | none | Newline-separated paths appended to every session's read allow list under the `os` sandbox; container and microVM sessions ignore it. A line starting with `~/` is that user's home directory. Read from the store each time a tool builds the path filter or the shell profile. |
 | `path_allow_write` | no | none | Newline-separated paths appended to every session's write allow list under the `os` sandbox; container and microVM sessions ignore it. A line starting with `~/` is that user's home directory. Read from the store each time a tool builds the path filter or the shell profile. |

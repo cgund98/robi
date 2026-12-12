@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use super::context::ToolContext;
 use super::memory_store::MemoryStore;
 use super::shell::{Shell, ShellAccess};
+use crate::agent::review::report::{Report, Submission, SubmitReview};
 
 /// What the parent model is allowed to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +48,10 @@ pub(crate) struct ChildLimits {
     pub iterations: u32,
     pub timeout: Duration,
 }
+
+/// Cap for one command's result in a review. Over it the loop keeps the start
+/// and says so, which the review prompt tells the child to act on.
+const REVIEW_RESULT_BYTES: usize = 64 * 1024;
 
 /// Run the child and return only its summary.
 pub(crate) async fn run_child(
@@ -146,6 +151,125 @@ pub(crate) fn register_child_tools(
     registry.register(read(Arc::new(super::retrieve::Retrieve::new(ctx))))?;
     let _ = mode;
     Ok(())
+}
+
+/// What a review child left behind.
+pub(crate) struct ReviewRun {
+    /// The accepted report. `None` when the child stopped without one.
+    pub report: Option<Report>,
+    /// The last thing the child said, for a review with no report.
+    pub last_text: String,
+    pub tool_calls: u32,
+    pub denied: Vec<String>,
+}
+
+/// Said once to a child that answered in prose instead of submitting.
+const SUBMIT_REMINDER: &str =
+    "That message was not received. Call submit_review now with the summary and findings.";
+
+/// Run the review child until it submits a report or runs out of turns or time.
+///
+/// Running out is not an error: the caller reports an incomplete review, with
+/// whatever the child last said. There is no compressor, because a folded diff
+/// hides changed lines from the reviewer without saying so.
+pub(crate) async fn run_review(
+    message: String,
+    model: Arc<dyn Model>,
+    registry: Arc<ToolRegistry>,
+    cancel: tokio_util::sync::CancellationToken,
+    submission: Arc<Submission>,
+    limits: ChildLimits,
+) -> Result<ReviewRun, ToolError> {
+    tracing::info!(iterations = limits.iterations, "review started");
+    let store = Arc::new(MemoryStore::default());
+    let agent = Agent::new(
+        store.clone(),
+        Arc::new(NopSink),
+        model,
+        registry,
+        LoopConfig::default()
+            .with_max_iterations(limits.iterations)
+            .with_max_tool_result_bytes(REVIEW_RESULT_BYTES),
+    );
+    let session = agent.new_chat(WorkspaceId::new());
+    let child_cancel = cancel.child_token();
+    let turns = async {
+        let outcome = agent
+            .user_input(session, &message, child_cancel.clone())
+            .await;
+        match outcome {
+            TurnOutcome::Complete => {
+                agent
+                    .user_input(session, SUBMIT_REMINDER, child_cancel.clone())
+                    .await
+            }
+            other => other,
+        }
+    };
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => {
+            tracing::info!("review cancelled");
+            return Err(ToolError::Cancelled);
+        }
+        () = submission.accepted() => {}
+        () = tokio::time::sleep(limits.timeout) => {
+            tracing::warn!("review timed out");
+        }
+        outcome = turns => match outcome {
+            TurnOutcome::Complete => tracing::warn!("review ended without a report"),
+            TurnOutcome::Failed(AgentError::MaxIterations(_)) => {
+                tracing::warn!("review hit its iteration cap");
+            }
+            TurnOutcome::Paused => {
+                tracing::error!("review paused for approval");
+                return Err(ToolError::Failed("subagent paused for approval".into()));
+            }
+            TurnOutcome::Cancelled => return Err(ToolError::Cancelled),
+            TurnOutcome::Failed(error) => {
+                tracing::error!(%error, "review failed");
+                return Err(ToolError::Failed(error.to_string()));
+            }
+        },
+    }
+    child_cancel.cancel();
+    let messages = store
+        .messages(session)
+        .await
+        .map_err(|err| ToolError::Failed(err.to_string()))?;
+    let summary = summarize(SubagentMode::Review, &messages);
+    let last_text = messages
+        .iter()
+        .rev()
+        .find(|message| message.role == Role::Assistant && !message.content.trim().is_empty())
+        .map(|message| message.content.trim().to_owned())
+        .unwrap_or_default();
+    let report = submission.take();
+    tracing::info!(submitted = report.is_some(), "review finished");
+    Ok(ReviewRun {
+        report,
+        last_text,
+        tool_calls: summary.tool_calls,
+        denied: summary.denied,
+    })
+}
+
+/// The review child's shell, read-only and pinned to the OS sandbox.
+pub(crate) fn review_shell(ctx: Arc<ToolContext>) -> Shell {
+    Shell::new(ctx, ShellAccess::ReadOnly).pinned_os()
+}
+
+/// The shell, reported on the parent card, and `submit_review`, which is not:
+/// the report is the card.
+pub(crate) fn register_review_tools(
+    registry: &ToolRegistry,
+    ctx: Arc<ToolContext>,
+    submit: SubmitReview,
+    state: Arc<Mutex<SubagentSnapshot>>,
+    report: Arc<dyn ToolReporter>,
+) -> Result<(), robi_core::error::RegistryError> {
+    registry.register(wrap(Arc::new(review_shell(ctx)), state, report))?;
+    registry.register(Arc::new(submit))
 }
 
 #[cfg(test)]
@@ -384,6 +508,7 @@ fn mode_name(mode: SubagentMode) -> &'static str {
     match mode {
         SubagentMode::Explore => "explore",
         SubagentMode::General => "general",
+        SubagentMode::Review => "review",
     }
 }
 

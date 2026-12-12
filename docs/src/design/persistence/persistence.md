@@ -369,12 +369,14 @@ that is not in this list is `400`.
 | `reasoning_effort` | no | None. Optional `low`, `medium`, or `high`. Fallback when a mode has no effort |
 | `model_ask`, `model_plan`, `model_agent` | no | None. Optional model id for that mode. Empty inherits `model` |
 | `reasoning_effort_ask`, `reasoning_effort_plan`, `reasoning_effort_agent` | no | None. Optional effort for that mode. Empty inherits `reasoning_effort` |
+| `model_review` | no | None. Optional model id for a [code review](../core/subagents.md#review). Empty inherits `model` |
+| `reasoning_effort_review` | no | None. Optional effort for a code review. Empty inherits `reasoning_effort` |
 | `base_url` | no | None. Optional base URL for OpenCode Go and Anthropic |
 | `deepseek_base_url` | no | None. Optional DeepSeek base URL. Unset uses `https://api.deepseek.com` |
 | `system_prompt` | no | None. Optional text added to the system prompt after the built-in block |
 | `max_iterations` | no | `50`, written on the first read when the key is absent. Model turns in one primary-agent run, from 1 to 500. Read when the session actor starts |
-| `subagent_max_iterations` | no | `50`, written on the first read when the key is absent. Model turns in one explore or general child, from 1 to 500. Read when `delegate` starts that child |
-| `subagent_timeout_seconds` | no | `120`, written on the first read when the key is absent. Seconds before an explore or general child is stopped, from 1 to 3600 |
+| `subagent_max_iterations` | no | `50`, written on the first read when the key is absent. Model turns in one `delegate` child, from 1 to 500. Read when `delegate` starts that child |
+| `subagent_timeout_seconds` | no | `120`, written on the first read when the key is absent. Seconds before an explore or general child is stopped, from 1 to 3600. A review gets this or 600, whichever is longer |
 | `tool_timeout_seconds` | no | `120`, written on the first read when the key is absent. Seconds before a `shell` command is killed, from 1 to 3600 |
 | `web_search_approval` | no | `on`, written on the first read when the key is absent. `off` lets `web_search` run without an approval card. See [web-tools.md](../tools/web-tools.md) |
 | `web_fetch_approval` | no | `on`, written on the first read when the key is absent. `off` lets `web_fetch` run without an approval card. See [web-tools.md](../tools/web-tools.md) |

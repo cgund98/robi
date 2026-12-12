@@ -52,12 +52,17 @@ const ISOLATED_DESCRIPTION: &str = "Run a command in the workspace. The command 
 /// place a plan may be written.
 const PLAN_DESCRIPTION: &str = "Run a command in the workspace, read-only except .robi/plans. The command is sandboxed: it can read the workspace, and the only directory it can write is .robi/plans, where a plan and its TODO.md go. It cannot write the rest of the workspace or .git, read the home directory, or reach the network. cwd must stay inside the workspace. There is no write_paths and no unsandboxed in this mode: a write anywhere but .robi/plans fails inside the sandbox, so ask the user to switch to Agent for any other change. git status, git diff, git log, grep, sed, find, and cat all work. Build and test commands write to target/ and are refused; verify in Agent mode.";
 
+/// The review child's shell. See [`Shell::pinned_os`].
+const REVIEW_DESCRIPTION: &str = "Run a command in the project, read-only. The command is sandboxed: it can read the project and its git history, and it cannot write anything, read outside the project, or reach the network. cwd must stay inside the project. git diff, git log, git show, grep, sed, find, and cat all work. Do not run the project's own code, builds, or tests.";
+
 pub struct Shell {
     ctx: Arc<ToolContext>,
     access: ShellAccess,
     /// A container or microVM session: no path grants, so no `read_paths`
     /// or `write_paths`.
     isolated: bool,
+    /// See [`Shell::pinned_os`].
+    pinned_os: bool,
 }
 
 impl Shell {
@@ -66,7 +71,21 @@ impl Shell {
             ctx,
             access,
             isolated: false,
+            pinned_os: false,
         }
+    }
+
+    /// The reviewer's shell: the OS sandbox whatever engine the session uses,
+    /// and the project with nothing beside it.
+    ///
+    /// It neither reads nor stores the session's mechanism, so a review cannot
+    /// choose a session's sandbox. Session read grants and the host path
+    /// settings are not applied. Every deny still is. No call asks for approval:
+    /// an unapproved `[files]` allow list is simply not applied.
+    pub fn pinned_os(mut self) -> Self {
+        debug_assert_eq!(self.access, ShellAccess::ReadOnly);
+        self.pinned_os = true;
+        self
     }
 
     /// Drops the path grants for a container or microVM session.
@@ -89,6 +108,17 @@ impl Shell {
 
     /// The schema before an isolated session drops the path grants.
     fn full_parameters(&self) -> Value {
+        if self.pinned_os {
+            return json!({
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "Shell command to run."},
+                    "cwd": {"type": "string", "description": "Working directory inside the project. Defaults to the project root."},
+                },
+                "required": ["command"],
+                "additionalProperties": false
+            });
+        }
         if self.read_only() {
             return json!({
                 "type": "object",
@@ -139,7 +169,9 @@ impl Tool for Shell {
     }
 
     fn description(&self) -> &str {
-        if self.plan_read_only() {
+        if self.pinned_os {
+            REVIEW_DESCRIPTION
+        } else if self.plan_read_only() {
             PLAN_DESCRIPTION
         } else if self.read_only() {
             READ_ONLY_DESCRIPTION
@@ -166,6 +198,9 @@ impl Tool for Shell {
     }
 
     async fn requires_approval(&self, args: &Value) -> ApprovalDecision {
+        if self.pinned_os {
+            return ApprovalDecision::AllowImmediately;
+        }
         let Some(args) = super::args::parse_args::<ShellArgs>(args.clone(), &["command"]).ok()
         else {
             return ApprovalDecision::AllowImmediately;
@@ -285,6 +320,11 @@ impl Tool for Shell {
                     .into(),
             ));
         }
+        if self.pinned_os && !args.read_paths.is_empty() {
+            return Err(ToolError::InvalidArgs(
+                "a review reads the project only: read_paths is not available".into(),
+            ));
+        }
         if self.read_only() {
             // Refuse the escalation keys outright. The OS profile is the real
             // boundary, but a property the tool accepts and then ignores is a
@@ -320,23 +360,25 @@ impl Tool for Shell {
                     self.ctx.grant_workspace_files(&files.digest).await?;
                 }
             }
-            let mechanism = self.ctx.session_mechanism().await;
-            if let Some(error) = mechanism.workspace().and_then(|w| w.error.as_ref()) {
-                return Err(ToolError::Failed(stored_refusal(
-                    format!("sandbox could not be applied: {error}"),
-                    mechanism.is_stored(),
-                )));
-            }
-            // Approving the card is what lets the declared mechanism apply. The
-            // value itself is stored by the launch, once the call really runs,
-            // so a session that never runs a command stores nothing.
-            if let (Some(workspace), Some(reason)) =
-                (mechanism.workspace(), mechanism.pending_reason())
-            {
-                if shown.contains(reason.as_str()) {
-                    self.ctx
-                        .grant_workspace_mechanism(&workspace.digest)
-                        .await?;
+            if !self.pinned_os {
+                let mechanism = self.ctx.session_mechanism().await;
+                if let Some(error) = mechanism.workspace().and_then(|w| w.error.as_ref()) {
+                    return Err(ToolError::Failed(stored_refusal(
+                        format!("sandbox could not be applied: {error}"),
+                        mechanism.is_stored(),
+                    )));
+                }
+                // Approving the card is what lets the declared mechanism apply.
+                // The value itself is stored by the launch, once the call really
+                // runs, so a session that never runs a command stores nothing.
+                if let (Some(workspace), Some(reason)) =
+                    (mechanism.workspace(), mechanism.pending_reason())
+                {
+                    if shown.contains(reason.as_str()) {
+                        self.ctx
+                            .grant_workspace_mechanism(&workspace.digest)
+                            .await?;
+                    }
                 }
             }
         }
@@ -427,9 +469,12 @@ impl Tool for Shell {
         // toolchains and caches, so only the OS sandbox gets them. A container or
         // microVM runs its image's toolchain, and the mechanism decided below is
         // the one this check reads.
-        let host_paths = !profile.sandboxed
+        let on_host = !profile.sandboxed
+            || self.pinned_os
             || self.ctx.session_mechanism().await.effective()
                 == crate::agent::sandbox::container::config::Mechanism::Os;
+        // A review gets the project and nothing the user opened beside it.
+        let host_paths = on_host && !self.pinned_os;
         if profile.sandboxed {
             // First: a grant below is classified against these, so a granted
             // file a pattern hides is opened after the floor, like `.env`.
@@ -442,7 +487,12 @@ impl Tool for Shell {
                 profile.deny_reads.push(path.clone());
                 profile.deny_writes.push(path);
             }
-            for pattern in &session.path_rules.allow_read {
+            let granted: &[String] = if self.pinned_os {
+                &[]
+            } else {
+                &session.path_rules.allow_read
+            };
+            for pattern in granted {
                 apply_allow_read(pattern, &self.ctx.root, &home, &mut profile)
                     .map_err(|err| ToolError::Failed(err.to_string()))?;
             }
@@ -491,7 +541,7 @@ impl Tool for Shell {
         } else {
             String::new()
         };
-        let path_bin = if profile.sandboxed && host_paths {
+        let path_bin = if profile.sandboxed && on_host {
             let temp_dir = temp_dir.clone();
             let home = home.clone();
             let extra_path = extra_path.clone();
@@ -564,8 +614,10 @@ impl Tool for Shell {
         // above was answered, so every later turn reads the row instead of the
         // setting. An unsandboxed call stores nothing, since it runs no sandbox.
         let session_mechanism = self.ctx.session_mechanism().await;
-        let stored = session_mechanism.is_stored();
-        let mechanism = if profile.sandboxed {
+        let stored = session_mechanism.is_stored() && !self.pinned_os;
+        let mechanism = if self.pinned_os {
+            crate::agent::sandbox::container::config::Mechanism::Os
+        } else if profile.sandboxed {
             match session_mechanism {
                 // Already decided: do not touch the row.
                 mechanism @ crate::agent::sandbox::session_mechanism::SessionMechanism::Stored(
@@ -628,7 +680,10 @@ impl Tool for Shell {
                 self.isolated,
                 &profile.hide_patterns,
             ) {
-                let hint = if self.plan_read_only() {
+                let hint = if self.pinned_os {
+                    "The sandbox blocked a path. A review reads the project only and writes nothing. Continue without it."
+                        .to_owned()
+                } else if self.plan_read_only() {
                     format!(
                         "{hint} This mode is read-only except `.robi/plans`: only a plan file may be written there. Ask the user to switch to Agent for any other change."
                     )
@@ -1680,6 +1735,93 @@ mod tests {
         let filter = ctx.filter().await.unwrap();
         assert!(filter.allows_read(".env.local"));
         assert!(!filter.allows_read("customers.sql"));
+    }
+
+    fn git(cwd: &std::path::Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(cwd)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// A linked worktree of the harness's root, with one uncommitted change.
+    fn linked_worktree(harness: &crate::agent::tools::test_harness::Harness) -> Arc<ToolContext> {
+        let root = &harness.ctx.root;
+        git(root, &["init", "-q"]);
+        std::fs::write(root.join("note.txt"), "one\n").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "first"]);
+        git(
+            root,
+            &["worktree", "add", "-q", ".robi/worktrees/t1", "-b", "t1"],
+        );
+        let tree = root.join(".robi/worktrees/t1");
+        std::fs::write(tree.join("note.txt"), "one\ntwo\n").unwrap();
+        Arc::new(ToolContext {
+            session_id: harness.ctx.session_id,
+            root: tree,
+            workspace_root: root.clone(),
+            sessions: Arc::clone(&harness.ctx.sessions),
+            originals: None,
+            settings: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn git_reads_work_in_a_linked_worktree_and_git_stays_write_denied() {
+        let harness = harness().await;
+        let ctx = linked_worktree(&harness);
+        let main_git = harness.ctx.root.join(".git");
+        for access in [ShellAccess::ReadOnly, ShellAccess::ReadWrite] {
+            let tool = Shell::new(Arc::clone(&ctx), access);
+            let diff = tool
+                .execute(
+                    json!({"command": "git diff && git log --oneline"}),
+                    approved(None),
+                )
+                .await
+                .unwrap();
+            assert_eq!(diff["exit_code"], 0, "{access:?}: {diff}");
+            let stdout = diff["stdout"].as_str().unwrap();
+            assert!(stdout.contains("+two"), "{access:?}: {diff}");
+            assert!(stdout.contains("first"), "{access:?}: {diff}");
+
+            for target in [main_git.join("planted"), ctx.root.join(".git")] {
+                let write = tool
+                    .execute(
+                        json!({"command": format!("echo x >> '{}'", target.display())}),
+                        approved(None),
+                    )
+                    .await
+                    .unwrap();
+                assert_ne!(write["exit_code"], 0, "{access:?}: {write}");
+            }
+            assert!(!main_git.join("planted").exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_hand_written_git_pointer_opens_nothing() {
+        let harness = harness().await;
+        let ctx = linked_worktree(&harness);
+        // Another directory that claims the registered tree's git directory.
+        let fake = harness.ctx.root.join("fake");
+        std::fs::create_dir_all(&fake).unwrap();
+        std::fs::copy(ctx.root.join(".git"), fake.join(".git")).unwrap();
+        assert!(crate::agent::sandbox::git_common_dir(&ctx.root).is_some());
+        assert_eq!(crate::agent::sandbox::git_common_dir(&fake), None);
+        // And one that names a directory that is not git's.
+        std::fs::write(
+            fake.join(".git"),
+            format!("gitdir: {}\n", harness.ctx.root.display()),
+        )
+        .unwrap();
+        assert_eq!(crate::agent::sandbox::git_common_dir(&fake), None);
     }
 
     #[tokio::test]

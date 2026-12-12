@@ -1,15 +1,17 @@
 import type { ChatMessage } from '../../api/messages'
+import { reviewView } from './reviewView'
 import { needsDecision, statusOf, type ChatToolCall } from './toolCallView'
 
 type Phase = 'idle' | 'thinking' | 'responding'
 
 /**
- * One row of a turn: an assistant reply's text, or a run of tool calls with no
- * reply text between them.
+ * One row of a turn: an assistant reply's text, a run of tool calls with no
+ * reply text between them, or a finished code review.
  */
 export type TurnItem =
   | { kind: 'text'; id: string; message: ChatMessage }
   | { kind: 'run'; id: string; calls: ChatToolCall[]; folded: boolean }
+  | { kind: 'review'; id: string; call: ChatToolCall }
 
 /**
  * A turn's assistant messages as text and runs, in transcript order.
@@ -19,29 +21,52 @@ export type TurnItem =
  * replied. The run the agent is working on has neither after it, so it stays
  * open, and so does the last run of the newest turn when it ended without a
  * reply. A run that holds a call waiting on approval never folds.
+ *
+ * A finished review is its own row and never folds: its report is what the user
+ * asked to read. The runs on either side of it fold as they would without it.
  */
 export function turnItems(messages: ChatMessage[], phase: Phase, followed = false): TurnItem[] {
   const items: TurnItem[] = []
   let run: ChatToolCall[] = []
-  const closeRun = (folded: boolean) => {
+  /** Runs since the last reply text. They fold together. */
+  let unfolded: Extract<TurnItem, { kind: 'run' }>[] = []
+  const closeRun = () => {
     if (run.length === 0) {
       return
     }
-    const decision = run.some((call) => needsDecision(call, phase))
-    items.push({ kind: 'run', id: `run:${run[0]!.id}`, calls: run, folded: folded && !decision })
+    const item = { kind: 'run' as const, id: `run:${run[0]!.id}`, calls: run, folded: false }
+    items.push(item)
+    unfolded.push(item)
     run = []
+  }
+  const fold = () => {
+    for (const item of unfolded) {
+      item.folded = !item.calls.some((call) => needsDecision(call, phase))
+    }
+    unfolded = []
   }
   for (const message of messages) {
     if (message.role !== 'assistant') {
       continue
     }
     if (message.content.trim()) {
-      closeRun(true)
+      closeRun()
+      fold()
       items.push({ kind: 'text', id: message.id, message })
     }
-    run.push(...message.tool_calls)
+    for (const call of message.tool_calls) {
+      if (reviewView(call)) {
+        closeRun()
+        items.push({ kind: 'review', id: `review:${call.id}`, call })
+      } else {
+        run.push(call)
+      }
+    }
   }
-  closeRun(followed)
+  closeRun()
+  if (followed) {
+    fold()
+  }
   return items
 }
 
