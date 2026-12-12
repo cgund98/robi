@@ -783,6 +783,7 @@ impl From<ToolCall> for ChatToolCall {
                 mode: match snapshot.mode {
                     SubagentMode::Explore => "explore",
                     SubagentMode::General => "general",
+                    SubagentMode::Review => "review",
                 }
                 .to_owned(),
                 description: snapshot.description,

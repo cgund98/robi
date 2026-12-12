@@ -1,6 +1,6 @@
 # Reviewing changes with git
 
-Robi edits your workspace directly. There is no review screen inside the app:
+Robi edits your workspace directly. There is no screen for accepting changes:
 once a tool call runs, the change is on disk, and the record of it is your git
 repository plus the tool calls in the transcript.
 
@@ -21,6 +21,46 @@ the assistant to explain a diff and it reads the same output.
 
 If the workspace is not a git repository, `git init` first, or ask the assistant
 to. Without version control there is no undo, so start one before a large task.
+
+## Ask for a review
+
+In agent mode, ask for a code review: "review my changes", or "review this against
+`release-2`". Say what to look at if you care about something in particular. A
+separate read-only agent reads the change and reports back.
+
+- It covers everything from where your branch left the default branch to your
+  working tree, with uncommitted and new files. Name a commit or branch to compare
+  with something else.
+- The card shows a verdict and one row per finding: how serious, where, and what.
+  Open a row for the detail and a suggestion. Click the path to open the file.
+- **Incomplete** means the reviewer stopped early. It does not mean the change is
+  clean.
+- Ask for fixes in the same message, or after you read the report. The assistant
+  checks each finding before it acts, and says which it rejected.
+
+Pick the reviewer's model and effort under **Settings → General → Model Defaults →
+Review**. A review is sent to that model's provider, the same as a chat turn.
+
+### Give the reviewer instructions
+
+The reviewer reads the project's `AGENTS.md`. It also reads two keys from a
+[PR-Agent](https://github.com/qodo-ai/pr-agent) file, `.pr_agent.toml` at the root
+of the repository:
+
+```toml
+[pr_reviewer]
+extra_instructions = """
+Check that every new query has an index.
+Ignore generated files under api/gen.
+"""
+
+[pr_code_suggestions]
+extra_instructions = "Prefer the helpers in src/lib over new ones."
+```
+
+Everything else in the file is ignored. When the commit you compare with has the
+file, that copy is used, so a change cannot relax its own review. The card says which
+copy applied, and warns when the file could not be read or your copy differs.
 
 ## Keep or discard
 

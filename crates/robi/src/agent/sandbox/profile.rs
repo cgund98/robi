@@ -206,6 +206,47 @@ fn credential_dir(path: &Path, home: &Path) -> bool {
     credential_dirs(home).into_iter().any(|dir| path == dir)
 }
 
+/// The main checkout's git directory, for a workspace that is a linked worktree.
+///
+/// A worktree's `.git` is a file naming a directory under the main checkout's
+/// `.git`, so git fails in the tree unless that one is readable too. `None` for
+/// an ordinary checkout, or no checkout.
+///
+/// The pointer is data from the workspace, and following it opens a directory
+/// outside it. It counts only when the directory it names is a git directory
+/// that has this tree registered: a pointer written by hand at `~/Documents` or
+/// another project's `.git` opens nothing.
+pub fn git_common_dir(workspace: &Path) -> Option<PathBuf> {
+    let dot_git = workspace.join(".git");
+    if !dot_git.is_file() {
+        return None;
+    }
+    let text = std::fs::read_to_string(&dot_git).ok()?;
+    let pointer = text.lines().find_map(|line| line.strip_prefix("gitdir:"))?;
+    let own = workspace.join(pointer.trim()).canonicalize().ok()?;
+    let common = super::container::host::linked_git_dir(&dot_git)?;
+    if own.parent()? != common.join("worktrees") {
+        return None;
+    }
+    let registered = std::fs::read_to_string(own.join("gitdir")).ok()?;
+    let registered = own.join(registered.trim()).canonicalize().ok()?;
+    let is_git_dir = common.join("HEAD").is_file()
+        && common.join("objects").is_dir()
+        && common.join("refs").is_dir();
+    (is_git_dir && registered == dot_git.canonicalize().ok()?).then_some(common)
+}
+
+/// Whether a write grant names `git` itself or something in it, rather than a
+/// directory that happens to contain it.
+pub fn grants_git_write(profile: &Profile, git: &Path) -> bool {
+    profile
+        .wide_writes
+        .iter()
+        .chain(&profile.protected_write_dirs)
+        .chain(&profile.protected_write_files)
+        .any(|path| path.starts_with(git))
+}
+
 /// The home directories that hold credentials, and Robi's own state.
 ///
 /// Every mechanism keeps these closed unless the profile opens one by name.

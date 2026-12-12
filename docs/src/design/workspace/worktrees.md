@@ -409,7 +409,7 @@ Robi never pushes. When the target has no upstream, the result carries
 
 The agent's sandbox cannot write the tree's git directory, which lives under the
 main checkout's `.git`. So robi does every `git add`, commit, and continue; the
-agent only edits files. It can read git: the container sandbox mounts the main
+agent only edits files. It can read git: the OS and container sandboxes open the main
 `.git` read-only at its host path, so the tree's `gitdir:` pointer resolves and
 `git status`, `log`, and `diff` work. What the user can do when a merge stops:
 

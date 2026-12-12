@@ -55,6 +55,10 @@ default chain, built by `assemble_session` when a session actor starts, is:
 8. **Mode.** The active mode, in `<mode>`. See
    [agent-modes.md](agent-modes.md).
 
+A review child has its own, shorter chain: the reviewer's rules, the same project
+chain, then `<project_review_instructions>` from `.pr_agent.toml`. See
+[subagents.md](subagents.md#review).
+
 There is no plan-checklist source. The plan and its `TODO.md` are files
 in the workspace the shell reads, so nothing is injected from a stored path. See
 [agent-modes.md](agent-modes.md#plans).

@@ -300,7 +300,8 @@
   color: var(--mode-plan);
 }
 
-.agent {
+.agent,
+.review {
   color: var(--ink-muted);
 }
 

@@ -7,7 +7,7 @@ the conclusion, not the pile of file bodies and command output that produced it.
 You do not call a subagent directly. The model does, through one tool — `delegate`
 — which is registered in **agent** mode only.
 
-## Two child modes
+## Child modes
 
 `delegate` takes `mode`:
 
@@ -16,12 +16,26 @@ You do not call a subagent directly. The model does, through one tool — `deleg
 | `explore` | Read and search with the read-only shell | `subagent_max_iterations`, default 50 | 6 |
 | `general` | The explore set plus a sandboxed `shell` (and `retrieve`) | the same setting | 4 |
 
-Both children share `subagent_timeout_seconds` (default **two minutes**) per call; the parent turn
-cancelling cancels the child. When a call budget is spent, the tool returns
-`explore_limit` or `delegate_limit` and the parent continues on its own.
+| `review` | Read the project and its git history, and submit a report | the same setting | 4 |
 
-Neither child can edit files, `grant`, `delegate`, or call MCP tools. A child
+Explore and general share `subagent_timeout_seconds` (default **two minutes**) per call. A review gets
+at least ten minutes. The parent turn cancelling cancels the child. When a call budget is spent, the tool returns
+`explore_limit`, `delegate_limit`, or `review_limit` and the parent continues on its own.
+
+No child can edit files, `grant`, `delegate`, or call MCP tools. A child
 cannot start another child.
+
+## Code reviews
+
+Ask for a code review in agent mode and the model delegates it. A review has its own
+model and effort, under **Model Defaults → Review** in Settings. It reads everything
+from the point your branch started to your working tree, uncommitted work included,
+and comes back as a card: a verdict, then one row per finding. How to use it is in
+[Reviewing changes with git](../guides/code-review.md#ask-for-a-review).
+
+A reviewer always runs in the OS sandbox, read-only and without network, even when
+the session uses a container or microVM. It sees the project and nothing you have
+allowed beyond it.
 
 ## Fail closed
 
@@ -39,6 +53,7 @@ The parent model reads a small JSON summary:
 { "mode": "explore", "answer": "...", "tool_calls": 3, "denied": [] }
 ```
 
+A review's summary also has `status`, the `findings`, and any `warnings`.
 `answer` is the child's final message. Every file body and command output stays
 in the child's in-memory transcript and is dropped; the child is not a chat
 session and is never persisted.

@@ -37,6 +37,14 @@ pub const REASONING_EFFORT_PLAN: &str = "reasoning_effort_plan";
 /// Optional effort for agent mode. Empty inherits [`REASONING_EFFORT`].
 pub const REASONING_EFFORT_AGENT: &str = "reasoning_effort_agent";
 
+/// Optional model for `delegate`'s review child. Empty inherits [`MODEL`].
+///
+/// Not a mode: a review is a subagent only, so this is not in [`model_key`].
+pub const MODEL_REVIEW: &str = "model_review";
+
+/// Optional effort for the review child. Empty inherits [`REASONING_EFFORT`].
+pub const REASONING_EFFORT_REVIEW: &str = "reasoning_effort_review";
+
 /// Settings key for one mode's model override.
 pub fn model_key(mode: crate::domain::chat_session::model::AgentMode) -> &'static str {
     use crate::domain::chat_session::model::AgentMode;
@@ -530,9 +538,11 @@ pub fn known_setting(key: &str) -> Option<KnownSetting> {
         | MODEL_ASK
         | MODEL_PLAN
         | MODEL_AGENT
+        | MODEL_REVIEW
         | REASONING_EFFORT_ASK
         | REASONING_EFFORT_PLAN
         | REASONING_EFFORT_AGENT
+        | REASONING_EFFORT_REVIEW
         | PATH_ALLOW_READ
         | PATH_ALLOW_WRITE
         | PATH_ENTRIES

@@ -1,0 +1,72 @@
+/* On the assistant's side, so it takes the turn's width. */
+.card {
+  contain: layout style;
+  width: 100%;
+  min-width: 0;
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  background: var(--tool-head-bg);
+  color: var(--ink-bright);
+  box-sizing: border-box;
+}
+
+.summary {
+  padding-bottom: var(--space-2);
+  font-size: 13px;
+}
+
+.body {
+  margin: 0;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.findingTitle {
+  margin: 0;
+  color: var(--ink-bright);
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+
+.label {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.incomplete,
+.warning {
+  color: var(--warn);
+}
+
+.notice {
+  margin: 0;
+  padding-bottom: var(--space-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  padding-top: var(--space-2);
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.facts summary {
+  cursor: pointer;
+}
+
+.steps {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.denied {
+  margin: var(--space-1) 0 0;
+  overflow-wrap: anywhere;
+}

@@ -4,7 +4,9 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use super::profile::{credential_dirs, NetworkMode, Profile, WriteAccess};
+use super::profile::{
+    credential_dirs, git_common_dir, grants_git_write, NetworkMode, Profile, WriteAccess,
+};
 
 pub fn seatbelt_policy(profile: &Profile) -> String {
     let read_only = profile.write == WriteAccess::ReadOnly;
@@ -45,6 +47,13 @@ pub fn seatbelt_policy(profile: &Profile) -> String {
     allow_metadata_ancestors(&mut out, &profile.temp_dir);
     allow_metadata_ancestors(&mut out, &profile.home);
     allow_metadata_ancestors(&mut out, &profile.workspace);
+    // A linked worktree keeps its history in the main checkout's `.git`. Read
+    // only, and before every deny so a session deny still closes it.
+    let git_common = git_common_dir(&profile.workspace);
+    if let Some(path) = &git_common {
+        allow_read(&mut out, path);
+        allow_metadata_ancestors(&mut out, path);
+    }
     for path in &profile.toolchain_reads {
         allow_read(&mut out, path);
         allow_metadata_ancestors(&mut out, path);
@@ -75,6 +84,11 @@ pub fn seatbelt_policy(profile: &Profile) -> String {
         deny_floor(&mut out, pattern, exempt);
     }
     for path in git_write_denies(&profile.workspace) {
+        deny_write_subpath(&mut out, &path);
+    }
+    // A write grant of the whole main checkout does not open its `.git`. An
+    // approved grant that names `.git` does.
+    if let Some(path) = git_common.filter(|path| !grants_git_write(profile, path)) {
         deny_write_subpath(&mut out, &path);
     }
     for path in &profile.deny_reads {

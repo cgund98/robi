@@ -88,6 +88,24 @@ pub trait ModelSource: Send + Sync {
         let _ = system_prompt;
         self.model(tools, None, None, mode, choice).await
     }
+
+    /// Build the model `delegate`'s review child drives, from the review
+    /// settings rather than the session's mode.
+    ///
+    /// The default has no review settings and uses the agent mode's model.
+    async fn review_model(
+        &self,
+        tools: Arc<ToolRegistry>,
+        system_prompt: String,
+    ) -> Result<Arc<dyn Model>, ServiceError> {
+        self.model_with_prompt(
+            tools,
+            AgentMode::Agent,
+            ModeOverride::default(),
+            system_prompt,
+        )
+        .await
+    }
 }
 
 /// Whether the prompt describes the guest paths.
@@ -299,6 +317,21 @@ impl ModelSource for SettingsModelSource {
             .map_err(|error| ServiceError::BadRequest(format!("failed to build model: {error}")))
     }
 
+    async fn review_model(
+        &self,
+        tools: Arc<ToolRegistry>,
+        system_prompt: String,
+    ) -> Result<Arc<dyn Model>, ServiceError> {
+        let settings_service = SettingsService {
+            store: Arc::clone(&self.settings),
+        };
+        let effective = review_choice(&settings_service).await?;
+        let mut settings = self.provider_settings_for(effective).await?;
+        settings.system_prompt = system_prompt;
+        build_model(settings, tools, self.images())
+            .map_err(|error| ServiceError::BadRequest(format!("failed to build model: {error}")))
+    }
+
     /// The global default model, with no tools and no system prompt.
     ///
     /// Naming a chat session is one user message and one reply, so it reads no
@@ -375,9 +408,36 @@ pub async fn effective_choice(
     mode: AgentMode,
     choice: &ModeOverride,
 ) -> Result<EffectiveChoice, ServiceError> {
+    choice_from_keys(
+        settings,
+        keys::model_key(mode),
+        keys::effort_key(mode),
+        choice,
+    )
+    .await
+}
+
+/// The model and effort a review child uses: the review settings, then the
+/// fallback settings. The session's own model is not a layer.
+pub async fn review_choice(settings: &SettingsService) -> Result<EffectiveChoice, ServiceError> {
+    choice_from_keys(
+        settings,
+        keys::MODEL_REVIEW,
+        keys::REASONING_EFFORT_REVIEW,
+        &ModeOverride::default(),
+    )
+    .await
+}
+
+async fn choice_from_keys(
+    settings: &SettingsService,
+    model_key: &str,
+    effort_key: &str,
+    choice: &ModeOverride,
+) -> Result<EffectiveChoice, ServiceError> {
     let model = match non_empty(choice.model.as_deref()) {
         Some(model) => model.to_owned(),
-        None => match stored(settings, keys::model_key(mode)).await? {
+        None => match stored(settings, model_key).await? {
             Some(model) => model,
             None => match stored(settings, keys::MODEL).await? {
                 Some(model) => model,
@@ -387,7 +447,7 @@ pub async fn effective_choice(
     };
     let effort = match non_empty(choice.reasoning_effort.as_deref()) {
         Some(effort) => Some(effort.to_owned()),
-        None => match stored(settings, keys::effort_key(mode)).await? {
+        None => match stored(settings, effort_key).await? {
             Some(effort) => Some(effort),
             None => stored(settings, keys::REASONING_EFFORT).await?,
         },
@@ -866,6 +926,38 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_review_choice_is_its_own_keys_then_the_global_ones() {
+        let store = Arc::new(MemorySettingsStore::new());
+        for (key, value) in [
+            (keys::MODEL, "ocg_glm-5.3"),
+            (keys::REASONING_EFFORT, "low"),
+            // A mode's keys are not a layer of the review's.
+            (keys::MODEL_AGENT, "ocg_glm-5.1"),
+            (keys::REASONING_EFFORT_AGENT, "medium"),
+        ] {
+            store.set(key, value.into(), false).await.unwrap();
+        }
+        let service = SettingsService {
+            store: store.clone(),
+        };
+        let inherited = review_choice(&service).await.unwrap();
+        assert_eq!(inherited.model, "ocg_glm-5.3");
+        assert_eq!(inherited.effort.as_deref(), Some("low"));
+
+        store
+            .set(keys::MODEL_REVIEW, "ocg_glm-5.2".into(), false)
+            .await
+            .unwrap();
+        store
+            .set(keys::REASONING_EFFORT_REVIEW, "high".into(), false)
+            .await
+            .unwrap();
+        let own = review_choice(&service).await.unwrap();
+        assert_eq!(own.model, "ocg_glm-5.2");
+        assert_eq!(own.effort.as_deref(), Some("high"));
     }
 
     #[tokio::test]

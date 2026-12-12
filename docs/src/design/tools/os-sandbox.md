@@ -75,6 +75,18 @@ the rest of the workspace does not. File tools already ask before they
 change a path the filter denies, and `.git` is one of those denies. The
 shell is wider than the read tools, which omit `.git` from the transcript.
 
+A linked worktree's `.git` is a file that points into the main checkout's `.git`,
+which is outside the workspace. `git_common_dir` in `profile.rs` finds that
+directory and the profile opens it for reading, so `git status`, `log`, and `diff`
+work in a session's own worktree. It is write-denied like `.git` itself, and an
+approved `write_paths` that names it opens it the same way. The pointer is a file in
+the project, so it is checked before it is trusted: it must name an entry under a
+repository's `worktrees/`, and that entry must point back at this tree. A pointer
+that fails opens nothing.
+
+A [code review](../core/subagents.md#review) always runs here, read-only, whatever
+mechanism the session uses.
+
 The floor (secret-looking files and the user's `path_deny` patterns) is the same
 for every mechanism and is described in [Sandboxing](sandbox.md#the-floor). Under
 Seatbelt it is a set of regexes, `floor_regexes` in `seatbelt.rs`: the built-in

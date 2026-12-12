@@ -82,6 +82,8 @@ pub struct Usage {
 pub enum SubagentMode {
     Explore,
     General,
+    /// A code review: read-only, with a checked report.
+    Review,
 }
 
 /// How far one child tool call has got.

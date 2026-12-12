@@ -16,6 +16,8 @@ import { parseFeedbackMessage } from './feedbackParse'
 import { CopyMarkdownButton } from './CopyMarkdownButton'
 import { ManageWorktreesButton } from './ManageWorktreesButton'
 import { ChevronDown, ChevronRight } from '../../components/ui/icons'
+import { ReviewReport } from './ReviewReport'
+import { reviewView } from './reviewView'
 import { createOpen, ToolCallCard } from './ToolCallCard'
 import type { ChatToolCall } from './toolCallView'
 import { runLabel, turnItems, type TurnItem } from './toolRuns'
@@ -360,17 +362,36 @@ function TurnItemView(props: {
   deciding: boolean
   onDecide: (callId: string, decision: 'approve' | 'reject') => void
 }) {
+  // Compared by content: a refetch of the message must not close open findings.
+  const review = createMemo(
+    () => (props.item.kind === 'review' ? reviewView(props.item.call) : null),
+    null,
+    { equals: (before, after) => JSON.stringify(before) === JSON.stringify(after) }
+  )
   return (
     <Show
       when={props.item.kind === 'run' ? props.item : null}
       fallback={
-        <div class={styles.prose}>
-          <AssistantMarkdown
-            text={props.item.kind === 'text' ? props.item.message.content : ''}
-            sessionId={props.sessionId ?? null}
-            linkPaths={!props.streaming}
-          />
-        </div>
+        <Show
+          when={review()}
+          fallback={
+            <div class={styles.prose}>
+              <AssistantMarkdown
+                text={props.item.kind === 'text' ? props.item.message.content : ''}
+                sessionId={props.sessionId ?? null}
+                linkPaths={!props.streaming}
+              />
+            </div>
+          }
+        >
+          {(view) => (
+            <ReviewReport
+              view={view()}
+              callId={props.item.kind === 'review' ? props.item.call.id : ''}
+              sessionId={props.sessionId ?? null}
+            />
+          )}
+        </Show>
       }
     >
       {(run) => (
