@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.1.15"
+    "version": "0.1.16"
   },
   "paths": {
     "/api/v1/chat_sessions": {
@@ -3095,6 +3095,13 @@
             "items": {
               "$ref": "#/components/schemas/ChangedFileBody"
             }
+          },
+          "first_message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The oldest commit's full message, for a squash that keeps it. Null when\nthe branch has no commit or that message is empty."
           },
           "head_message": {
             "type": [

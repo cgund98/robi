@@ -13,6 +13,7 @@ import {
 } from '../../api/worktrees'
 import { Busy } from '../../components/ui/Spinner'
 import { createNextStep } from './nextStep'
+import { createRememberedChoice } from './rememberedChoice'
 import styles from './Worktrees.module.css'
 import { plural } from './worktreeText'
 
@@ -57,7 +58,8 @@ export function commitLabel(preview: CommitPreview, mode: CommitDialogMode, coun
 /**
  * Commit the tree's changes, or squash the branch, from the window bar. The
  * message starts as a model's draft, filled in when it arrives unless the
- * user has typed. The repository's commit hooks run on the host: the first
+ * user has typed. A squash can keep the first commit's message instead, and
+ * then no draft is asked for. The repository's commit hooks run on the host: the first
  * run of a set asks for approval, and a refusal shows the hook's output with
  * "Ask the agent to fix" and "Commit without hooks". Mounted while it is open.
  */
@@ -85,6 +87,14 @@ export function CommitDialog(props: CommitDialogProps) {
   const [pushNext, setPushNext] = createNextStep(
     props.mode === 'squash' ? 'squash.push' : 'commit.push'
   )
+
+  const [keepMessage, setKeepMessage] = createRememberedChoice('robi.squash.keepMessage')
+
+  /** The first commit's message, when the squash is to keep it. */
+  const keptMessage = (current = preview()) =>
+    props.mode === 'squash' && keepMessage() ? (current?.first_message ?? null) : null
+  /** What the commit will say. What the user typed or a model drafted stays in `message`. */
+  const finalMessage = () => keptMessage() ?? message()
 
   let drafts: AbortController | null = null
   onCleanup(() => drafts?.abort())
@@ -139,7 +149,19 @@ export function CommitDialog(props: CommitDialogProps) {
     if (props.mode === 'commit' && current.commit_style === 'single' && current.head_message) {
       setMessage(current.head_message)
     }
-    void draft()
+    if (keptMessage(current) === null) {
+      void draft()
+    }
+  }
+
+  /** Keeping the message needs no draft; going back asks for one unless the user typed. */
+  const changeKeepMessage = (keep: boolean) => {
+    setKeepMessage(keep)
+    if (keep) {
+      drafts?.abort()
+    } else if (!typed()) {
+      void draft()
+    }
   }
 
   const toggle = (path: string) => {
@@ -167,7 +189,7 @@ export function CommitDialog(props: CommitDialogProps) {
   }
 
   const submit = async (hooks: HookMode, approveHooks = false) => {
-    const text = message().trim()
+    const text = finalMessage().trim()
     if (!text || busy()) {
       return
     }
@@ -220,7 +242,7 @@ export function CommitDialog(props: CommitDialogProps) {
 
   const canSubmit = () => {
     const current = preview()
-    if (!current || current.blocked || busy() || !message().trim()) {
+    if (!current || current.blocked || busy() || !finalMessage().trim()) {
       return false
     }
     if (props.mode === 'squash') {
@@ -344,7 +366,9 @@ export function CommitDialog(props: CommitDialogProps) {
                           checked={includeUncommitted()}
                           onChange={(event) => {
                             setIncludeUncommitted(event.currentTarget.checked)
-                            void draft()
+                            if (keptMessage() === null) {
+                              void draft()
+                            }
                           }}
                           data-testid="squash-include"
                         />
@@ -352,43 +376,56 @@ export function CommitDialog(props: CommitDialogProps) {
                         {plural(current().files.length, 'uncommitted file', 'uncommitted files')}
                       </label>
                     </Show>
+                    <Show when={current().first_message}>
+                      <label class={styles.choice}>
+                        <input
+                          type="checkbox"
+                          checked={keepMessage()}
+                          onChange={(event) => changeKeepMessage(event.currentTarget.checked)}
+                          data-testid="squash-keep-message"
+                        />
+                        Use the original commit's message
+                      </label>
+                    </Show>
                     <p class={styles.hint}>Undo squash puts the commits back.</p>
                   </div>
                 </Show>
 
-                <label class={styles.field}>
-                  <span class={styles.label}>
-                    Message
-                    <Show when={drafting()}>
-                      {' '}
-                      <span class={styles.hint} data-testid="commit-drafting">
-                        <Busy>drafting…</Busy>
-                      </span>
-                    </Show>
-                    <Show when={!drafting()}>
-                      {' '}
-                      <button
-                        type="button"
-                        class={styles.link}
-                        onClick={() => void draft(true)}
-                        data-testid="commit-redraft"
-                      >
-                        Draft again
-                      </button>
-                    </Show>
-                  </span>
-                  <textarea
-                    class={styles.message}
-                    value={message()}
-                    spellcheck={false}
-                    aria-label="Commit message"
-                    data-testid="commit-message"
-                    onInput={(event) => {
-                      setMessage(event.currentTarget.value)
-                      setTyped(true)
-                    }}
-                  />
-                </label>
+                <Show when={keptMessage() === null}>
+                  <label class={styles.field}>
+                    <span class={styles.label}>
+                      Message
+                      <Show when={drafting()}>
+                        {' '}
+                        <span class={styles.hint} data-testid="commit-drafting">
+                          <Busy>drafting…</Busy>
+                        </span>
+                      </Show>
+                      <Show when={!drafting()}>
+                        {' '}
+                        <button
+                          type="button"
+                          class={styles.link}
+                          onClick={() => void draft(true)}
+                          data-testid="commit-redraft"
+                        >
+                          Draft again
+                        </button>
+                      </Show>
+                    </span>
+                    <textarea
+                      class={styles.message}
+                      value={message()}
+                      spellcheck={false}
+                      aria-label="Commit message"
+                      data-testid="commit-message"
+                      onInput={(event) => {
+                        setMessage(event.currentTarget.value)
+                        setTyped(true)
+                      }}
+                    />
+                  </label>
+                </Show>
 
                 <Show when={current().hooks.length > 0 && !stop()}>
                   <p class={styles.hint}>

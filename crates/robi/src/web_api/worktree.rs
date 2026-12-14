@@ -749,6 +749,9 @@ pub struct CommitPreviewBody {
     pub commits: Vec<BranchCommitBody>,
     /// The last commit's message, when the branch has a commit.
     pub head_message: Option<String>,
+    /// The oldest commit's full message, for a squash that keeps it. Null when
+    /// the branch has no commit or that message is empty.
+    pub first_message: Option<String>,
     /// The hook files a commit runs, such as `pre-commit`.
     pub hooks: Vec<String>,
     pub hooks_approved: bool,
@@ -781,6 +784,7 @@ impl From<HistoryPreview> for CommitPreviewBody {
                 })
                 .collect(),
             head_message: preview.head_message,
+            first_message: preview.first_message,
             hooks: preview.hooks,
             hooks_approved: preview.hooks_approved,
             undo_available: preview.undo,

@@ -1,8 +1,8 @@
 //! The file locks behind [`Locks`].
 //!
 //! One file per resource under `~/.robi/locks/`, held through an OS advisory
-//! lock on an open descriptor. The lock is released when the descriptor closes,
-//! including when the process is killed, so there is no stale-lock sweep and no
+//! lock on an open descriptor. The last release unlocks it, and the OS does when
+//! the process is killed, so there is no stale-lock sweep and no
 //! heartbeat.
 //!
 //! Two things this does that a bare `try_lock` does not:
@@ -44,8 +44,8 @@ struct Inner {
 }
 
 struct Entry {
-    /// Held for its descriptor: drop it and the OS releases the lock.
-    _file: Arc<File>,
+    /// Holds the lock. The last release unlocks it; a killed process closes it.
+    file: File,
     /// How many guards in this process hold it.
     count: usize,
 }
@@ -187,13 +187,7 @@ impl Locks for FileLocks {
         write_holder(&mut file, scope, &self.inner.database_url)
             .map_err(|err| LeaseError::Io(format!("{}: {err}", path.display())))?;
 
-        entries.insert(
-            resource.clone(),
-            Entry {
-                _file: Arc::new(file),
-                count: 1,
-            },
-        );
+        entries.insert(resource.clone(), Entry { file, count: 1 });
         Ok(LeaseGuard::new(Box::new(Release {
             inner: Arc::clone(&self.inner),
             resource: resource.clone(),
@@ -231,12 +225,20 @@ impl LeaseRelease for Release {
         if entry.count > 0 {
             return;
         }
-        entries.remove(&self.resource);
+        let Some(entry) = entries.remove(&self.resource) else {
+            return;
+        };
         // Still holding the entries lock: the release hook closes the session's
         // blob handle, and a concurrent acquire of the same session must not slip
         // in between the close and the unlock with a stale handle.
         if let Some(hook) = &self.inner.on_release {
             hook(&self.resource);
+        }
+        // Unlock rather than only close: a child process between `fork` and
+        // `exec` has a copy of the descriptor, and the lock outlives the close
+        // until that copy is gone too.
+        if let Err(err) = entry.file.unlock() {
+            tracing::warn!(%err, resource = %self.resource.describe(), "the lock file was not unlocked");
         }
     }
 }
@@ -324,6 +326,46 @@ mod tests {
             second.try_acquire(&resource, Scope::Open).is_ok(),
             "dropping the last guard frees it"
         );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A child process between `fork` and `exec` holds a copy of every open
+    /// descriptor. A clone shares the lock the same way.
+    #[test]
+    fn a_release_frees_the_lock_while_a_copy_of_the_descriptor_is_open() {
+        let home = home();
+        let first = locks(&home);
+        let resource = Resource::Session(SessionId::new());
+        let guard = first.try_acquire(&resource, Scope::Turn).expect("first");
+        let copy = first.inner.entries.lock().expect("entries")[&resource]
+            .file
+            .try_clone()
+            .expect("a copy of the descriptor");
+
+        drop(guard);
+        assert!(
+            locks(&home).try_acquire(&resource, Scope::Open).is_ok(),
+            "the copy does not keep the lock"
+        );
+        drop(copy);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_lock_is_held_until_the_release_hook_returns() {
+        let home = home();
+        let refused = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&refused);
+        let other = locks(&home);
+        let locks = FileLocks::new(&home, "sqlite://robi.db").with_release(Box::new(move |held| {
+            if other.try_acquire(held, Scope::Open).is_err() {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+        let resource = Resource::Session(SessionId::new());
+
+        drop(locks.try_acquire(&resource, Scope::Turn).expect("held"));
+        assert_eq!(refused.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(&home);
     }
 

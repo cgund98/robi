@@ -1035,6 +1035,11 @@ export interface components {
             commits: components["schemas"]["BranchCommitBody"][];
             deletions: number;
             files: components["schemas"]["ChangedFileBody"][];
+            /**
+             * @description The oldest commit's full message, for a squash that keeps it. Null when
+             *     the branch has no commit or that message is empty.
+             */
+            first_message?: string | null;
             /** @description The last commit's message, when the branch has a commit. */
             head_message?: string | null;
             /** @description The hook files a commit runs, such as `pre-commit`. */

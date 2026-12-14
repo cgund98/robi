@@ -94,7 +94,9 @@ without hooks** skips them, and **Try again** runs them again.
 
 By default each commit is a new one. **Squash** turns the branch's commits into
 one, optionally with the uncommitted files, and **Undo squash** puts them back
-until the branch moves on. To keep one commit per branch all the time, set the
+until the branch moves on. Tick **Use the original commit's message** to keep
+the first commit's message as it was, as when you fold review fixes back into
+it; the dialog remembers the choice. To keep one commit per branch all the time, set the
 commit style to single, in settings or for one repository:
 
 ```toml
