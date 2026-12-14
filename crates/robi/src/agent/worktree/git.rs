@@ -1243,9 +1243,9 @@ pub async fn commits_since(worktree: &Path, base: &str) -> Result<Vec<(String, S
         .collect())
 }
 
-/// The full message of `HEAD`.
-pub async fn head_message(worktree: &Path) -> Option<String> {
-    run(worktree, &["log", "-1", "--format=%B"])
+/// The full message of the commit at `rev`.
+pub async fn commit_message(worktree: &Path, rev: &str) -> Option<String> {
+    run(worktree, &["log", "-1", "--format=%B", rev])
         .await
         .ok()
         .map(|text| text.trim_end().to_owned())

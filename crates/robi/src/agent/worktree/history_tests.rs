@@ -203,6 +203,38 @@ async fn a_squash_can_take_the_uncommitted_changes_too() {
 }
 
 #[tokio::test]
+async fn a_squash_can_keep_the_first_commits_whole_message() {
+    let (worktrees, session, tree) = ready("history-squash-keep", "").await;
+    let preview = worktrees.history_preview(session).await.unwrap();
+    assert_eq!(preview.first_message, None, "no commit of its own yet");
+
+    let original = "Fix the login form\n\nThe redirect lost the query string.\n\nRefs: ENG-1";
+    for (text, message) in [("two\n", original), ("three\n", "Address comments")] {
+        std::fs::write(tree.join("a.txt"), text).unwrap();
+        worktrees
+            .commit_changes(session, commit(message))
+            .await
+            .unwrap();
+    }
+    let preview = worktrees.history_preview(session).await.unwrap();
+    assert_eq!(preview.first_message.as_deref(), Some(original));
+    assert_eq!(preview.head_message.as_deref(), Some("Address comments"));
+
+    worktrees
+        .squash(
+            session,
+            SquashRequest {
+                message: preview.first_message.unwrap(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(subjects(&tree), vec!["Fix the login form"]);
+    assert_eq!(out(&tree, &["log", "-1", "--format=%B"]).trim(), original);
+}
+
+#[tokio::test]
 async fn one_commit_with_nothing_to_fold_is_not_a_squash() {
     let (worktrees, session, tree) = ready("history-squash-one", "").await;
     std::fs::write(tree.join("a.txt"), "two\n").unwrap();

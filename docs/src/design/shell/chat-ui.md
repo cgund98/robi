@@ -586,8 +586,11 @@ commit dialog has no checkbox.
 the uncommitted files with checkboxes and statuses, the `+/-` totals, and, in
 `single` style once the branch has a commit, a note that the commit folds into
 it. Squash lists the commits as `<sha7> <subject>` and offers **Include n
-uncommitted files**. The message field starts with the last commit's message
-when folding, then takes the model draft when it arrives unless the user has
+uncommitted files** and **Use the original commit's message**, which keeps
+the oldest commit's full message, hides the message field, and skips the draft;
+turning it off brings the field back with what the user typed, or a draft. It
+starts off and is remembered in `localStorage` under `robi.squash.keepMessage`.
+The message field starts with the last commit's message when folding, then takes the model draft when it arrives unless the user has
 typed; **Draft again** asks for another. A hook line names the hooks that will
 run. A `hooks_need_approval` answer swaps the footer for **Commit without
 hooks** and **Approve and commit**; a `refused` one shows the output with

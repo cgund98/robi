@@ -91,6 +91,9 @@ pub struct HistoryPreview {
     pub commits: Vec<BranchCommit>,
     /// `HEAD`'s message, when the branch has a commit of its own.
     pub head_message: Option<String>,
+    /// The full message of the branch's oldest commit, the one a squash folds
+    /// the rest into. `None` with no commit, or when that message is empty.
+    pub first_message: Option<String>,
     /// The hook files a commit would run.
     pub hooks: Vec<String>,
     pub hooks_approved: bool,
@@ -213,7 +216,13 @@ impl Worktrees {
         let head_message = if commits.is_empty() {
             None
         } else {
-            git::head_message(&ctx.tree).await
+            git::commit_message(&ctx.tree, "HEAD").await
+        };
+        let first_message = match commits.first() {
+            Some(first) => git::commit_message(&ctx.tree, &first.sha)
+                .await
+                .filter(|message| !message.trim().is_empty()),
+            None => None,
         };
         let hooks = git::commit_hooks(&ctx.tree).await;
         let hooks_approved = hooks.is_empty() || self.approved(&git::hooks_digest(&hooks)).await;
@@ -225,6 +234,7 @@ impl Worktrees {
             style: self.commit_style(&ctx.root).await,
             commits,
             head_message,
+            first_message,
             hooks: hooks.into_iter().map(|(name, _)| name).collect(),
             hooks_approved,
             undo: undo_available(&ctx.tree, session).await,
@@ -435,7 +445,10 @@ impl Worktrees {
                     .await
                     .map_err(ServiceError::Conflict)?;
                 let replaces = if amend {
-                    git::head_message(&ctx.tree).await.into_iter().collect()
+                    git::commit_message(&ctx.tree, "HEAD")
+                        .await
+                        .into_iter()
+                        .collect()
                 } else {
                     Vec::new()
                 };

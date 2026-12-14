@@ -450,7 +450,7 @@ mid-rebase in the tree. The code is `agent/worktree/history.rs`; sync is in
 **Commit.** `GET .../worktree/commit` lists the uncommitted paths (porcelain
 status, untracked files included, renames by their new name), the `numstat`
 totals, the commit style, the branch's commits beyond the squash point, the
-last commit's message, the hook files, whether they are approved, and whether
+last commit's message and the oldest one's, the hook files, whether they are approved, and whether
 an undo is available. `POST .../worktree/commit` takes `message`, optional
 `paths` (each must be one of the changed paths), optional `amend`, `hooks`
 (`run` or `skip`, absent is `skip`), and `approve_hooks`. It runs `git add -A --
@@ -494,7 +494,9 @@ folded in. It saves the tip at `refs/robi/undo/<session>/before`, runs
 `git reset --soft <point>`, and commits: the index after the reset, or with
 `include_uncommitted`, `add -A` first. A refused commit resets back to the old
 tip and drops the undo refs. On success `refs/robi/undo/<session>/after` records
-the new tip.
+the new tip. **Use the original commit's message** in the dialog sends the
+preview's `first_message`, the full message of the oldest commit, as `message`,
+and asks for no draft. The co-author setting still applies to it.
 
 **Undo squash.** `POST .../worktree/squash/undo` runs `git reset --soft` to the
 `before` ref, but only while both refs exist and `HEAD` is still `after`. Files

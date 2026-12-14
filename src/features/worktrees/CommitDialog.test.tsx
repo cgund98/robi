@@ -34,6 +34,7 @@ function preview(patch: Partial<CommitPreview> = {}): CommitPreview {
     commit_style: 'stack',
     commits: [],
     head_message: null,
+    first_message: null,
     hooks: [],
     hooks_approved: true,
     undo_available: false,
@@ -79,6 +80,7 @@ afterEach(() => {
   vi.mocked(commitChanges).mockReset()
   vi.mocked(squashWorktree).mockReset()
   vi.mocked(askAgentToFixHooks).mockReset()
+  localStorage.removeItem('robi.squash.keepMessage')
 })
 
 describe('commitLabel', () => {
@@ -273,5 +275,84 @@ describe('CommitDialog', () => {
       hooks: 'run',
       approveHooks: false
     })
+  })
+
+  const stack = () =>
+    preview({
+      commits: [
+        { sha: 'aaaaaaa1', subject: 'One' },
+        { sha: 'bbbbbbb2', subject: 'Address comments' }
+      ],
+      first_message: 'One\n\nWhy it was done.'
+    })
+
+  it('squashes with the original message when asked, and remembers the choice', async () => {
+    vi.mocked(previewCommit).mockResolvedValue(stack())
+    vi.mocked(draftCommitMessage).mockResolvedValue('A draft')
+    vi.mocked(squashWorktree).mockResolvedValue(result({}))
+    mount(() => (
+      <CommitDialog sessionId="s1" mode="squash" onClose={() => {}} onChanged={() => {}} />
+    ))
+    await settle()
+    const message = byTestId<HTMLTextAreaElement>('commit-message')!
+    expect(message.value).toBe('A draft')
+
+    byTestId<HTMLInputElement>('squash-keep-message')!.click()
+    expect(byTestId('commit-message')).toBeNull()
+    expect(byTestId('commit-redraft')).toBeNull()
+    expect(localStorage.getItem('robi.squash.keepMessage')).toBe('1')
+
+    byTestId<HTMLButtonElement>('commit-submit')!.click()
+    await settle()
+    expect(vi.mocked(squashWorktree).mock.calls[0]![1].message).toBe('One\n\nWhy it was done.')
+  })
+
+  it('asks for no draft while the original message is kept, and for one after', async () => {
+    localStorage.setItem('robi.squash.keepMessage', '1')
+    vi.mocked(previewCommit).mockResolvedValue(stack())
+    vi.mocked(draftCommitMessage).mockResolvedValue('A draft')
+    mount(() => (
+      <CommitDialog sessionId="s1" mode="squash" onClose={() => {}} onChanged={() => {}} />
+    ))
+    await settle()
+    expect(byTestId('commit-message')).toBeNull()
+    byTestId<HTMLInputElement>('squash-include')!.click()
+    await settle()
+    expect(draftCommitMessage).not.toHaveBeenCalled()
+
+    byTestId<HTMLInputElement>('squash-keep-message')!.click()
+    await settle()
+    expect(draftCommitMessage).toHaveBeenCalledTimes(1)
+    expect(byTestId<HTMLTextAreaElement>('commit-message')!.value).toBe('A draft')
+  })
+
+  it('puts back what the user typed when the original message is turned off', async () => {
+    vi.mocked(previewCommit).mockResolvedValue(stack())
+    vi.mocked(draftCommitMessage).mockResolvedValue('A draft')
+    mount(() => (
+      <CommitDialog sessionId="s1" mode="squash" onClose={() => {}} onChanged={() => {}} />
+    ))
+    await settle()
+    const message = byTestId<HTMLTextAreaElement>('commit-message')!
+    message.value = 'My own words'
+    message.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    const keep = byTestId<HTMLInputElement>('squash-keep-message')!
+    keep.click()
+    expect(byTestId('commit-message')).toBeNull()
+    keep.click()
+    await settle()
+    expect(byTestId<HTMLTextAreaElement>('commit-message')!.value).toBe('My own words')
+  })
+
+  it('leaves a commit alone when the squash keeps its message', async () => {
+    localStorage.setItem('robi.squash.keepMessage', '1')
+    vi.mocked(previewCommit).mockResolvedValue(stack())
+    vi.mocked(draftCommitMessage).mockResolvedValue('A draft')
+    mount(() => (
+      <CommitDialog sessionId="s1" mode="commit" onClose={() => {}} onChanged={() => {}} />
+    ))
+    await settle()
+    expect(byTestId('squash-keep-message')).toBeNull()
+    expect(byTestId<HTMLTextAreaElement>('commit-message')!.value).toBe('A draft')
   })
 })
