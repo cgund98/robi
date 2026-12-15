@@ -109,7 +109,11 @@ plumbing duplicating, or when the provider count passes two.
 
 `robi_core::message::Role` has `User`, `Assistant`, and `Tool`, and the
 transcript holds no system message. Build the request with
-`{"role":"system","content": settings.system_prompt}` prepended.
+`{"role":"system","content": …}` prepended. The content is the prompt pinned on the
+transcript, or `settings.system_prompt` when there is no pin. A later change goes
+out as a `user` message after the message that recorded it: some
+chat-completions servers refuse a `system` message that is not first. See
+[instructions.md](../core/instructions.md#the-prompt-is-pinned).
 
 **Rejected:** adding `Role::System` to `robi-core`. That is a core change for a
 provider-shaped concern. `robi-core::prompt` renders ordered blocks.
@@ -117,8 +121,8 @@ provider-shaped concern. `robi-core::prompt` renders ordered blocks.
 the model source stores the result on `settings.system_prompt`. See
 [instructions.md](../core/instructions.md).
 
-**Consequence, accepted:** a session record cannot show what the model was told,
-because the system prompt never enters the transcript.
+**Consequence:** the prompt is not a message, so no front end shows it. The
+message that pinned it stores it in `Message.prompt`.
 
 ### D3 — The provider's tool-call id is the wire id; the UUID stays the loop's identity
 
@@ -532,8 +536,9 @@ Anthropic's `thinking` blocks arrive as `thinking_delta` events and map to
 unmodified, with its signature**, so `Message` gains an additive
 `reasoning: Option<ReasoningTrace>` (`text` + `signature`), set by the adapter at
 `Finished` and echoed in `wire.rs` for the assistant turn whose tool results are
-still pending. A trace with no signature is not echoed: the API rejects one. Old
-rows deserialize as `None`.
+still pending. A trace with no signature is not echoed: the API rejects one.
+Neither is a trace from before the pinned prompt (A13). Old rows deserialize as
+`None`.
 
 ### A4 — `provider_call_id` is the `tool_use_id`
 
@@ -563,6 +568,11 @@ at warn (the same known-gap treatment as `finish_reason: "length"`); `refusal` �
 ### A8 — Cumulative usage
 
 `message_delta.usage` is **cumulative**: it supersedes `message_start`'s counts.
+`input_tokens` is only what the cache did not cover, so `Usage.input` is the sum of
+`input_tokens`, `cache_read_input_tokens`, and `cache_creation_input_tokens`, and
+`Usage.cached` is the read count. That matches the OpenAI shape, where
+`prompt_tokens` includes the cached part. The context meter and auto-compaction
+rely on `input` being the whole prompt.
 The assembler replaces rather than adds, so the final `Usage` delta is correct.
 
 ### A9 — Error events mid-stream
@@ -624,11 +634,52 @@ controls all token spend, thinking included. Haiku rejects the field outright
 (A2). `budget_tokens` is not used: later models reject it. An unset effort sends
 no `output_config`.
 
+### A13 — The system prompt is pinned, and a change is a `system` message
+
+Opus 5.5, Sonnet 5.5, and Fable 5.1 tie a thinking block's signature to the system
+prompt, the tools, and the messages before it. Replaying one after any of those
+changed is a 400. The request is therefore built from the pin in the transcript
+([instructions.md](../core/instructions.md#the-prompt-is-pinned)):
+
+- `system` is the pinned prompt.
+- A `changed` record becomes a `{"role": "system"}` message. The API accepts one
+  only after a user turn, and only last or before an assistant turn. When a failed
+  turn left several user messages in a row, their changes are merged and sent after
+  the last one.
+- Thinking on a message before the pin is left out.
+
+`ModelInfo` gains `supports_system_messages`. Haiku 4.5 has `false` and gets the
+same text in a `user` message.
+
+### A14 — A conversation asks for prompt caching
+
+Anthropic caches nothing unless the request says so. A request that offers tools
+carries two breakpoints, both `{"type": "ephemeral"}`:
+
+- one on the `system` block, which covers the tools and the system prompt;
+- the top-level `cache_control`, which the API places on the last block and moves
+  forward as the conversation grows.
+
+An entry lasts 5 minutes from its last use. A write costs 1.25 times the input
+price and a read a small fraction of it, so a tool loop is far cheaper. A reply
+after a longer pause writes the prefix again.
+
+A request with no tools is not cached. Session titles, commit messages, pull
+request drafts, and compaction summaries are each sent once, so a write would
+never be read.
+
+Caching needs a prefix that does not change, which the pinned prompt provides
+(A13). A changed tool list starts a new entry.
+
+**Rejected:** the one-hour lifetime. A write costs twice the input price, which a
+tool loop never earns back.
+
 ## Anthropic request mapping
 
 | Transcript | Messages request |
 |---|---|
-| `settings.system_prompt` | top-level `system` (A1), omitted when empty |
+| The pinned prompt, else `settings.system_prompt` | top-level `system` (A1), one text block, omitted when empty |
+| `Message.prompt`, `changed` | a `system` message after the turn, or `user` when the model takes none (A13) |
 | `Role::User` | `{ "role": "user", "content": msg.content }` |
 | `Role::User` with images | `content: [{type:"text",…}, {type:"image",source:{type:"base64",…}}…]` (A10) |
 | `Role::Assistant` | plain text when it made no tool call and has no thinking |
@@ -636,6 +687,7 @@ no `output_config`.
 | `Role::Tool` | a `user` message with one `{type:"tool_result",tool_use_id,content}` block (A4) |
 | `ToolRegistry::tools()` | `tools: [{name, description, input_schema}]`, no `function` wrapper |
 | `settings.reasoning_effort` | `output_config: {effort}`, only when `supports_effort` (A2/A12) |
+| — | `cache_control` on the `system` block and the request, only with tools (A14) |
 | — | `max_tokens`: the catalog's `max_output` (A5), `stream: true` |
 | — | headers: `x-api-key`, `anthropic-version`, `User-Agent`, `Content-Type` |
 
@@ -957,7 +1009,7 @@ Recorded rather than papered over:
   to `Message` when a UI needs to show it.
 - **The catalog's figures are not verified against the endpoint.** A window that is
   larger than the provider enforces means a context meter that under-reports.
-- **The system prompt is invisible to a session record** (D2).
+- **The system prompt is stored but not shown** (D2).
 - **A model switch applies to the next actor** (D8). The one already running
   keeps the model it was built with, including an interrupt that only replaces
   the pending instruction.

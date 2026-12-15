@@ -270,7 +270,7 @@ impl ModelSource for SettingsModelSource {
         mode: AgentMode,
         choice: ModeOverride,
     ) -> Result<Arc<dyn Model>, ServiceError> {
-        let mut settings = self.provider_settings(mode, &choice).await?;
+        let settings = self.provider_settings(mode, &choice).await?;
         let user_prompt = match self.settings.get(keys::SYSTEM_PROMPT).await? {
             Some(setting) if !setting.value.trim().is_empty() => Some(setting.value),
             _ => None,
@@ -286,8 +286,8 @@ impl ModelSource for SettingsModelSource {
             crate::agent::sandbox::container::config::mechanism(Some(self.settings.as_ref())).await;
         let container_sandbox = sandbox_isolated(mechanism, global);
         let tools_for_prompt = Arc::clone(&tools);
-        settings.system_prompt = crate::agent::blocking::call(move || {
-            crate::agent::prompt::assemble_session(crate::agent::prompt::SessionPrompt {
+        let sections = crate::agent::blocking::call(move || {
+            crate::agent::prompt::session_sections(crate::agent::prompt::SessionPrompt {
                 tools: &tools_for_prompt,
                 user_prompt,
                 config_dir: crate::adapters::settings::home_dir().ok(),
@@ -300,6 +300,7 @@ impl ModelSource for SettingsModelSource {
         })
         .await
         .unwrap_or_default();
+        let settings = settings.with_prompt_sections(sections);
         build_model(settings, tools, self.images())
             .map_err(|error| ServiceError::BadRequest(format!("failed to build model: {error}")))
     }

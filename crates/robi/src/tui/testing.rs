@@ -242,6 +242,7 @@ pub fn land_models(app: &mut App) {
             supports_tools: true,
             supports_reasoning: true,
             supports_effort: false,
+            supports_system_messages: false,
             supports_vision: false,
         },
         crate::agent::providers::ModelInfo {
@@ -252,6 +253,7 @@ pub fn land_models(app: &mut App) {
             supports_tools: true,
             supports_reasoning: true,
             supports_effort: true,
+            supports_system_messages: false,
             supports_vision: true,
         },
     ];

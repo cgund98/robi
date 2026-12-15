@@ -13,6 +13,10 @@ pub struct ModePrefix {
 }
 
 impl PromptSource for ModePrefix {
+    fn name(&self) -> &'static str {
+        "mode"
+    }
+
     fn load(&self) -> Option<PromptBlock> {
         Some(PromptBlock {
             tag: Some("mode"),

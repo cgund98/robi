@@ -17,6 +17,7 @@ use robi_core::error::ModelError;
 use robi_core::ids::SessionId;
 use robi_core::message::Message;
 use robi_core::model::{Delta, Model, ModelStream};
+use robi_core::prompt::PromptSection;
 use robi_core::tool::ToolRegistry;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -88,6 +89,13 @@ impl AnthropicModel {
             .map(|info| info.supports_effort)
             .unwrap_or(false)
     }
+
+    /// Whether the configured model accepts a `system` message mid-conversation.
+    fn supports_system_messages(&self) -> bool {
+        self.catalog
+            .get(&self.settings.model)
+            .is_some_and(|info| info.supports_system_messages)
+    }
 }
 
 #[async_trait]
@@ -105,7 +113,10 @@ impl Model for AnthropicModel {
             &tools,
             transcript,
             &images,
-            self.supports_effort(),
+            wire::Accepts {
+                effort: self.supports_effort(),
+                system_messages: self.supports_system_messages(),
+            },
         )
         .map_err(|error| ProviderError::from(error).into_model_error())?;
         let body = serde_json::to_vec(&request)
@@ -124,6 +135,10 @@ impl Model for AnthropicModel {
         });
 
         Ok(ModelStream::new(rx))
+    }
+
+    fn prompt_sections(&self) -> &[PromptSection] {
+        &self.settings.prompt_sections
     }
 
     fn context_window(&self) -> Option<u64> {
@@ -460,6 +475,7 @@ mod tests {
                 supports_tools: true,
                 supports_reasoning: true,
                 supports_effort: true,
+                supports_system_messages: false,
                 supports_vision: true,
             },
             ModelInfo {
@@ -470,6 +486,7 @@ mod tests {
                 supports_tools: true,
                 supports_reasoning: true,
                 supports_effort: true,
+                supports_system_messages: false,
                 supports_vision: false,
             },
             ModelInfo {
@@ -480,6 +497,7 @@ mod tests {
                 supports_tools: true,
                 supports_reasoning: true,
                 supports_effort: false,
+                supports_system_messages: false,
                 supports_vision: true,
             },
         ])

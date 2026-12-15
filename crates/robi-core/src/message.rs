@@ -71,8 +71,10 @@ pub struct Truncation {
 /// Token accounting for one model turn.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
+    /// The whole prompt, cached or not.
     pub input: u64,
     pub output: u64,
+    /// The part of `input` the provider read from its prompt cache.
     pub cached: u64,
 }
 
@@ -339,6 +341,12 @@ pub struct Message {
     /// history. Old rows have no field and deserialize as `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// The system prompt in force when this message was sent, or what changed in
+    /// it since. Written by the loop before a model turn, read by the provider
+    /// adapters through [`crate::prompt`]. No front end shows it. Old rows have no
+    /// field and deserialize as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<crate::prompt::PromptRecord>,
 }
 
 /// Serde helper: omit `compaction` when it is `false`.
@@ -361,6 +369,7 @@ impl Message {
             reasoning: None,
             compaction: false,
             mode: None,
+            prompt: None,
         }
     }
 
@@ -412,6 +421,7 @@ impl Message {
             reasoning: None,
             compaction: false,
             mode: None,
+            prompt: None,
         }
     }
 
@@ -439,6 +449,7 @@ impl Message {
             reasoning: None,
             compaction: false,
             mode: None,
+            prompt: None,
         }
     }
 

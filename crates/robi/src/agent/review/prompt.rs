@@ -10,6 +10,10 @@ use crate::agent::prompt::{ProjectAgents, PromptAssembler, PromptSource, DEFAULT
 struct Text(PromptBlock);
 
 impl PromptSource for Text {
+    fn name(&self) -> &'static str {
+        self.0.tag.unwrap_or("core")
+    }
+
     fn load(&self) -> Option<PromptBlock> {
         Some(self.0.clone())
     }

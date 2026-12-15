@@ -28,6 +28,7 @@ pub(super) fn models() -> Vec<ModelInfo> {
             supports_tools: true,
             supports_reasoning: true,
             supports_effort: true,
+            supports_system_messages: false,
             supports_vision: *supports_vision,
         })
         .collect()

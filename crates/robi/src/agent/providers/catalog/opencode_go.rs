@@ -87,6 +87,7 @@ pub(super) fn models() -> Vec<ModelInfo> {
             // OpenCode Go's effort rides on `reasoning_effort`, which the adapter
             // never gates. The flag is Anthropic-only (A2).
             supports_effort: true,
+            supports_system_messages: false,
             // Vision acceptance is permissive: every row states it explicitly, and
             // a capability we cannot confirm is assumed present rather than guessed
             // absent (D13). The provider's own 400 is the honest fallback for a

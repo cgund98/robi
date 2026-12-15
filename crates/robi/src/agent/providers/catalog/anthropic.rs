@@ -61,6 +61,8 @@ pub(super) fn models() -> Vec<ModelInfo> {
                 supports_tools: true,
                 supports_reasoning: true,
                 supports_effort: *supports_effort,
+                // Haiku 4.5 predates both, so one column answers for the two.
+                supports_system_messages: *supports_effort,
                 // Claude 3+ models accept image input.
                 supports_vision: true,
             },

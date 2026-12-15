@@ -15,6 +15,10 @@ pub struct InstructionFile {
 }
 
 impl PromptSource for InstructionFile {
+    fn name(&self) -> &'static str {
+        self.tag
+    }
+
     fn load(&self) -> Option<PromptBlock> {
         let body = read_optional(&self.path)?;
         if body.trim().is_empty() {
@@ -38,6 +42,10 @@ pub struct ProjectAgents {
 }
 
 impl PromptSource for ProjectAgents {
+    fn name(&self) -> &'static str {
+        "project_agents"
+    }
+
     fn load(&self) -> Option<PromptBlock> {
         let mut blocks = Vec::new();
         for dir in instruction_dirs(&self.workspace) {
@@ -65,6 +73,10 @@ pub struct WorkingDirectory {
 }
 
 impl PromptSource for WorkingDirectory {
+    fn name(&self) -> &'static str {
+        "cwd"
+    }
+
     fn load(&self) -> Option<PromptBlock> {
         Some(PromptBlock {
             tag: Some("cwd"),

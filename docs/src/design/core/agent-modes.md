@@ -28,7 +28,9 @@ profile now, not only in which tools were registered.
 `AgentMode` is `ask`, `plan`, or `agent`. A new session starts in `agent`.
 The value is a column on `chat_sessions`. Switching it is a patch. The actor
 that is already running keeps the registry, prompt, model, and effort it
-started with. The next actor reads the stored mode.
+started with. The next actor reads the stored mode. When its tools differ, the
+system prompt is pinned again and thinking from the earlier mode is not replayed.
+See [instructions.md](instructions.md#the-prompt-is-pinned).
 
 ### Tools
 

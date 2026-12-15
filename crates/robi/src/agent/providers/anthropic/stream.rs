@@ -114,14 +114,26 @@ pub struct MessageDeltaBody {
     pub stop_reason: Option<String>,
 }
 
+/// The three input counts do not overlap: the prompt is their sum.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct UsageBody {
+    /// What was neither read from the cache nor written to it.
     #[serde(default)]
     pub input_tokens: u64,
     #[serde(default)]
     pub output_tokens: u64,
     #[serde(default)]
     pub cache_read_input_tokens: u64,
+    #[serde(default)]
+    pub cache_creation_input_tokens: u64,
+}
+
+impl UsageBody {
+    /// The whole prompt, which is what `Usage::input` means. The context meter and
+    /// auto-compaction read it.
+    fn prompt_tokens(&self) -> u64 {
+        self.input_tokens + self.cache_read_input_tokens + self.cache_creation_input_tokens
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -202,7 +214,7 @@ impl Assembler {
         match event {
             Event::MessageStart { message } => {
                 if let Some(usage) = &message.usage {
-                    self.usage.input = usage.input_tokens;
+                    self.usage.input = usage.prompt_tokens();
                     self.usage.cached = usage.cache_read_input_tokens;
                     self.usage.output = usage.output_tokens;
                     self.has_usage = true;
@@ -243,7 +255,7 @@ impl Assembler {
                 }
                 if let Some(usage) = usage {
                     // Cumulative (A8): replace, never add.
-                    self.usage.input = self.usage.input.max(usage.input_tokens);
+                    self.usage.input = self.usage.input.max(usage.prompt_tokens());
                     self.usage.cached = self.usage.cached.max(usage.cache_read_input_tokens);
                     self.usage.output = usage.output_tokens;
                     self.has_usage = true;
@@ -423,6 +435,24 @@ mod tests {
                 cached: 0
             })
         );
+    }
+
+    #[test]
+    fn input_is_the_whole_prompt_when_most_of_it_was_cached() {
+        let start = r#"{"type":"message_start","message":{"usage":{"input_tokens":3,"cache_read_input_tokens":30000,"cache_creation_input_tokens":1200,"output_tokens":1}}}"#;
+        let expected = Some(Usage {
+            input: 31_203,
+            output: 15,
+            cached: 30_000,
+        });
+        // The closing event may repeat the input counts or leave them out.
+        for end in [
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":15}}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":3,"cache_read_input_tokens":30000,"cache_creation_input_tokens":1200,"output_tokens":15}}"#,
+        ] {
+            let (_, message) = run(&[start, end, r#"{"type":"message_stop"}"#]);
+            assert_eq!(message.usage, expected);
+        }
     }
 
     #[test]

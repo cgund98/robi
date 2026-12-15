@@ -231,6 +231,9 @@ requirement and none changes the loop's algorithm:
   requires a tool continuation to echo the `thinking` block back, signature
   included, so this is where an adapter keeps it. Absent for every other message
   (A3). Old rows deserialize as `None`.
+- `Message.prompt` — the system prompt pinned at this message, or what changed in
+  it since. Unlike the others, the loop writes this one, before a model turn. See
+  [instructions.md](instructions.md#the-prompt-is-pinned).
 
 ---
 

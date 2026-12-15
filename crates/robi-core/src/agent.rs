@@ -23,6 +23,7 @@ use crate::message::{
     Truncation, Truncator,
 };
 use crate::model::{Delta, Model};
+use crate::prompt::{record_for_last, tools_fingerprint};
 use crate::segments::{segment_by, Segment};
 use crate::store::MessageStore;
 use crate::tool::{OutputTail, Tool, ToolRegistry, ToolReporter, ToolRun};
@@ -571,13 +572,41 @@ impl Agent {
         Ok(repaired)
     }
 
+    /// Record the system prompt this turn is sent under, when it is not what the
+    /// transcript already says.
+    ///
+    /// Every path to the model comes through here: a new message, a held one, a
+    /// decision, and the turn after a compaction. The record goes on the last
+    /// message, which nothing has answered yet, so no earlier turn is edited.
+    async fn record_prompt(
+        &self,
+        session: &SessionId,
+        transcript: &mut [Message],
+    ) -> Result<(), StoreError> {
+        let current = self.model.prompt_sections();
+        if current.is_empty()
+            || transcript
+                .last()
+                .is_none_or(|last| last.role == Role::Assistant)
+        {
+            return Ok(());
+        }
+        let record = record_for_last(transcript, current, tools_fingerprint(&self.tools));
+        let Some(last) = transcript.last_mut().filter(|last| last.prompt != record) else {
+            return Ok(());
+        };
+        last.prompt = record;
+        self.store.update(*session, last.clone()).await
+    }
+
     /// One model turn: drain the stream to the sink, append the message.
     async fn model_turn(
         &self,
         session: &SessionId,
         cancel: &CancellationToken,
     ) -> Result<Message, TurnError> {
-        let transcript = self.store.messages(*session).await?;
+        let mut transcript = self.store.messages(*session).await?;
+        self.record_prompt(session, &mut transcript).await?;
 
         // Cancellation during connection setup must report `Cancelled`, not a
         // failure: the adapter cannot express "cancelled" through `ModelError`, and

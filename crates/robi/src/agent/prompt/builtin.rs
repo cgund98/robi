@@ -16,6 +16,10 @@ pub struct Builtin {
 }
 
 impl PromptSource for Builtin {
+    fn name(&self) -> &'static str {
+        "core"
+    }
+
     fn load(&self) -> Option<PromptBlock> {
         Some(PromptBlock {
             tag: None,
