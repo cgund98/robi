@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use robi_core::ids::ToolCallId;
 use robi_core::message::{Message, Role, ToolCall};
+use robi_core::prompt::change_after;
 use robi_core::tool::Tool;
 use serde::Serialize;
 
@@ -230,16 +231,16 @@ pub fn build_request(
     let wire_ids = wire_call_ids(transcript);
     let mut messages = Vec::with_capacity(transcript.len() + 1);
 
-    if !settings.system_prompt.is_empty() {
+    if let Some(system) = settings.system_for(transcript) {
         messages.push(ChatMessage {
             role: "system",
-            content: WireContent::Text(settings.system_prompt.clone()),
+            content: WireContent::Text(system),
             tool_calls: None,
             tool_call_id: None,
         });
     }
 
-    for message in transcript {
+    for (index, message) in transcript.iter().enumerate() {
         messages.push(match message.role {
             Role::User => ChatMessage {
                 role: "user",
@@ -275,6 +276,16 @@ pub fn build_request(
                     .map(|id| wire_ids.get(&id).cloned().unwrap_or_else(|| id.to_string())),
             },
         });
+        // A `user` message, because some servers refuse a `system` message that
+        // is not the first one.
+        if let Some(change) = change_after(transcript, index) {
+            messages.push(ChatMessage {
+                role: "user",
+                content: WireContent::Text(change),
+                tool_calls: None,
+                tool_call_id: None,
+            });
+        }
     }
 
     // `ToolRegistry::tools()` already sorts by name, so this array is byte-stable
@@ -349,6 +360,34 @@ mod tests {
         assert_eq!(request.messages[1].role, "user");
         assert!(request.tools.is_none(), "no tools means no tools array");
         assert!(request.reasoning_effort.is_none());
+    }
+
+    #[test]
+    fn a_changed_prompt_keeps_the_first_system_message() {
+        let git = |text: &str| {
+            vec![robi_core::prompt::PromptSection {
+                name: "git".into(),
+                text: text.into(),
+            }]
+        };
+        let mut transcript = vec![Message::user("one")];
+        for (index, base) in [(0, "Base: HEAD"), (2, "Base: origin/main")] {
+            transcript[index].prompt =
+                robi_core::prompt::record_for_last(&transcript, &git(base), 1);
+            if index == 0 {
+                transcript.push(Message::assistant("ok"));
+                transcript.push(Message::user("two"));
+            }
+        }
+        let settings = settings().with_prompt_sections(git("Base: origin/main"));
+        let request = req(&settings, &[], &transcript);
+        assert_eq!(
+            request.messages[0].content,
+            WireContent::Text("Base: HEAD\n".into())
+        );
+        let last = request.messages.last().unwrap();
+        assert_eq!(last.role, "user");
+        assert!(matches!(&last.content, WireContent::Text(text) if text.contains("origin/main")));
     }
 
     #[test]

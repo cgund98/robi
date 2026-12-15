@@ -3,8 +3,8 @@
 This page defines token accounting for the context meter, when a session
 compacts, and what the rewrite keeps. The meter drawing lives in
 [chat-ui.md](../shell/chat-ui.md). The system prompt, including the plan
-checklist, is rebuilt on every request and is specified in
-[instructions.md](../core/instructions.md). Shrinking one tool result as it
+checklist, is sent on every request, pinned for the conversation, and is specified
+in [instructions.md](../core/instructions.md). Shrinking one tool result as it
 returns, and keeping that original, is tool-output compression
 ([shell-output.md](../compression/shell-output.md),
 [mcp-output.md](../compression/mcp-output.md)).
@@ -112,7 +112,9 @@ person. A later compact may include an older summary in a new prefix; the
 flag does not protect it.
 
 The system prompt and the plan checklist are not in the prefix and are not
-summarized. The next request sends them again.
+summarized. The next request pins the prompt as it is then, so a change that was
+recorded on a summarized message is not lost, and leaves out the kept tail's
+thinking, which was signed under the old history.
 
 ### Rewrite
 

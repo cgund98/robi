@@ -289,7 +289,9 @@ the user to use the branch menu instead.
 
 The pull request line appears only while one is open or a draft. A session in
 the workspace root gets no block. The runtime builds it for each turn through
-`ModelSource::session_model`.
+`ModelSource::session_model`. A block that changed since the last turn is appended
+to the conversation rather than edited in place. See
+[instructions.md](../core/instructions.md#the-prompt-is-pinned).
 
 ## Storage
 

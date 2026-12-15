@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 use crate::error::ModelError;
 use crate::ids::{MessageId, SessionId, ToolCallId};
 use crate::message::{Message, Usage};
+use crate::prompt::PromptSection;
 
 /// One piece of a model turn, as it arrives.
 ///
@@ -108,6 +109,15 @@ pub trait Model: Send + Sync {
     /// auto-compacts.
     fn context_window(&self) -> Option<u64> {
         None
+    }
+
+    /// The session's system prompt as it would be assembled now, by section.
+    ///
+    /// The loop compares this with what the transcript says the model was told,
+    /// and records the difference. The default is empty, which records nothing:
+    /// a model with one fixed prompt, such as a subagent's, needs no record.
+    fn prompt_sections(&self) -> &[PromptSection] {
+        &[]
     }
 }
 

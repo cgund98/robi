@@ -269,6 +269,7 @@ mod tests {
             supports_tools: true,
             supports_reasoning: false,
             supports_effort: false,
+            supports_system_messages: false,
             supports_vision: false,
         }
     }

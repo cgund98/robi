@@ -20,6 +20,7 @@ use robi_core::error::ModelError;
 use robi_core::ids::SessionId;
 use robi_core::message::Message;
 use robi_core::model::{Delta, Model, ModelStream};
+use robi_core::prompt::PromptSection;
 use robi_core::tool::ToolRegistry;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -126,6 +127,10 @@ impl Model for OpenAiCompatibleModel {
         });
 
         Ok(ModelStream::new(rx))
+    }
+
+    fn prompt_sections(&self) -> &[PromptSection] {
+        &self.settings.prompt_sections
     }
 
     fn context_window(&self) -> Option<u64> {
@@ -481,6 +486,7 @@ mod tests {
                 supports_reasoning: true,
                 supports_vision: true,
                 supports_effort: true,
+                supports_system_messages: false,
             },
             ModelInfo {
                 id: ModelId::new("visionless"),
@@ -491,6 +497,7 @@ mod tests {
                 supports_reasoning: true,
                 supports_vision: false,
                 supports_effort: true,
+                supports_system_messages: false,
             },
         ])
     }

@@ -9,6 +9,8 @@ use std::fmt;
 use std::time::Duration;
 
 use http::HeaderName;
+use robi_core::message::Message;
+use robi_core::prompt::{join, pinned, PromptSection};
 
 use super::retry::RetryPolicy;
 
@@ -223,7 +225,12 @@ pub struct ProviderSettings {
     pub model: ModelId,
     /// Prepended as a `system` message. The transcript has no `system` role, so
     /// the adapter injects this at request-build time.
+    ///
+    /// A transcript that pins its own prompt is sent under that one instead.
     pub system_prompt: String,
+    /// `system_prompt` by section, for a session whose loop pins the prompt and
+    /// appends what changes. Empty for a model with one fixed prompt.
+    pub prompt_sections: Vec<PromptSection>,
     /// The header that carries the conversation key, when the provider wants one.
     pub session_header: Option<HeaderName>,
     pub user_agent: String,
@@ -249,6 +256,7 @@ impl ProviderSettings {
             api_key,
             model,
             system_prompt: String::new(),
+            prompt_sections: Vec::new(),
             session_header: Some(HeaderName::from_static("x-opencode-session")),
             // The vendor asks a client to name itself rather than send a library
             // default, because it monitors traffic for abuse.
@@ -274,6 +282,7 @@ impl ProviderSettings {
             api_key,
             model,
             system_prompt: String::new(),
+            prompt_sections: Vec::new(),
             session_header: None,
             user_agent: concat!("robi/", env!("CARGO_PKG_VERSION")).to_owned(),
             header_timeout: HEADER_TIMEOUT,
@@ -296,6 +305,7 @@ impl ProviderSettings {
             api_key,
             model,
             system_prompt: String::new(),
+            prompt_sections: Vec::new(),
             session_header: None,
             user_agent: concat!("robi/", env!("CARGO_PKG_VERSION")).to_owned(),
             header_timeout: HEADER_TIMEOUT,
@@ -313,6 +323,23 @@ impl ProviderSettings {
     pub fn with_system_prompt(mut self, prompt: impl Into<String>) -> Self {
         self.system_prompt = prompt.into();
         self
+    }
+
+    /// Use a session's prompt, which may change between its turns.
+    pub fn with_prompt_sections(mut self, sections: Vec<PromptSection>) -> Self {
+        self.system_prompt = join(&sections);
+        self.prompt_sections = sections;
+        self
+    }
+
+    /// The system prompt to send with `transcript`: the pinned one when the
+    /// transcript has a pin, else this model's own. `None` when it is empty.
+    pub fn system_for(&self, transcript: &[Message]) -> Option<String> {
+        let text = match pinned(transcript) {
+            Some(pin) => join(pin.sections),
+            None => self.system_prompt.clone(),
+        };
+        (!text.is_empty()).then_some(text)
     }
 
     pub fn with_reasoning_effort(mut self, effort: ReasoningEffort) -> Self {

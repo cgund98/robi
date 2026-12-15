@@ -32,6 +32,11 @@ pub struct ModelInfo {
     /// (A2). Harmless and unused on a chat-completions model, where effort rides
     /// on `reasoning_effort` and is never gated.
     pub supports_effort: bool,
+    /// Whether the model accepts a `system` message after the conversation has
+    /// started. A change to a pinned system prompt is sent as one; a model with
+    /// `false` gets the same text in a `user` message. `false` for every
+    /// chat-completions model: some servers refuse a late `system` message.
+    pub supports_system_messages: bool,
     /// Whether the model accepts image input. Permissive by default: a model
     /// whose snapshot does not state the flag is assumed capable, so a missing
     /// flag never blocks a working model — the provider's 400 is the fallback.
@@ -205,6 +210,18 @@ mod tests {
         ] {
             let info = catalog.get(&ModelId::new(id)).expect("listed");
             assert_eq!(info.supports_effort, supports, "{id}");
+        }
+    }
+
+    #[test]
+    fn haiku_does_not_take_a_late_system_message() {
+        for info in ModelCatalog::anthropic().models() {
+            assert_eq!(
+                info.supports_system_messages,
+                info.id.as_str() != "ant_claude-haiku-4-5",
+                "{}",
+                info.id
+            );
         }
     }
 

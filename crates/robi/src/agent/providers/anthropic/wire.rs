@@ -11,6 +11,12 @@
 //!   user message (A4).
 //! - **A thinking block is echoed** on the assistant turn whose tool results are
 //!   still pending, with its signature, because a tool continuation requires it (A3).
+//! - **The system prompt does not change within a conversation.** A transcript that
+//!   pins its prompt is sent under the pinned one, and a later change is a `system`
+//!   message after the turn it arrived with. Thinking from before the pin is left
+//!   out: it was signed under another prefix and the API refuses it (A13).
+//! - **A conversation is cached** with a breakpoint on the system prompt and one on
+//!   the last block. Anthropic caches nothing unless asked (A14).
 //! - **The model id on the wire is the bare id** with the `ant_` prefix removed
 //!   (A11).
 //! - **`output_config.effort` is sent only when the catalog says the model accepts
@@ -21,11 +27,21 @@ use std::sync::Arc;
 
 use robi_core::ids::ToolCallId;
 use robi_core::message::{Message, ReasoningTrace, Role, ToolCall};
+use robi_core::prompt::{change_after, pinned};
 use robi_core::tool::Tool;
 use serde::Serialize;
 
 use crate::agent::providers::config::ProviderSettings;
 use crate::agent::providers::error::ProviderError;
+
+/// What the configured model accepts, from the catalog.
+#[derive(Debug, Clone, Copy)]
+pub struct Accepts {
+    /// `output_config.effort` (A2).
+    pub effort: bool,
+    /// A `system` message after the conversation has started (A13).
+    pub system_messages: bool,
+}
 
 /// The body of `POST /v1/messages`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -33,7 +49,7 @@ pub struct MessagesRequest {
     pub model: String,
     pub max_tokens: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub system: Option<String>,
+    pub system: Option<Vec<SystemBlock>>,
     pub messages: Vec<WireMessage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<ToolDefinition>>,
@@ -41,6 +57,33 @@ pub struct MessagesRequest {
     /// `{ "effort": "high" }`, only when the model supports it (A2/A12).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_config: Option<OutputConfig>,
+    /// Caches up to the last block, so the next request reads everything before
+    /// what it adds (A14).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_control: Option<CacheControl>,
+}
+
+/// One block of the system prompt. The prompt is one block; it is a block rather
+/// than a string so it can carry `cache_control`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SystemBlock {
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_control: Option<CacheControl>,
+}
+
+/// A prompt cache breakpoint. `ephemeral` is the only type, and lasts 5 minutes
+/// from its last use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct CacheControl {
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+}
+
+impl CacheControl {
+    const EPHEMERAL: Self = Self { kind: "ephemeral" };
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -181,13 +224,14 @@ fn user_content(message: &Message, images: &ResolvedImages) -> Result<WireConten
 }
 
 /// An assistant turn: plain text, or blocks when it made a tool call or has a
-/// thinking trace to preserve.
-fn assistant_content(message: &Message) -> WireContent {
+/// thinking trace to preserve. `replay_thinking` is false for a turn from before
+/// the pinned prompt, whose signature no longer matches.
+fn assistant_content(message: &Message, replay_thinking: bool) -> WireContent {
     let echo_thinking = message
         .reasoning
         .as_ref()
         .and_then(echoable_thinking)
-        .filter(|_| !message.tool_calls.is_empty());
+        .filter(|_| replay_thinking && !message.tool_calls.is_empty());
 
     if message.tool_calls.is_empty() && echo_thinking.is_none() {
         return WireContent::Text(message.content.clone());
@@ -238,20 +282,19 @@ fn tool_result_content(message: &Message, wire_ids: &HashMap<ToolCallId, String>
 /// Build the request for one model turn.
 ///
 /// `images` is the caller's resolution of every attachment id in `transcript`
-/// (D11); `build_request` stays pure. `supports_effort` comes from the catalog and
-/// gates `output_config` (A2).
-#[allow(clippy::too_many_arguments)]
+/// (D11); `build_request` stays pure. `accepts` comes from the catalog.
 pub fn build_request(
     settings: &ProviderSettings,
     tools: &[Arc<dyn Tool>],
     transcript: &[Message],
     images: &ResolvedImages,
-    supports_effort: bool,
+    accepts: Accepts,
 ) -> Result<MessagesRequest, MissingImage> {
     let wire_ids = wire_call_ids(transcript);
     let mut messages = Vec::with_capacity(transcript.len());
+    let first_replayed = pinned(transcript).map_or(0, |pin| pin.index);
 
-    for message in transcript {
+    for (index, message) in transcript.iter().enumerate() {
         messages.push(match message.role {
             Role::User => WireMessage {
                 role: "user",
@@ -259,13 +302,23 @@ pub fn build_request(
             },
             Role::Assistant => WireMessage {
                 role: "assistant",
-                content: assistant_content(message),
+                content: assistant_content(message, index >= first_replayed),
             },
             Role::Tool => WireMessage {
                 role: "user",
                 content: tool_result_content(message, &wire_ids),
             },
         });
+        if let Some(change) = change_after(transcript, index) {
+            messages.push(WireMessage {
+                role: if accepts.system_messages {
+                    "system"
+                } else {
+                    "user"
+                },
+                content: WireContent::Text(change),
+            });
+        }
     }
 
     let definitions: Vec<ToolDefinition> = tools
@@ -277,7 +330,7 @@ pub fn build_request(
         })
         .collect();
 
-    let output_config = if supports_effort {
+    let output_config = if accepts.effort {
         settings.reasoning_effort.map(|effort| OutputConfig {
             effort: effort.as_str().to_owned(),
         })
@@ -285,16 +338,28 @@ pub fn build_request(
         None
     };
 
+    // A write costs more than plain input, so it only pays when a later request
+    // reads it. The requests with no tools (a title, a summary, a commit message)
+    // are sent once and never continued (A14).
+    let cache_control = (!definitions.is_empty()).then_some(CacheControl::EPHEMERAL);
+
     Ok(MessagesRequest {
         model: settings.model.wire_id().to_owned(),
         // The API requires max_tokens; fall back to the catalog window when unset,
         // which only happens in a test that skipped the catalog wiring.
         max_tokens: settings.max_tokens.unwrap_or(8_192),
-        system: (!settings.system_prompt.is_empty()).then(|| settings.system_prompt.clone()),
+        system: settings.system_for(transcript).map(|text| {
+            vec![SystemBlock {
+                kind: "text",
+                text,
+                cache_control,
+            }]
+        }),
         messages,
         tools: (!definitions.is_empty()).then_some(definitions),
         stream: true,
         output_config,
+        cache_control,
     })
 }
 
@@ -321,6 +386,12 @@ mod tests {
     use super::*;
     use crate::agent::providers::config::{ApiKey, ModelId, ReasoningEffort};
     use robi_core::message::{ImageAttachment, ReasoningTrace};
+    use robi_core::prompt::{record_for_last, PromptSection};
+
+    const ALL: Accepts = Accepts {
+        effort: true,
+        system_messages: true,
+    };
 
     fn settings() -> ProviderSettings {
         let mut settings =
@@ -330,8 +401,15 @@ mod tests {
         settings
     }
 
+    fn system_text(request: &MessagesRequest) -> Option<&str> {
+        request
+            .system
+            .as_ref()
+            .map(|blocks| blocks[0].text.as_str())
+    }
+
     fn req(settings: &ProviderSettings, transcript: &[Message]) -> MessagesRequest {
-        build_request(settings, &[], transcript, &ResolvedImages::default(), true)
+        build_request(settings, &[], transcript, &ResolvedImages::default(), ALL)
             .expect("no test references a missing image")
     }
 
@@ -342,7 +420,7 @@ mod tests {
             request.model, "claude-sonnet-5-5",
             "the ant_ prefix is stripped"
         );
-        assert_eq!(request.system.as_deref(), Some("You are Robi."));
+        assert_eq!(system_text(&request), Some("You are Robi."));
         assert_eq!(request.max_tokens, 64_000);
         assert_eq!(request.messages.len(), 1);
         assert_eq!(request.messages[0].role, "user");
@@ -350,6 +428,95 @@ mod tests {
             request.messages[0].content,
             WireContent::Text("hi".to_owned())
         );
+    }
+
+    /// A tool turn under one prompt, then a user message sent after the base
+    /// changed, recorded the way the loop does it.
+    fn changed_between_turns(tools_then: u64, tools_now: u64) -> (ProviderSettings, Vec<Message>) {
+        let git = |text: &str| {
+            vec![PromptSection {
+                name: "git".into(),
+                text: text.into(),
+            }]
+        };
+        let call = ToolCall::new("shell", serde_json::json!({})).with_provider_call_id("toolu_1");
+        let mut transcript = vec![Message::user("plan it")];
+        transcript[0].prompt = record_for_last(&transcript, &git("Base: HEAD"), tools_then);
+        transcript.push(
+            Message::assistant_with_tool_calls("", vec![call.clone()]).with_reasoning(
+                ReasoningTrace {
+                    text: "hm".to_owned(),
+                    signature: Some("sig".to_owned()),
+                },
+            ),
+        );
+        transcript.push(Message::tool_result(call.id, "done"));
+        transcript.push(Message::assistant("planned"));
+        transcript.push(Message::user("go on"));
+        let now = git("Base: origin/main");
+        let record = record_for_last(&transcript, &now, tools_now);
+        transcript[4].prompt = record;
+        (settings().with_prompt_sections(now), transcript)
+    }
+
+    fn thinking_blocks(request: &MessagesRequest) -> usize {
+        request
+            .messages
+            .iter()
+            .filter_map(|message| match &message.content {
+                WireContent::Blocks(blocks) => Some(blocks),
+                WireContent::Text(_) => None,
+            })
+            .flatten()
+            .filter(|block| matches!(block, ContentBlock::Thinking { .. }))
+            .count()
+    }
+
+    #[test]
+    fn a_prompt_change_is_appended_and_the_signed_prefix_stays() {
+        // A13: the API refuses the first turn's thinking when `system` changed.
+        let (settings, transcript) = changed_between_turns(1, 1);
+        let first = req(&settings, &transcript[..3]);
+        let second = req(&settings, &transcript);
+
+        assert_eq!(system_text(&second), Some("Base: HEAD\n"));
+        assert_eq!(second.system, first.system);
+        assert_eq!(second.messages[..3], first.messages[..]);
+        assert_eq!(thinking_blocks(&second), 1);
+        let last = second.messages.last().unwrap();
+        assert_eq!(last.role, "system");
+        let WireContent::Text(text) = &last.content else {
+            panic!("the change is text");
+        };
+        assert!(text.contains("Base: origin/main"));
+    }
+
+    #[test]
+    fn a_model_without_late_system_messages_gets_the_change_from_the_user() {
+        let (settings, transcript) = changed_between_turns(1, 1);
+        let accepts = Accepts {
+            effort: false,
+            system_messages: false,
+        };
+        let request = build_request(
+            &settings,
+            &[],
+            &transcript,
+            &ResolvedImages::default(),
+            accepts,
+        )
+        .unwrap();
+        assert!(request.messages.iter().all(|m| m.role != "system"));
+        assert_eq!(request.messages.len(), transcript.len() + 1);
+    }
+
+    #[test]
+    fn a_new_tool_list_re_pins_and_drops_the_older_thinking() {
+        let (settings, transcript) = changed_between_turns(1, 2);
+        let request = req(&settings, &transcript);
+        assert_eq!(system_text(&request), Some("Base: origin/main\n"));
+        assert_eq!(thinking_blocks(&request), 0);
+        assert_eq!(request.messages.len(), transcript.len());
     }
 
     #[test]
@@ -489,7 +656,7 @@ mod tests {
             }],
         );
         let request =
-            build_request(&settings(), &[], &[message], &resolved, true).expect("resolves");
+            build_request(&settings(), &[], &[message], &resolved, ALL).expect("resolves");
         let WireContent::Blocks(blocks) = &request.messages[0].content else {
             panic!("an image message uses blocks");
         };
@@ -515,7 +682,7 @@ mod tests {
             &[],
             &[message],
             &ResolvedImages::default(),
-            true,
+            ALL,
         )
         .expect_err("the ghost id is not resolved");
         assert_eq!(error.id, "ghost");
@@ -532,7 +699,7 @@ mod tests {
             &[],
             &[Message::user("hi")],
             &ResolvedImages::default(),
-            true,
+            ALL,
         )
         .expect("builds");
         assert_eq!(
@@ -547,7 +714,10 @@ mod tests {
             &[],
             &[Message::user("hi")],
             &ResolvedImages::default(),
-            false,
+            Accepts {
+                effort: false,
+                ..ALL
+            },
         )
         .expect("builds");
         assert!(unsupported.output_config.is_none());
@@ -596,7 +766,7 @@ mod tests {
             &tools,
             &[Message::user("hi")],
             &ResolvedImages::default(),
-            true,
+            ALL,
         )
         .expect("builds");
         let value = serde_json::to_value(&request).expect("serializes");
@@ -606,5 +776,22 @@ mod tests {
         assert_eq!(tool["input_schema"]["type"], "object");
         assert!(tool.get("function").is_none(), "no function wrapper");
         assert_eq!(value["stream"], true);
+
+        // A request with tools is a conversation, so it is cached (A14).
+        let ephemeral = serde_json::json!({"type": "ephemeral"});
+        assert_eq!(value["cache_control"], ephemeral);
+        assert_eq!(
+            value["system"],
+            serde_json::json!([
+                {"type": "text", "text": "You are Robi.", "cache_control": ephemeral}
+            ])
+        );
+    }
+
+    #[test]
+    fn a_request_with_no_tools_is_sent_once_and_not_cached() {
+        let value = serde_json::to_value(req(&settings(), &[Message::user("name this")])).unwrap();
+        assert!(!value.to_string().contains("cache_control"));
+        assert_eq!(value["system"][0]["text"], "You are Robi.");
     }
 }

@@ -13,7 +13,7 @@ mod mode;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use robi_core::prompt::{render, PromptBlock};
+use robi_core::prompt::{join, PromptBlock, PromptSection};
 use robi_core::tool::ToolRegistry;
 
 use crate::domain::chat_session::model::AgentMode;
@@ -32,6 +32,10 @@ pub const DEFAULT_MAX_BYTES: usize = 32 * 1024;
 /// is that case. A source does not fail the turn because a file could not
 /// be read.
 pub trait PromptSource {
+    /// What this part of the prompt is called. A later version of the same part
+    /// replaces the earlier one, so the name must not change within a session.
+    fn name(&self) -> &'static str;
+
     fn load(&self) -> Option<PromptBlock>;
 }
 
@@ -52,13 +56,33 @@ impl PromptAssembler {
         self
     }
 
+    /// The sections that have text, in order. Two sources with one name, such as
+    /// the user setting and `system.md`, make one section.
+    pub fn sections(&self) -> Vec<PromptSection> {
+        let mut sections: Vec<PromptSection> = Vec::new();
+        for source in &self.sources {
+            let Some(text) = source.load().and_then(|block| block.render()) else {
+                continue;
+            };
+            match sections
+                .iter_mut()
+                .find(|section| section.name == source.name())
+            {
+                Some(section) => {
+                    section.text.push_str("\n\n");
+                    section.text.push_str(&text);
+                }
+                None => sections.push(PromptSection {
+                    name: source.name().to_owned(),
+                    text,
+                }),
+            }
+        }
+        sections
+    }
+
     pub fn render(&self) -> String {
-        let blocks: Vec<PromptBlock> = self
-            .sources
-            .iter()
-            .filter_map(|source| source.load())
-            .collect();
-        render(&blocks)
+        join(&self.sections())
     }
 }
 
@@ -75,6 +99,10 @@ pub struct UserPrompt {
 }
 
 impl PromptSource for UserPrompt {
+    fn name(&self) -> &'static str {
+        "user_prompt"
+    }
+
     fn load(&self) -> Option<PromptBlock> {
         let text = self.text.trim();
         if text.is_empty() {
@@ -106,7 +134,7 @@ pub struct SessionPrompt<'a> {
 
 /// Built-in prompt, then the user setting, then global files, then the
 /// project chain, then the working directory.
-pub fn assemble_session(input: SessionPrompt<'_>) -> String {
+pub fn session_sections(input: SessionPrompt<'_>) -> Vec<PromptSection> {
     let max_bytes = if input.max_bytes == 0 {
         DEFAULT_MAX_BYTES
     } else {
@@ -156,7 +184,7 @@ pub fn assemble_session(input: SessionPrompt<'_>) -> String {
     }
     assembler = assembler.source(ShellEditing);
     assembler = assembler.source(ModePrefix { mode: input.mode });
-    assembler.render()
+    assembler.sections()
 }
 
 /// The worktree session's git facts and rule, wrapped as `<git>`.
@@ -165,6 +193,10 @@ struct GitBlock {
 }
 
 impl PromptSource for GitBlock {
+    fn name(&self) -> &'static str {
+        "git"
+    }
+
     fn load(&self) -> Option<PromptBlock> {
         Some(PromptBlock {
             tag: Some("git"),
@@ -179,6 +211,10 @@ struct SkillCatalog {
 }
 
 impl PromptSource for SkillCatalog {
+    fn name(&self) -> &'static str {
+        "skills"
+    }
+
     fn load(&self) -> Option<PromptBlock> {
         Some(PromptBlock {
             tag: None,
@@ -207,6 +243,10 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
+
+    fn assemble_session(input: SessionPrompt<'_>) -> String {
+        join(&session_sections(input))
+    }
 
     struct NamedTool {
         name: &'static str,

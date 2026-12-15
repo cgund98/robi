@@ -21,6 +21,7 @@ use crate::message::{
     SubagentSnapshot, SubagentStep, SubagentStepStatus, ToolCall,
 };
 use crate::model::Delta;
+use crate::prompt::{change_after, pinned, PromptRecord};
 use crate::store::MessageStore;
 use crate::testkit::{
     assistant_asking_for, huge_result, FunctionTool, InMemoryStore, Probe, RecordingSink, Script,
@@ -1894,4 +1895,103 @@ async fn an_approval_reason_is_stored_on_the_call_and_reaches_the_run() {
         *seen.lock().unwrap(),
         vec![Some("opens .env.local".to_owned())]
     );
+}
+
+// ---------------------------------------------------------------------------
+// The system prompt
+// ---------------------------------------------------------------------------
+
+/// An agent over an existing session, as the runtime builds one for every turn.
+fn agent_over(store: &Arc<InMemoryStore>, model: StubModel, tools: Vec<Arc<dyn Tool>>) -> Agent {
+    let registry = Arc::new(ToolRegistry::new());
+    for tool in tools {
+        registry.register(tool).expect("unique tool names");
+    }
+    Agent::new(
+        store.clone(),
+        Arc::new(RecordingSink::new(Arc::new(Timeline::default()))),
+        Arc::new(model),
+        registry,
+        LoopConfig::default(),
+    )
+}
+
+#[tokio::test]
+async fn the_prompt_stays_pinned_and_a_change_goes_on_the_new_message() {
+    let store = Arc::new(InMemoryStore::new(Arc::new(Timeline::default())));
+    let read = || vec![FunctionTool::new("read").arc()];
+    let first = agent_over(
+        &store,
+        asking_then(&["read"], "planned").with_prompt("git", "Base: HEAD"),
+        read(),
+    );
+    let session = first.new_chat(WorkspaceId::new());
+    first.user_input(session, "plan", no_cancel()).await;
+    let before = store.transcript(session);
+    assert_eq!(pinned(&before).unwrap().sections[0].text, "Base: HEAD");
+    assert_eq!(
+        before.iter().filter(|m| m.prompt.is_some()).count(),
+        1,
+        "a tool turn under the same prompt records nothing"
+    );
+
+    let second = agent_over(
+        &store,
+        StubModel::saying("ok").with_prompt("git", "Base: origin/main"),
+        read(),
+    );
+    second.user_input(session, "go on", no_cancel()).await;
+    let after = store.transcript(session);
+    assert_eq!(
+        after[..before.len()],
+        before,
+        "no earlier message is edited"
+    );
+    assert_eq!(pinned(&after).unwrap().sections[0].text, "Base: HEAD");
+    assert!(change_after(&after, before.len())
+        .unwrap()
+        .contains("Base: origin/main"));
+}
+
+#[tokio::test]
+async fn a_mode_that_offers_other_tools_pins_the_prompt_again() {
+    let store = Arc::new(InMemoryStore::new(Arc::new(Timeline::default())));
+    let plan = agent_over(
+        &store,
+        StubModel::saying("planned").with_prompt("mode", "plan"),
+        vec![],
+    );
+    let session = plan.new_chat(WorkspaceId::new());
+    plan.user_input(session, "plan", no_cancel()).await;
+
+    let agent = agent_over(
+        &store,
+        StubModel::saying("done").with_prompt("mode", "agent"),
+        vec![FunctionTool::new("write").arc()],
+    );
+    agent.user_input(session, "apply", no_cancel()).await;
+    let transcript = store.transcript(session);
+    let pin = pinned(&transcript).unwrap();
+    assert_eq!((pin.index, pin.sections[0].text.as_str()), (2, "agent"));
+}
+
+#[tokio::test]
+async fn a_model_with_a_fixed_prompt_records_nothing() {
+    let h = harness(StubModel::saying("hello"), vec![], LoopConfig::default());
+    h.agent.user_input(h.session, "hi", no_cancel()).await;
+    assert!(h.transcript().iter().all(|m| m.prompt.is_none()));
+}
+
+#[test]
+fn a_prompt_record_survives_storage_and_an_old_row_has_none() {
+    let mut message = Message::user("hi");
+    let old = serde_json::to_string(&message).unwrap();
+    assert!(!old.contains("prompt"));
+    message.prompt = Some(PromptRecord::Pinned {
+        head: message.id,
+        tools: u64::MAX,
+        sections: vec![],
+    });
+    let body = serde_json::to_string(&message).unwrap();
+    assert_eq!(serde_json::from_str::<Message>(&body).unwrap(), message);
 }

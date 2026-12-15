@@ -26,7 +26,7 @@ A later owner is more specific, and a missing file must not block a turn.
 
 `PromptAssembler` holds an ordered list of `PromptSource` values. Each source
 returns one block or nothing. `render` joins the blocks that have text. The
-default chain, built by `assemble_session` when a session actor starts, is:
+default chain, built by `session_sections` when a session actor starts, is:
 
 1. **Built-in.** Identity, rules, an `<access>` section, and one line per
    registered tool (`name` and `description`). The access section tells the
@@ -72,14 +72,52 @@ short budget drops the root file before the closest one.
 
 `SettingsModelSource::model` receives the session tool registry, the
 workspace root, and the active mode. It assembles this chain and stores it on
-`ProviderSettings`. The provider prepends it as a system message. The transcript
-does not store it.
+`ProviderSettings`, by section. What is sent is the pinned prompt below.
+
+### The prompt is pinned
+
+A conversation keeps the system prompt it started with. Editing it would change
+the prefix of every earlier turn. That drops the provider's prompt cache, and the
+newer Claude models refuse a signed thinking block whose prefix changed, which
+fails the turn with a 400.
+
+Each source has a name, and the assembled prompt is a list of named sections.
+Before each model turn, the loop compares the sections as they are now with what
+the transcript says the model was told, and records the difference in
+`Message.prompt` on the last message, which nothing has answered yet:
+
+| Record | When | What is sent |
+|---|---|---|
+| `pinned` | The first turn, a changed tool list, or the first turn after a compaction | These sections are the system prompt from here on |
+| `changed` | A section's text changed, appeared, or went away | The pinned prompt, then a message after this one with the new text of those sections only |
+| none | Nothing changed | The pinned prompt |
+
+So a sync that moves the base, a renamed branch, a new pull request, or an edited
+`AGENTS.md` reaches the model on the next turn and edits nothing already sent.
+
+A changed tool list cannot be appended, because the tools are sent ahead of the
+conversation. A switch between Plan and Agent is the common case. It starts a new
+pin, and the adapter leaves out the thinking from before it. The messages, tool
+calls, and results all stay. A session stored before pins existed is pinned on its
+next turn the same way.
+
+A pin names the transcript's first message. A compaction replaces that message, so
+a pin that survives in the kept tail no longer counts.
+
+A model whose prompt never changes, such as a subagent's, reports no sections and
+gets no records. How each provider sends a change is in
+[providers-streaming.md](../providers/providers-streaming.md).
 
 Instruction text cannot add a tool or change a path rule. The built-in rules
 say so, and the tools do not read the prompt to decide.
 
 ## Rejected alternatives
 
+- **Rebuilding the system prompt for every turn.** This is what robi did. Any
+  change between two turns failed the next one on a model that signs its thinking.
+- **A column on `chat_sessions` for the pinned prompt.** The pin has to agree with
+  the history it was made for, including after a compaction. On the message, the
+  two are stored and dropped together.
 - **A single string constant.** Adding `AGENTS.md` would mean editing the
   constant, and the tool list would drift from the registry.
 - **Putting file reads in `robi-core`.** The core renders blocks. Opening

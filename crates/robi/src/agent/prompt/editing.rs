@@ -11,6 +11,10 @@ use super::PromptSource;
 pub struct ShellEditing;
 
 impl PromptSource for ShellEditing {
+    fn name(&self) -> &'static str {
+        "shell_editing"
+    }
+
     fn load(&self) -> Option<PromptBlock> {
         Some(PromptBlock {
             tag: Some("shell_editing"),

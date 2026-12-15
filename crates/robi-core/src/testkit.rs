@@ -17,6 +17,7 @@ use crate::event::{Event, EventSink};
 use crate::ids::{MessageId, SessionId, WorkspaceId};
 use crate::message::Message;
 use crate::model::{Delta, Model, ModelStream};
+use crate::prompt::PromptSection;
 use crate::store::MessageStore;
 use crate::tool::{ApprovalDecision, Concurrency, Tool, ToolRun};
 
@@ -325,6 +326,7 @@ pub struct StubModel {
     scripts: Mutex<VecDeque<Script>>,
     seen: Mutex<Vec<Vec<Message>>>,
     sessions: Mutex<Vec<SessionId>>,
+    sections: Vec<PromptSection>,
 }
 
 impl StubModel {
@@ -333,7 +335,17 @@ impl StubModel {
             scripts: Mutex::new(scripts.into()),
             seen: Mutex::new(Vec::new()),
             sessions: Mutex::new(Vec::new()),
+            sections: Vec::new(),
         }
+    }
+
+    /// Report this as the session's current system prompt, as one section.
+    pub fn with_prompt(mut self, name: &str, text: &str) -> Self {
+        self.sections.push(PromptSection {
+            name: name.to_owned(),
+            text: text.to_owned(),
+        });
+        self
     }
 
     /// A model that answers with plain text, once.
@@ -364,6 +376,10 @@ impl StubModel {
 
 #[async_trait]
 impl Model for StubModel {
+    fn prompt_sections(&self) -> &[PromptSection] {
+        &self.sections
+    }
+
     async fn generate(
         &self,
         session: SessionId,

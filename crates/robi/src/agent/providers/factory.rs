@@ -148,6 +148,7 @@ mod tests {
             supports_tools: false,
             supports_reasoning: false,
             supports_effort: true,
+            supports_system_messages: false,
             supports_vision: true,
         }]));
 
