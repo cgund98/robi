@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.17](https://github.com/cgund98/robi/compare/v0.1.16...v0.1.17) (2026-12-15)
+
+
+### Features
+
+* add a read-only code review subagent ([e55f14e](https://github.com/cgund98/robi/commit/e55f14efa5ab01935a3db27d4b7338283200b605))
+* add a read-only code review subagent ([72d62a1](https://github.com/cgund98/robi/commit/72d62a10b0ce6de499157ecce4b9c7e97b0cb0b2))
+* keep the original commit's message when squashing ([7b549d9](https://github.com/cgund98/robi/commit/7b549d9d87eb1d58211df5118067a31be9c8d7a3))
+* keep the original commit's message when squashing ([e3198ca](https://github.com/cgund98/robi/commit/e3198ca5dba30f657631d175a176dfd0c11c3efb))
+
+
+### Bug Fixes
+
+* pin the system prompt per conversation and cache Anthropic requests ([9b4496f](https://github.com/cgund98/robi/commit/9b4496f2d4d2702f951f3d63a2ef337c69d9b3b6))
+* pin the system prompt per conversation and cache Anthropic requests ([6d61698](https://github.com/cgund98/robi/commit/6d61698b3cd80f5664e8e3cd8557250889c8534a))
+
 ## [0.1.16](https://github.com/cgund98/robi/compare/v0.1.15...v0.1.16) (2026-12-11)
 
 
